@@ -119,10 +119,6 @@ public class LolApiConfig implements WebMvcConfigurer {
 
     @Override
     public void addCorsMappings(CorsRegistry registry) {
-        registry.addMapping("/api/lol/**")
-            .allowedOrigins("*")
-            .allowedMethods("GET", "POST", "OPTIONS")
-            .allowedHeaders("*");
         registry.addMapping("/api/status")
             .allowedOrigins("*")
             .allowedMethods("GET", "OPTIONS")

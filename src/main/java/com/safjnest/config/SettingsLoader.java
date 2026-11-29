@@ -95,7 +95,7 @@ final class SettingsLoader {
             property(api, environment, "AUTH_ENCRYPTION_KEY", credentials),
             property(api, environment, "AUTH_ALLOWED_REDIRECT_URIS", credentials));
 
-        return new Settings(app, new Settings.Api(port(api), property(api, environment, "CDN_URL", credentials), discord), bot, services);
+        return new Settings(app, new Settings.Api(port(api), property(api, environment, "CDN_URL", credentials), discord, null), bot, services);
     }
 
     private static ObjectNode readObject(Path source, ObjectMapper mapper) {

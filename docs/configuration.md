@@ -38,6 +38,15 @@ catalog selection in test mode. `api.port` configures the embedded Tomcat server
 and defaults to `8080`. HTTP requests and responses keep the existing JSON
 contract.
 
+## League of Legends API authentication
+
+Set `api.lolBearerToken` in the active YAML and restart Beebot. Clients send
+`Authorization: Bearer <token>` on all `/api/lol` requests. Missing or invalid
+tokens return `401 Unauthorized` with `WWW-Authenticate: Bearer`. The API
+rejects every token when the setting is missing, blank or still set to
+`replace-with-lol-bearer-token`. Browser CORS preflight requests are handled
+before authentication and return only CORS metadata.
+
 ## Supply secrets as files
 
 A YAML value such as `"credential:discord-bot-token"` reads the text file
@@ -224,12 +233,10 @@ validation and parse time, input consumption time and timeline coverage.
 - The bot retains complete local audio copies. Removing a catalog entry keeps
   its storage objects. Review retention before configuring lifecycle rules or
   a local cleanup job.
-- Cloudflare cache rules are separate from origin settings. Completed LoL
-  matches can use a long shared TTL for successful responses. Use bypass for
-  personalized or temporary responses and for profile reads that must reflect
-  refreshes. Check actual rules and compare `CF-Cache-Status`, `Age` and
-  response data in canary. Earlier options and rationale are in Git at
-  `6d0b1480:docs/architecture/lol-http-cache-analysis.md`.
+- LoL API responses use `Cache-Control: no-store`. At rollout, bypass the
+  cache for `/api/lol` and its subpaths in Cloudflare and purge previously
+  cached LoL API URLs. Verify that a request through Cloudflare without
+  authorization reaches the origin and returns `401`.
 
 ## Local graph setup
 

@@ -12,7 +12,7 @@ public record Settings(Runtime runtime, Api api, BotSettings bot, ServiceSetting
         Objects.requireNonNull(services, "services");
 
         if (api == null)
-            api = new Api(null, null, null);
+            api = new Api(null, null, null, null);
     }
 
     public static Settings get() {
@@ -29,12 +29,18 @@ public record Settings(Runtime runtime, Api api, BotSettings bot, ServiceSetting
 
     public record Runtime(boolean testing, String host, String bot) {}
 
-    public record Api(Integer port, String cdnUrl, Discord discord) {
+    public record Api(Integer port, String cdnUrl, Discord discord,
+            @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) String lolBearerToken) {
         public Api {
             if (port == null)
                 port = 8080;
             if (port < 0 || port > 65535)
                 throw new IllegalArgumentException("Invalid API port");
+        }
+
+        @Override
+        public String toString() {
+            return "Api[port=" + port + ", cdnUrl=" + cdnUrl + ", discord=" + discord + "]";
         }
     }
 

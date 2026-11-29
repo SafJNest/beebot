@@ -10,6 +10,8 @@ runtime:
 api:
   # Port used by embedded Tomcat. Match the port in the reverse proxy.
   port: 8096
+  # Replace this placeholder to enable authenticated requests to /api/lol.
+  lolBearerToken: "replace-with-lol-bearer-token"
   # Include this block when using Discord OAuth. Keep the same key across restarts.
   discord:
     clientId: "123456789012345678"
