@@ -8,7 +8,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.stream.Collectors;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -107,14 +106,12 @@ public class Tracker {
                 summoner = SummonerService.getRiotSummoner(account.puuid(), accountShard);
                 if (summoner == null) throw new Exception("account null ??????");
 
-                CacheInvalidationService.clearMatchHistory(
-                    summoner, GameQueueType.TEAM_BUILDER_RANKED_SOLO, 0, 2, 0, null);
+                CacheInvalidationService.clearMatchHistory(summoner, null, 0, 2, 0, null);
 
                 try { Thread.sleep(350); }
                 catch (InterruptedException exception) { Thread.currentThread().interrupt(); }
 
-                List<String> matchIds = MatchService.getMatchlist(
-                    summoner, GameQueueType.TEAM_BUILDER_RANKED_SOLO, 0, 2, 0, null);
+                List<String> matchIds = MatchService.getMatchlist(summoner, null, 0, 2, 0, null);
                 if (matchIds == null || matchIds.isEmpty()) {
                     task.done(account.puuid());
                     return;
@@ -122,7 +119,6 @@ public class Tracker {
 
                 String currentMatchId = matchIds.get(0);
                 LeagueShard shard = MatchUtils.matchShard(currentMatchId, summoner.getPlatform());
-                if (matchIds.size() > 1) persistPreviousMatch(matchIds.get(1), summoner.getPlatform());
                 if (MongoDB.isMatchTracked(currentMatchId)) {
                     task.done(account.puuid());
                     return;
@@ -130,10 +126,12 @@ public class Tracker {
                 if (shard != summoner.getPlatform()) summoner = SummonerService.getRiotSummoner(summoner.getPUUID(), shard);
 
                 LOLMatch match = MatchService.fetch(currentMatchId, shard);
-                if (match == null || !GameQueueTypeUtils.isRankedSolo(match.getQueue())) {
+                if (match == null) {
                     task.missing(account.puuid());
                     return;
                 }
+                if (GameQueueTypeUtils.isRanked(match.getQueue()) && matchIds.size() > 1)
+                    persistPreviousMatch(matchIds.get(1), accountShard);
                 if (trackMatch(match, account.puuid(), account.riotId(), JobPriority.IMMEDIATE) == null)
                     task.failed(account.puuid());
                 else task.done(account.puuid());
@@ -179,8 +177,11 @@ public class Tracker {
 
     private static Match trackMatch(LOLMatch source, String referencePuuid, String trackedSummoner, JobPriority priority) {
         if (source == null || source.getPlatform() == null || referencePuuid == null || referencePuuid.isBlank()) return null;
-        if (!GameQueueTypeUtils.isRankedSolo(source.getQueue()) || MatchUtils.isRemake(source)) return null;
+        if (MatchUtils.isRemake(source)) return null;
 
+        GameQueueType queue = source.getQueue();
+        boolean ranked = GameQueueTypeUtils.isRanked(queue);
+        GameQueueType rankQueue = ranked ? queue : GameQueueType.RANKED_SOLO_5X5;
         String currentFullGameId = MatchUtils.fullGameId(source);
         try {
             if (MongoDB.isMatchTracked(currentFullGameId)) return MongoDB.findMatch(currentFullGameId);
@@ -194,16 +195,18 @@ public class Tracker {
                 Participant participant = findParticipant(match, sourceParticipant.getPuuid());
                 if (participant == null) continue;
 
-                Participant previous = MongoDB.findPreviousParticipant(
-                    sourceParticipant.getPuuid(),
-                    source.getPlatform(),
-                    source.getQueue(),
-                    source.getGameStartTimestamp(),
-                    currentFullGameId
-                );
-                Rank current = refreshRank(sourceParticipant.getPuuid(), source.getPlatform(), source.getQueue(), priority);
-                RankProgress progress = RankProgressUtils.withPrevious(source.getQueue(),
-                        RankProgressUtils.snapshot(current), previous == null ? null : previous.rankProgress);
+                Rank current = refreshRank(sourceParticipant.getPuuid(), source.getPlatform(), rankQueue, priority);
+                RankProgress progress = RankProgressUtils.snapshot(current);
+                if (ranked) {
+                    Participant previous = MongoDB.findPreviousParticipant(
+                        sourceParticipant.getPuuid(),
+                        source.getPlatform(),
+                        queue,
+                        source.getGameStartTimestamp(),
+                        currentFullGameId
+                    );
+                    progress = RankProgressUtils.withPrevious(queue, progress, previous == null ? null : previous.rankProgress);
+                }
                 participant.rankProgress = progress;
                 ranks.add(progress.rank);
             }
@@ -212,7 +215,8 @@ public class Tracker {
             if (!MongoDB.upsertMatch(currentFullGameId, match, true)) return null;
             MatchService.invalidate(match);
             if (trackedSummoner != null && !trackedSummoner.isBlank())
-                BotLogger.info("[LPTracker] Pushed match data for " + trackedSummoner + " (" + referencePuuid + ")");
+                BotLogger.info("[LPTracker] Pushed match data for " + trackedSummoner + " (" + referencePuuid + ")"
+                    + " matchId=" + currentFullGameId + " queue=" + queue);
             return match;
         } finally {
             MatchService.clearTimelineCache(source);

@@ -3,7 +3,6 @@ package com.safjnest.bot.commands.owner;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.UUID;
 
 import com.jagrosh.jdautilities.command.Command;
@@ -101,7 +100,7 @@ public class Test extends Command {
                 event.reply("Garbage collection requested.");
             }
             case "tracking" -> {
-                boolean enabled = App.toggleTracking();
+                boolean enabled = TrackerScheduler.toggleTracking();
                 if (enabled) TrackerScheduler.scheduleIfEnabled();
                 event.reply("Tracker scheduling " + (enabled ? "enabled" : "disabled") + ".");
             }

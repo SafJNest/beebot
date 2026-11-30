@@ -23,7 +23,11 @@ public final class TrackerScheduler {
     private static volatile boolean cronScheduled;
     private static CompletableFuture<Void> tracking;
 
-    private TrackerScheduler() {}
+    private static volatile boolean trackingEnabled;
+
+    private TrackerScheduler() {
+        trackingEnabled = !App.isTesting();
+    }
 
     public static synchronized void start() {
         if (started) return;
@@ -31,8 +35,12 @@ public final class TrackerScheduler {
         scheduleIfEnabled();
     }
 
+    public static synchronized boolean toggleTracking() {
+        return trackingEnabled = !trackingEnabled;
+    }
+
     public static synchronized void scheduleIfEnabled() {
-        if (cronScheduled || !App.tracking()) return;
+        if (cronScheduled || !trackingEnabled) return;
         cronScheduled = true;
 
         ChronoTask track = TrackerScheduler::retrieveSummoners;

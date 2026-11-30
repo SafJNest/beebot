@@ -19,7 +19,6 @@ import com.safjnest.bot.model.guild.alert.RewardData;
 import com.safjnest.bot.model.guild.alert.TwitchData;
 import com.safjnest.database.sql.QueryRecord;
 import com.safjnest.database.sql.database.BotDB;
-import com.safjnest.status.log.LoggerIDpair;
 
 import net.dv8tion.jda.api.Permission;
 import net.dv8tion.jda.api.entities.Guild;
@@ -65,8 +64,6 @@ public class GuildData {
     private LeagueShard leagueShard;
     private RegionShard reagionShard;
 
-    private final LoggerIDpair loggerIDpair;
-
     private GuildData original;
     private boolean stored;
     private long revision;
@@ -109,8 +106,6 @@ public class GuildData {
         this.leagueShard = LeagueShard.EUW1;
         this.reagionShard = leagueShard.toRegionShard();
 
-        this.loggerIDpair = new LoggerIDpair(id, LoggerIDpair.IDType.GUILD);
-
         this.blacklistData = new BlacklistData(this);
     }
 
@@ -131,8 +126,6 @@ public class GuildData {
 
         this.leagueShard = LeagueShard.values()[row.getAsInt("league_shard")];
         this.reagionShard = leagueShard.toRegionShard();
-
-        this.loggerIDpair = new LoggerIDpair(ID, LoggerIDpair.IDType.GUILD);
 
         this.blacklistData = new BlacklistData(
             row.getAsInt("threshold"),

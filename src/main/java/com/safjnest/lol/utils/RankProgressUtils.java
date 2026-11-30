@@ -42,7 +42,7 @@ public final class RankProgressUtils {
     }
 
     public static int calculateGain(GameQueueType queue, RankProgress current, RankProgress previous) {
-        if (!GameQueueTypeUtils.isRankedSolo(queue) || !hasCurrentSnapshot(current) || !hasCurrentSnapshot(previous)) return 0;
+        if (!GameQueueTypeUtils.isRanked(queue) || !hasCurrentSnapshot(current) || !hasCurrentSnapshot(previous)) return 0;
         if (current.rank == TierDivisionType.UNRANKED) return 0;
         if (previous.rank == TierDivisionType.UNRANKED) return current.lp;
 
