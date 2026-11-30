@@ -25,6 +25,7 @@ import com.safjnest.discord.auth.DiscordAuthService;
 import com.safjnest.spring.config.AuthFilter;
 import com.safjnest.spring.config.LolApiConfig;
 import com.safjnest.spring.config.LolBearerAuthFilter;
+import com.safjnest.spring.mcp.IodidMcpServlet;
 
 import org.apache.tomcat.util.descriptor.web.FilterDef;
 import org.apache.tomcat.util.descriptor.web.FilterMap;
@@ -60,6 +61,9 @@ public class SpringServer {
         registerFilter(context, "lolCors", LOL_API_MAPPING, lolCors());
         registerFilter(context, "lolBearerAuth", LOL_API_MAPPING, new LolBearerAuthFilter(api.lolBearerToken()));
         registerDispatcher(context, auth);
+        Wrapper mcp = Tomcat.addServlet(context, "iodidMcp", new IodidMcpServlet(api.mcp()));
+        mcp.setLoadOnStartup(LOAD_ON_STARTUP);
+        context.addServletMappingDecoded("/mcp", "iodidMcp");
 
         tomcat.start();
         return new SpringServer(tomcat);

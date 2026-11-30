@@ -12,6 +12,8 @@ api:
   port: 8096
   # Replace this placeholder to enable authenticated requests to /api/lol.
   lolBearerToken: "replace-with-lol-bearer-token"
+  mcp:
+    bearerToken: "replace-with-mcp-bearer-token"
   # Include this block when using Discord OAuth. Keep the same key across restarts.
   discord:
     clientId: "123456789012345678"

@@ -47,6 +47,17 @@ public class LeaderboardService {
 
     private final ProfileService profileService = new ProfileService();
 
+    public record StoredPage(List<Summoner> summoners, boolean hasMore, Long total) {}
+
+    public StoredPage findPage(TierType rank, GameQueueType queue, LeagueShard region, LaneType role,
+            Integer otpChampionId, int page, int limit) {
+        if (page < 1 || limit < 1 || limit >= 50)
+            throw new IllegalArgumentException("Invalid stored leaderboard page");
+        GameQueueType selectedQueue = GameQueueTypeUtils.canonicalQueue(GameQueueTypeUtils.defaultQueue(queue));
+        String selectedRegion = LeagueShardUtils.defaultRegion(region);
+        return readPage(rank, selectedQueue, selectedRegion, role, otpChampionId, page, limit, false);
+    }
+
     public ApiResult<LeaderboardPage> getLeaderboard(
         TierType rank, GameQueueType queue, LeagueShard region, LaneType role, int page, int limit
     ) {
@@ -70,13 +81,9 @@ public class LeaderboardService {
         LeaderboardPage cached = RedisClient.get(key, LeaderboardPage.class);
         if (cached != null) return ApiResult.ready(resolvePageRankings(cached));
 
-        long offset = (long) (page - 1) * limit;
-        List<Summoner> summoners = MongoDB.findLeaderboardPage(
-            rank, selectedQueue, selectedRegion, role, otpChampionId, offset, limit
-        );
-        long total = findLeaderboardCount(rank, selectedQueue, selectedRegion, role, otpChampionId);
+        StoredPage stored = readPage(rank, selectedQueue, selectedRegion, role, otpChampionId, page, limit, true);
         return ApiResult.ready(buildPage(rank, selectedQueue, selectedRegion, role, otpChampionId,
-            page, limit, summoners, total, true));
+            page, limit, stored.summoners(), stored.total(), true));
     }
 
     public ApiResult<LeaderboardPage> getLeaderboardForSummoner(
@@ -293,6 +300,17 @@ public class LeaderboardService {
 
     // ============================================================================
 
+    private static StoredPage readPage(TierType rank, GameQueueType queue, String region, LaneType role,
+            Integer otpChampionId, int page, int limit, boolean countIfMissing) {
+        long offset = (long) (page - 1) * limit;
+        int queryLimit = countIfMissing ? limit : limit + 1;
+        List<Summoner> rows = MongoDB.findLeaderboardPage(rank, queue, region, role, otpChampionId, offset, queryLimit);
+        Long total = findLeaderboardCount(rank, queue, region, role, otpChampionId, countIfMissing);
+        boolean extra = rows.size() > limit;
+        boolean hasMore = total == null ? extra : offset + limit < total;
+        return new StoredPage(extra ? List.copyOf(rows.subList(0, limit)) : rows, hasMore, total);
+    }
+
     private LeaderboardPage buildPage(
             TierType rank, GameQueueType queue, String region, LaneType role, Integer otpChampionId,
             int page, int limit, List<Summoner> summoners, long total, boolean cachePage) {
@@ -444,11 +462,17 @@ public class LeaderboardService {
     private static long findLeaderboardCount(
         TierType rank, GameQueueType queue, String region, LaneType role, Integer otpChampionId
     ) {
+        return findLeaderboardCount(rank, queue, region, role, otpChampionId, true);
+    }
+
+    private static Long findLeaderboardCount(
+        TierType rank, GameQueueType queue, String region, LaneType role, Integer otpChampionId, boolean createMissing
+    ) {
         String rankKey = rank == null ? LeagueConstants.ALL : rank.name();
         String roleKey = role == null ? LeagueConstants.ALL : role.name();
         String otpKey = otpChampionId == null ? LeagueConstants.ALL : otpChampionId.toString();
         return AggregateService.get(RedisKey.LEADERBOARD_COUNT, Long.class,
-            () -> MongoDB.findLeaderboardCount(rank, queue, region, role, otpChampionId),
+            createMissing ? () -> MongoDB.findLeaderboardCount(rank, queue, region, role, otpChampionId) : null,
             queue.name(), region, rankKey, roleKey, otpKey);
     }
 

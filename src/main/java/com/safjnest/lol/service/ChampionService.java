@@ -66,6 +66,9 @@ public class ChampionService {
         .maximumSize(2).expireAfterWrite(Duration.ofMinutes(5)).build();
 
     public record MatrixRefreshResult(int combinations, int skipped, int generated, int empty, int persistedChampions) {}
+    public record StoredStatistics(Map<Integer, ChampionStatistics> champions, long updatedAt) {}
+    public record StoredBuilds(ChampionBuildSnapshot snapshot, Build arenaBuild, long updatedAt) {}
+
     public record ChampionData(ChampionStatistics stats, ChampionBuildSnapshot snapshot, Build arenaBuild) {
         public Build build() {
             return snapshot == null ? arenaBuild : snapshot.defaultBuild();
@@ -203,6 +206,29 @@ public class ChampionService {
         return result;
     }
 
+    public StoredStatistics findStatistics(Filter filter, Map<Integer, LaneType> champions) {
+        ChampionStatsDocument document = MongoDB.findChampionStatsDocument(ChampionStatsScope.from(filter), true);
+        if (document == null || !document.ready)
+            return null;
+        Map<Integer, ChampionStatistics> result = new LinkedHashMap<>();
+        for (Map.Entry<Integer, LaneType> entry : champions.entrySet()) {
+            Filter selected = dataFilter(filter).setChampion(entry.getKey()).setLane(entry.getValue());
+            ChampionStatistics stats = readStatistics(selected, document);
+            if (stats != null)
+                result.put(entry.getKey(), stats);
+        }
+        return new StoredStatistics(result, document.updatedAt);
+    }
+
+    public static StoredBuilds findBuilds(Filter filter) {
+        MongoDB.StoredChampionBuilds stored = MongoDB.findStoredChampionBuilds(dataFilter(filter));
+        return stored == null ? null : new StoredBuilds(stored.snapshot(), stored.arenaBuild(), stored.updatedAt());
+    }
+
+    public static Map<ChampionStatsScope, MongoDB.ChampionCoverage> findStatisticsCoverage(List<Filter> filters) {
+        return MongoDB.findChampionStatisticsCoverage(filters.stream().map(ChampionStatsScope::from).toList());
+    }
+
     public List<ChampionIndexable> getIndexables() {
         String patch = PatchUtils.getPatch();
         return patch == null ? List.of() : INDEXABLES.get(patch,
@@ -247,6 +273,14 @@ public class ChampionService {
         LeagueShard region,
         GameQueueType queue
     ) {
+        return tierList(patch, rank, region, queue, true);
+    }
+
+    public ApiResult<ChampionTierList> findTierList(String patch, TierType rank, LeagueShard region, GameQueueType queue) {
+        return tierList(patch, rank, region, queue, false);
+    }
+
+    private ApiResult<ChampionTierList> tierList(String patch, TierType rank, LeagueShard region, GameQueueType queue, boolean refreshMissing) {
         GameQueueType selectedQueue = queue != null ? queue : GameQueueType.TEAM_BUILDER_RANKED_SOLO;
         Filter base = new Filter().setChampion(0).setLane(null).setRank(rank).setRegion(region).setQueue(selectedQueue);
         if (patch != null) base.setPatch(patch);
@@ -299,9 +333,14 @@ public class ChampionService {
         boolean refresh = false;
         for (Filter filter : filters) {
             ChampionTierSource source = sources.get(filter.genericKey());
-            if (source == null || !source.ready() || isStale(source.lastUpdate())) {
+            if (source == null || !source.ready()) {
                 refresh = true;
                 continue;
+            }
+            if (isStale(source.lastUpdate())) {
+                refresh = true;
+                if (refreshMissing)
+                    continue;
             }
             ready.add(filter);
             lastUpdate = oldest(lastUpdate, source.lastUpdate());
@@ -309,6 +348,8 @@ public class ChampionService {
         ResponseMetadata metadata = ResponseMetadata.of(lastUpdate, refresh, base);
         ChampionTierList result = new ChampionTierList(ChampionTierAnalyzer.analyze(ready, sources), metadata);
         if (refresh) {
+            if (!refreshMissing)
+                return ApiResult.partial(result, metadata);
             try {
                 ComputeScheduler.enqueueChampionStatsMatrix(base.patch(), base.queue());
             } catch (Exception failure) {
@@ -519,18 +560,11 @@ public class ChampionService {
                     "Champion snapshot is no longer available for " + filter.toKey());
             }
 
-            boolean arena = filter.queue() == GameQueueType.CHERRY;
-            ChampionBuildSnapshot snapshot = arena ? null : MongoDB.findChampionBuildSnapshot(filter);
-            Build arenaBuild = arena ? MongoDB.findChampionArenaBuild(filter) : null;
-            ChampionStatistics stats = null;
-            if (document != null) {
-                ChampionNode node = document.champions.get(filter.champion());
-                ChampionLeafStats leaf = node == null ? null
-                    : (filter.lane() == null ? node.overall() : node.lanes.get(filter.lane().name()));
-                stats = leaf != null && leaf.games > 0
-                    ? ChampionAnalyzer.toChampionStatistics(filter, document, node, leaf) : ChampionAnalyzer.empty(filter);
-            }
-            return new ChampionData(stats, snapshot, arenaBuild);
+            StoredBuilds builds = findBuilds(filter);
+            ChampionStatistics stats = readStatistics(filter, document);
+            if (stats == null && document != null)
+                stats = ChampionAnalyzer.empty(filter);
+            return new ChampionData(stats, builds == null ? null : builds.snapshot(), builds == null ? null : builds.arenaBuild());
         } catch (MongoException failure) {
             throw lookupFailure(filter, failure);
         } catch (Exception failure) {
@@ -538,6 +572,16 @@ public class ChampionService {
                 + " code=" + failure.getCode() + " cause=" + failure.getMessage());
             throw failure;
         }
+    }
+
+    private static ChampionStatistics readStatistics(Filter filter, ChampionStatsDocument document) {
+        if (document == null)
+            return null;
+        ChampionNode node = document.champions.get(filter.champion());
+        if (node == null)
+            return null;
+        ChampionLeafStats leaf = filter.lane() == null ? node.overall() : node.lanes.get(filter.lane().name());
+        return leaf == null || leaf.games == 0 ? null : ChampionAnalyzer.toChampionStatistics(filter, document, node, leaf);
     }
 
     private static ChampionData readRequiredData(Filter filter) {

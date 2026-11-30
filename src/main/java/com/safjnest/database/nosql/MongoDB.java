@@ -2,6 +2,7 @@ package com.safjnest.database.nosql;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -871,6 +872,10 @@ public final class MongoDB {
     }
 
     public static Summoner findSummonerExact(String identity, LeagueShard shard) {
+        return findSummonerExact(identity, shard, true);
+    }
+
+    public static Summoner findSummonerExact(String identity, LeagueShard shard, boolean allowLegacyLookup) {
         if (identity == null || identity.isBlank()) return null;
         String value = identity.trim();
         Bson regionFilter = shard == null ? new Document() : Filters.eq("region", shard.name());
@@ -887,7 +892,7 @@ public final class MongoDB {
         for (Document candidate : summoners().find(exactFilter)
                 .projection(Projections.include("_id", "riotId", "region", "level", "icon", "ranks", "masteries"))
                 .limit(2)) matches.add(candidate);
-        if (matches.isEmpty()) {
+        if (matches.isEmpty() && allowLegacyLookup) {
             Pattern exactRiotId = Pattern.compile("^" + Pattern.quote(value) + "$",
                 Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
             for (Document candidate : summoners().find(Filters.and(
@@ -1129,11 +1134,16 @@ public final class MongoDB {
     }
 
     public static com.safjnest.lol.model.match.Match findMatch(String fullGameId) {
+        return findMatch(fullGameId, true);
+    }
+
+    public static Match findMatch(String fullGameId, boolean includeEvents) {
         traceRead("match.find", "id=" + fullGameId);
         Document document = matches().find(Filters.eq("_id", fullGameId)).first();
         if (document == null) return null;
         Match match = read(matchRecord(document), Match.class);
-        attachEvents(List.of(match));
+        if (includeEvents)
+            attachEvents(List.of(match));
         return match;
     }
 
@@ -1705,12 +1715,21 @@ public final class MongoDB {
         return findProfileStatistics(puuids, Filter.summoner(seasonStart, 0));
     }
 
-    public static Build findChampionArenaBuild(Filter filter) {
+    public record StoredChampionBuilds(ChampionBuildSnapshot snapshot, Build arenaBuild, long updatedAt) {}
+
+    public static StoredChampionBuilds findStoredChampionBuilds(Filter filter) {
         Document document = championBuildDocument(filter, null);
-        if (document == null) {
+        if (document == null)
             return null;
+        if (filter.queue() == GameQueueType.CHERRY) {
+            long updatedAt = championBuildUpdatedAt(filter, document);
+            return new StoredChampionBuilds(null, readChampionArenaBuild(filter, document), updatedAt);
         }
-        championBuildUpdatedAt(filter, document);
+        ChampionBuildSnapshot snapshot = readChampionBuildSnapshot(filter, document);
+        return new StoredChampionBuilds(snapshot, null, number(document, "lastUpdate"));
+    }
+
+    private static Build readChampionArenaBuild(Filter filter, Document document) {
         if (document.get("build") instanceof Map<?, ?> payload) {
             ArenaBuildData arena = readStructured(payload.get("arena"), ArenaBuildData.class);
             if (arena != null) {
@@ -1718,14 +1737,6 @@ public final class MongoDB {
             }
         }
         throw invalidChampionAggregate("build", filter.toKey(), "Invalid build payload");
-    }
-
-    public static ChampionBuildSnapshot findChampionBuildSnapshot(Filter filter) {
-        if (filter.queue() == GameQueueType.CHERRY) {
-            return null;
-        }
-        Document document = championBuildDocument(filter, null);
-        return readChampionBuildSnapshot(filter, document);
     }
 
     private static Document championBuildDocument(Filter filter, Bson projection) {
@@ -3032,11 +3043,33 @@ public final class MongoDB {
         for (Filter filter : filters)
             keys.add(ChampionStatsScope.from(filter).toKey());
         Set<String> result = new HashSet<>();
-        for (Document document : championStats().find(Filters.and(Filters.in("_id", keys),
-                Filters.eq("ready", true), Filters.gt("updatedAt", cutoff))).projection(Projections.include("_id"))) {
+        for (Document document : findReadyChampionStats(keys, cutoff, "_id")) {
             result.add(document.getString("_id"));
         }
         return result;
+    }
+
+    public record ChampionCoverage(long games, long banGames, long updatedAt) {}
+
+    public static Map<ChampionStatsScope, ChampionCoverage> findChampionStatisticsCoverage(List<ChampionStatsScope> scopes) {
+        if (scopes.isEmpty())
+            return Map.of();
+        Map<String, ChampionStatsScope> keys = new HashMap<>();
+        for (ChampionStatsScope scope : scopes)
+            keys.put(scope.toKey(), scope);
+        Map<ChampionStatsScope, ChampionCoverage> coverage = new HashMap<>();
+        for (Document document : findReadyChampionStats(keys.keySet(), null, "games", "banGames", "updatedAt")) {
+            coverage.put(keys.get(document.getString("_id")),
+                new ChampionCoverage(number(document, "games"), number(document, "banGames"), number(document, "updatedAt")));
+        }
+        return coverage;
+    }
+
+    private static FindIterable<Document> findReadyChampionStats(Collection<String> keys, Long updatedAfter, String... fields) {
+        Bson filter = Filters.and(Filters.in("_id", keys), Filters.eq("ready", true));
+        if (updatedAfter != null)
+            filter = Filters.and(filter, Filters.gt("updatedAt", updatedAfter));
+        return championStats().find(filter).projection(Projections.include(fields));
     }
 
     public static ChampionStatsDocument findChampionStatsDocument(ChampionStatsScope scope) {

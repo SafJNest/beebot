@@ -120,10 +120,7 @@ public class ProfileService {
 
     public ApiResult<ProfileActivity> getActivity(LeagueShard shard, String puuid, Filter filter) {
         if (shard == null || puuid == null || puuid.isBlank() || filter == null) return ApiResult.notFound();
-        ProfileActivity activity = RedisClient.get(activityKey(puuid, shard, filter), ProfileActivity.class);
-        if (activity == null) {
-            activity = MongoDB.findProfileActivity(puuid, filter);
-        }
+        ProfileActivity activity = readActivity(shard, puuid, filter);
         if (activity != null && !isStale(puuid, activityLastUpdate(activity))) {
             cacheActivity(puuid, shard, filter, activity);
             ProfileActivity response = activity.withMetadata(ResponseMetadata.of(activityLastUpdate(activity), false, filter));
@@ -138,6 +135,15 @@ public class ProfileService {
         }
         ComputeScheduler.startProfileActivity(puuid, shard, filter);
         return ApiResult.pending(ResponseMetadata.of(0, true, filter));
+    }
+
+    public ProfileActivity findActivity(LeagueShard shard, String puuid, Filter filter) {
+        if (shard == null || puuid == null || puuid.isBlank() || filter == null)
+            return null;
+        ProfileActivity activity = readActivity(shard, puuid, filter);
+        if (activity != null)
+            cacheActivity(puuid, shard, filter, activity);
+        return activity;
     }
 
     public ApiResult<ProfileMatchups> getMatchups(LeagueShard shard, String puuid, ActivityFilter requestFilter) {
@@ -346,6 +352,11 @@ public class ProfileService {
 
     private static void cacheActivity(String puuid, LeagueShard shard, Filter filter, ProfileActivity activity) {
         RedisClient.set(RedisKey.SUMMONER_ACTIVITY, activity, LeagueShardUtils.cacheRegion(shard), shard.name(), puuid, filter.toSummonerKey());
+    }
+
+    private static ProfileActivity readActivity(LeagueShard shard, String puuid, Filter filter) {
+        ProfileActivity activity = RedisClient.get(activityKey(puuid, shard, filter), ProfileActivity.class);
+        return activity == null ? MongoDB.findProfileActivity(puuid, filter) : activity;
     }
 
     private static void cacheMatchups(String puuid, LeagueShard shard, Filter filter, ProfileMatchups matchups) {

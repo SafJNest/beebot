@@ -16,6 +16,8 @@
     <maven.compiler.target>25</maven.compiler.target>
     <java.version>25</java.version>
     <spring.version>7.0.8</spring.version>
+    <spring-ai.version>2.0.3</spring-ai.version>
+    <mcp-sdk.version>2.1.0</mcp-sdk.version>
     <tomcat.version>11.0.10</tomcat.version>
     <jackson.version>2.21.4</jackson.version>
   </properties>
@@ -117,6 +119,16 @@
       <groupId>org.springframework</groupId>
       <artifactId>spring-webmvc</artifactId>
       <version>${spring.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.ai</groupId>
+      <artifactId>spring-ai-mcp-annotations</artifactId>
+      <version>${spring-ai.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>io.modelcontextprotocol.sdk</groupId>
+      <artifactId>mcp</artifactId>
+      <version>${mcp-sdk.version}</version>
     </dependency>
     <dependency>
       <groupId>org.springframework</groupId>
@@ -404,6 +416,7 @@
         <configuration>
           <source>25</source>
           <target>25</target>
+          <parameters>true</parameters>
           <annotationProcessorPaths>
             <path>
               <groupId>org.projectlombok</groupId>

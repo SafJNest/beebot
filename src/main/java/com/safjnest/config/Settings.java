@@ -12,7 +12,7 @@ public record Settings(Runtime runtime, Api api, BotSettings bot, ServiceSetting
         Objects.requireNonNull(services, "services");
 
         if (api == null)
-            api = new Api(null, null, null, null);
+            api = new Api(null, null, null, null, null);
     }
 
     public static Settings get() {
@@ -30,7 +30,7 @@ public record Settings(Runtime runtime, Api api, BotSettings bot, ServiceSetting
     public record Runtime(boolean testing, String host, String bot) {}
 
     public record Api(Integer port, String cdnUrl, Discord discord,
-            @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) String lolBearerToken) {
+            @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) String lolBearerToken, Mcp mcp) {
         public Api {
             if (port == null)
                 port = 8080;
@@ -41,6 +41,13 @@ public record Settings(Runtime runtime, Api api, BotSettings bot, ServiceSetting
         @Override
         public String toString() {
             return "Api[port=" + port + ", cdnUrl=" + cdnUrl + ", discord=" + discord + "]";
+        }
+    }
+
+    public record Mcp(@JsonProperty(access = JsonProperty.Access.WRITE_ONLY) String bearerToken) {
+        @Override
+        public String toString() {
+            return "Mcp[]";
         }
     }
 

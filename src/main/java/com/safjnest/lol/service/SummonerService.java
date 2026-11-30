@@ -72,6 +72,10 @@ public final class SummonerService {
         return stored;
     }
 
+    public static Summoner findByRiotId(String name, String tag, LeagueShard shard) {
+        return valid(name, tag, shard) ? MongoDB.findSummonerExact(name + "#" + tag, shard, false) : null;
+    }
+
     public static CompletableFuture<Summoner> getAsync(String puuid, LeagueShard shard) {
         return getSummonerAsync(puuid, shard).thenCompose(SummonerService::hydrate);
     }

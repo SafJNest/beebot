@@ -69,16 +69,22 @@ public final class MatchService {
     }
 
     public static Match find(String gameId, LeagueShard shard) {
-        if (!valid(gameId, shard)) return null;
+        return find(gameId, shard, true);
+    }
+
+    public static Match find(String gameId, LeagueShard shard, boolean includeEvents) {
+        if (!valid(gameId, shard))
+            return null;
 
         Match cached = RedisClient.get(RedisKey.MATCH_DETAIL.of(LeagueShardUtils.cacheRegion(shard), shard.name(), gameId), Match.class);
         if (cached != null) {
-            cached.restoreEvents();
+            if (includeEvents)
+                cached.restoreEvents();
             return cached;
         }
 
-        Match stored = MongoDB.findMatch(gameId);
-        if (stored != null) {
+        Match stored = MongoDB.findMatch(gameId, includeEvents);
+        if (stored != null && includeEvents) {
             stored.restoreEvents();
             RedisClient.set(RedisKey.MATCH_DETAIL, stored, LeagueShardUtils.cacheRegion(shard), shard.name(), gameId);
         }
@@ -309,19 +315,16 @@ public final class MatchService {
             return CompletableFuture.completedFuture(new MatchPage(List.of(), limit, offset, 0, false));
         }
 
-        CompletableFuture<List<Match>> page = CompletableFuture.supplyAsync(
-            () -> MongoDB.findMatchPage(puuid, filter, offset, limit + 1, order.ascending()),
+        CompletableFuture<StoredPage> page = CompletableFuture.supplyAsync(
+            () -> findPage(puuid, filter, offset, limit, order),
             MATCH_READ_EXECUTOR
         );
         CompletableFuture<MatchFacets> facets = CompletableFuture.supplyAsync(
             () -> FacetsService.get(puuid, facetQuery),
             MATCH_READ_EXECUTOR
         );
-        return page.thenCombine(facets, (items, matchFacets) -> {
-            boolean hasMore = items.size() > limit;
-            if (hasMore) items = new ArrayList<>(items.subList(0, limit));
-            return new MatchPage(items, limit, offset, matchFacets.total(), hasMore, matchFacets.facets(), null);
-        });
+        return page.thenCombine(facets, (stored, matchFacets) -> new MatchPage(
+            stored.matches(), limit, offset, matchFacets.total(), stored.hasMore(), matchFacets.facets(), null));
     }
 
     public static RankHistory getRankHistory(String puuid, LeagueShard shard, RankHistoryQuery query) {
@@ -347,6 +350,16 @@ public final class MatchService {
         }
         items.sort(rankHistoryOrder(query.order()));
         return new RankHistory(items, items.size(), metadata);
+    }
+
+    public record StoredPage(List<Match> matches, boolean hasMore) {}
+
+    public static StoredPage findPage(String puuid, Filter filter, int offset, int limit, MatchOrder order) {
+        if (filter == null || !valid(puuid, filter.region()) || offset < 0 || limit < 1 || order == null)
+            throw new IllegalArgumentException("Invalid stored match page scope");
+        List<Match> matches = MongoDB.findMatchPage(puuid, filter, offset, limit + 1, order.ascending());
+        boolean hasMore = matches.size() > limit;
+        return new StoredPage(hasMore ? List.copyOf(matches.subList(0, limit)) : matches, hasMore);
     }
 
     public static void invalidate(String gameId, LeagueShard shard) {

@@ -61,15 +61,29 @@ public final class ProfileRecordService {
         int limit,
         int offset
     ) {
-        List<ProfileRecord> records = MongoDB.findGlobalProfileRecords(filter, metric, region, championId, limit, offset);
+        return globalPage(filter, metric, region, championId, limit, offset, true);
+    }
+
+    public RecordPage findGlobalPage(Filter filter, RecordMetric metric, LeagueShard region, Integer championId, int limit, int offset) {
+        return globalPage(filter, metric, region, championId, limit, offset, false);
+    }
+
+    private RecordPage globalPage(Filter filter, RecordMetric metric, LeagueShard region, Integer championId,
+            int limit, int offset, boolean createMissing) {
+        int queryLimit = createMissing ? limit : limit + 1;
+        List<ProfileRecord> records = MongoDB.findGlobalProfileRecords(filter, metric, region, championId, queryLimit, offset);
+        boolean extra = records.size() > limit;
+        if (extra)
+            records = records.subList(0, limit);
         enrich(records);
         Object[] countScope = { filter.toSummonerKey(), metric.name(), LeagueShardUtils.leaderboardScope(region), championId == null ? "all" : championId };
-        long total = AggregateService.get(RedisKey.RECORD_COUNT, Long.class,
-            () -> MongoDB.countGlobalProfileRecords(filter, metric, region, championId), countScope);
+        Long total = AggregateService.get(RedisKey.RECORD_COUNT, Long.class,
+            createMissing ? () -> MongoDB.countGlobalProfileRecords(filter, metric, region, championId) : null, countScope);
+        boolean hasMore = total == null ? extra : offset + records.size() < total;
         long lastUpdate = lastUpdate(records);
         ResponseMetadata.Pagination pagination = new ResponseMetadata.Pagination(
-            null, null, limit, offset, total, null, offset + records.size() < total);
-        return new RecordPage(metric, records, limit, offset, total, offset + records.size() < total,
+            null, null, limit, offset, total, null, hasMore);
+        return new RecordPage(metric, records, limit, offset, total == null ? 0 : total, hasMore,
             new ResponseMetadata(pagination, lastUpdate == 0 ? null : lastUpdate, false, filter));
     }
 
