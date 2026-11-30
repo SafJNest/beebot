@@ -23,11 +23,9 @@ public final class TrackerScheduler {
     private static volatile boolean cronScheduled;
     private static CompletableFuture<Void> tracking;
 
-    private static volatile boolean trackingEnabled;
+    private static volatile boolean trackingEnabled = !App.isTesting();
 
-    private TrackerScheduler() {
-        trackingEnabled = !App.isTesting();
-    }
+    private TrackerScheduler() {}
 
     public static synchronized void start() {
         if (started) return;
