@@ -12,6 +12,8 @@ api:
   port: 8096
   # Replace this placeholder to enable authenticated requests to /api/lol.
   lolBearerToken: "replace-with-lol-bearer-token"
+  # Enable only when Cloudflare verifies API access before consulting the cache.
+  lolCloudflareCache: false
   mcp:
     bearerToken: "replace-with-mcp-bearer-token"
   # Include this block when using Discord OAuth. Keep the same key across restarts.

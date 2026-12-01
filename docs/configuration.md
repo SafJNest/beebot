@@ -233,10 +233,19 @@ validation and parse time, input consumption time and timeline coverage.
 - The bot retains complete local audio copies. Removing a catalog entry keeps
   its storage objects. Review retention before configuring lifecycle rules or
   a local cleanup job.
-- LoL API responses use `Cache-Control: no-store`. At rollout, bypass the
-  cache for `/api/lol` and its subpaths in Cloudflare and purge previously
-  cached LoL API URLs. Verify that a request through Cloudflare without
-  authorization reaches the origin and returns `401`.
+- LoL API responses use `Cache-Control: no-store` for browsers. By default
+  edge caching is disabled at the origin. Bypass `/api/lol` at Cloudflare
+  while the Bearer token is validated only by Spring.
+- Once the edge validates access before its cache lookup, set
+  `api.lolCloudflareCache: true` and make the API GETs eligible for cache
+  using the origin headers for Edge TTL and Browser TTL. Remove forced
+  status-code TTLs for these paths and purge old objects. Confirm that an
+  unauthorized request receives `401` even after an authorized cache HIT.
+  Beebot sends `Cloudflare-CDN-Cache-Control` and `Cache-Tag` on complete,
+  eligible GET responses. The refresh POST remains `no-store`.
+  Match history is eligible for the first page with `limit=20` and
+  `offset=0`, including when the client omits those defaults. Keep
+  result-changing query parameters in the cache key.
 
 ## Local graph setup
 

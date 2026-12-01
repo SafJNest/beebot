@@ -4,7 +4,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 
+import org.springframework.http.CacheControl;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -35,6 +38,9 @@ import com.safjnest.lol.service.MatchService;
 import com.safjnest.lol.service.ProfileRecordService;
 import com.safjnest.lol.service.ProfileService;
 import com.safjnest.lol.service.SummonerService;
+import com.safjnest.spring.controller.lol.LolApiCache.Cached;
+import com.safjnest.spring.controller.lol.LolApiCache.Resource;
+import com.safjnest.spring.exception.ApiErrors.LolApiError;
 
 import no.stelar7.api.r4j.basic.constants.api.regions.LeagueShard;
 import no.stelar7.api.r4j.basic.constants.types.lol.GameQueueType;
@@ -42,6 +48,8 @@ import no.stelar7.api.r4j.basic.constants.types.lol.GameQueueType;
 @RestController
 @RequestMapping("/api/lol/{shard}")
 public class LolController {
+
+    static final int DEFAULT_MATCH_PAGE_SIZE = 20;
 
     private final ProfileService profileService;
     private final ProfileRecordService profileRecordService;
@@ -52,6 +60,7 @@ public class LolController {
     }
 
     @GetMapping("/profile/{puuid}")
+    @Cached(Resource.PROFILE)
     public ResponseEntity<?> profile(
             @PathVariable("shard") String shardValue,
             @PathVariable("puuid") String puuid,
@@ -68,7 +77,7 @@ public class LolController {
     }
 
     @PostMapping("/profile/{puuid}/refresh")
-    public ResponseEntity<Void> refreshProfile(
+    public ResponseEntity<?> refreshProfile(
             @PathVariable("shard") String shardValue,
             @PathVariable("puuid") String puuid
     ) {
@@ -78,10 +87,24 @@ public class LolController {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Profile not found");
         }
 
-        SummonerService.refresh(profilePuuid, shard);
-        ProfileService.markManuallySeen(profilePuuid);
-        MatchService.queueMatchHistory(profilePuuid, shard, false);
-        return ResponseEntity.noContent().build();
+        CompletableFuture<Boolean> refresh = SummonerService.refreshProfileAsync(profilePuuid, shard);
+        if (!refresh.isDone()) {
+            return ResponseEntity.accepted().cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.RETRY_AFTER, "2")
+                .body(new LolApiError(HttpStatus.ACCEPTED.value(), "profile_refresh_pending",
+                    "Profile refresh is in progress", ResponseMetadata.pending(null, null)));
+        }
+
+        try {
+            if (Boolean.TRUE.equals(refresh.join())) {
+                SummonerView view = profileService.getFresh(shard, profilePuuid);
+                if (view != null) return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(view);
+            }
+        } catch (CompletionException failure) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Profile refresh did not complete", failure);
+        }
+
+        throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Profile refresh did not complete");
     }
 
     @PostMapping("/profile/{puuid}/history")
@@ -99,11 +122,12 @@ public class LolController {
     }
 
     @GetMapping("/profile/{puuid}/matches")
+    @Cached(Resource.MATCH_LIST)
     public CompletableFuture<MatchPage> matches(
             @PathVariable("shard") String shardValue,
             @PathVariable("puuid") String puuid,
             @RequestParam(name = "queue", required = false) String queueValue,
-            @RequestParam(name = "limit", defaultValue = "20") int limit,
+            @RequestParam(name = "limit", defaultValue = "" + DEFAULT_MATCH_PAGE_SIZE) int limit,
             @RequestParam(name = "offset", defaultValue = "0") int offset,
             @RequestParam(name = "timeStart", defaultValue = "0") long timeStart,
             @RequestParam(name = "timeEnd", defaultValue = "0") long timeEnd,
@@ -190,6 +214,7 @@ public class LolController {
     }
 
     @GetMapping("/profile/{puuid}/rank-history")
+    @Cached(Resource.PROFILE_STATS)
     public RankHistory rankHistory(
             @PathVariable("shard") String shardValue,
             @PathVariable("puuid") String puuid,
@@ -216,6 +241,7 @@ public class LolController {
     }
 
     @GetMapping("/profile/{puuid}/activity")
+    @Cached(Resource.PROFILE_STATS)
     public ResponseEntity<?> activity(
             @PathVariable("shard") String shardValue,
             @PathVariable("puuid") String puuid,
@@ -244,6 +270,7 @@ public class LolController {
     }
 
     @GetMapping("/profile/{puuid}/matchups")
+    @Cached(Resource.PROFILE_STATS)
     public ResponseEntity<?> matchups(
             @PathVariable("shard") String shardValue,
             @PathVariable("puuid") String puuid,
@@ -269,6 +296,7 @@ public class LolController {
     }
 
     @GetMapping("/profile/{puuid}/records")
+    @Cached(Resource.PROFILE_RECORDS)
     public ResponseEntity<?> records(
             @PathVariable("shard") String shardValue,
             @PathVariable("puuid") String puuid
@@ -286,6 +314,7 @@ public class LolController {
     }
 
     @GetMapping("/profile-by-name/{gameName}/{tagLine}")
+    @Cached(Resource.PROFILE)
     public ResponseEntity<?> profileByName(
             @PathVariable("shard") String shardValue,
             @PathVariable("gameName") String gameName,
@@ -332,6 +361,7 @@ public class LolController {
     }
 
     @GetMapping("/match/{gameId}")
+    @Cached(Resource.MATCH)
     public ResponseEntity<?> match(
             @PathVariable("shard") String shardValue,
             @PathVariable("gameId") String gameId

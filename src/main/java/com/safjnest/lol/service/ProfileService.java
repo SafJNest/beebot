@@ -43,6 +43,19 @@ public class ProfileService {
         return get(shard, puuid, Filter.canonical());
     }
 
+    public SummonerView getFresh(LeagueShard shard, String puuid) {
+        Summoner summoner = MongoDB.findSummoner(puuid, shard);
+        if (summoner == null) return null;
+
+        Filter filter = Filter.canonical();
+        ProfileStatistics statistics = MongoDB.findProfileStatistics(puuid, filter);
+        Map<GameQueueType, Rank> ranks = summoner.ranks();
+        List<Mastery> masteries = summoner.masteries();
+        if (!isCurrent(statistics) || ranks == null || masteries == null) return null;
+
+        return profileView(summoner, shard, filter, statistics, ranks, masteries, null, false);
+    }
+
     public ApiResult<SummonerView> get(LeagueShard shard, String puuid, Filter filter) {
         if (shard == null || puuid == null || puuid.isBlank() || filter == null) return ApiResult.notFound();
         String key = RedisKey.SUMMONER_OVERVIEW.of(LeagueShardUtils.cacheRegion(shard), shard.name(), puuid);
@@ -310,11 +323,6 @@ public class ProfileService {
         MongoDB.touchSummonerLastSeen(puuid);
     }
 
-    public static void refreshProfile(Summoner summoner, LeagueShard shard) {
-        if (summoner == null || summoner.puuid() == null || summoner.puuid().isBlank() || shard == null) return;
-        ComputeScheduler.refreshProfile(summoner, shard);
-    }
-
     // ============================================================================
 
     private ApiResult<SummonerView> profile(Summoner summoner, LeagueShard shard, Filter filter, SummonerView cached) {
@@ -330,12 +338,18 @@ public class ProfileService {
             if (ranks == null) ranks = cached.ranks();
             if (masteries == null && cached.overview() != null) masteries = cached.overview().masteries();
         }
-        SummonerView page = SummonerView.from(summoner, LeaderboardService.resolveRankings(puuid, shard, ranks),
-            statistics, masteries, cached == null || cached.overview() == null ? null : cached.overview().champions())
-            .withMetadata(ResponseMetadata.of(statistics == null ? 0 : statistics.lastUpdate, refresh, filter));
+        SummonerView page = profileView(summoner, shard, filter, statistics, ranks, masteries, cached, refresh);
         if (!refresh) RedisClient.set(RedisKey.SUMMONER_OVERVIEW, page,
             LeagueShardUtils.cacheRegion(shard), shard.name(), puuid);
         return refresh ? ApiResult.partial(page, page.metadata()) : ApiResult.ready(page, page.metadata());
+    }
+
+    private static SummonerView profileView(Summoner summoner, LeagueShard shard, Filter filter,
+            ProfileStatistics statistics, Map<GameQueueType, Rank> ranks, List<Mastery> masteries,
+            SummonerView cached, boolean refresh) {
+        return SummonerView.from(summoner, LeaderboardService.resolveRankings(summoner.puuid(), shard, ranks),
+            statistics, masteries, cached == null || cached.overview() == null ? null : cached.overview().champions())
+            .withMetadata(ResponseMetadata.of(statistics == null ? 0 : statistics.lastUpdate, refresh, filter));
     }
 
     private void loadProfile(CompletableFuture<Summoner> future, LeagueShard shard, Filter filter) {

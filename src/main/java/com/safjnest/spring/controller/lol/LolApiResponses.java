@@ -19,7 +19,13 @@ public final class LolApiResponses {
             String notFoundMessage
     ) {
         return switch (result.status()) {
-            case READY, PARTIAL -> ResponseEntity.ok(result.payload());
+            case READY, PARTIAL -> {
+                ResponseEntity.BodyBuilder response = ResponseEntity.ok();
+                if (result.status() == ApiResult.Status.PARTIAL
+                        || (result.metadata() != null && Boolean.TRUE.equals(result.metadata().refresh())))
+                    response.header(LolApiCache.CDN_CACHE_CONTROL, "no-store");
+                yield response.body(result.payload());
+            }
             case PENDING -> {
                 ResponseEntity.BodyBuilder response = ResponseEntity.status(HttpStatus.ACCEPTED);
                 if (result.metadata() != null && result.metadata().jobIds() != null)

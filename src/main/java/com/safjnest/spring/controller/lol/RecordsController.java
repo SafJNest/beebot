@@ -11,6 +11,8 @@ import com.safjnest.lol.model.record.RecordMetric;
 import com.safjnest.lol.model.record.RecordPage;
 import com.safjnest.lol.model.record.RecordsOverview;
 import com.safjnest.lol.service.ProfileRecordService;
+import com.safjnest.spring.controller.lol.LolApiCache.Cached;
+import com.safjnest.spring.controller.lol.LolApiCache.Resource;
 
 @RestController
 @RequestMapping("/api/lol/records")
@@ -23,6 +25,7 @@ public class RecordsController {
     }
 
     @GetMapping
+    @Cached(Resource.RECORDS)
     public RecordsOverview overview(
             @RequestParam(name = "region", required = false) String regionValue
     ) {
@@ -30,6 +33,7 @@ public class RecordsController {
     }
 
     @GetMapping("/HIGHEST_MASTERY/{champion}")
+    @Cached(Resource.RECORDS)
     public RecordPage highestMasteryByChampion(
             @PathVariable("champion") String championValue,
             @RequestParam(name = "region", required = false) String regionValue,
@@ -47,6 +51,7 @@ public class RecordsController {
     }
 
     @GetMapping("/{metric}")
+    @Cached(Resource.RECORDS)
     public RecordPage metric(
             @PathVariable("metric") String metricValue,
             @RequestParam(name = "region", required = false) String regionValue,

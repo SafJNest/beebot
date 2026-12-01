@@ -10,6 +10,8 @@ import com.safjnest.lol.model.ResponseMetadata;
 import com.safjnest.lol.model.leaderboard.LeaderboardPage;
 import com.safjnest.lol.model.leaderboard.LeaderboardDistribution;
 import com.safjnest.lol.service.LeaderboardService;
+import com.safjnest.spring.controller.lol.LolApiCache.Cached;
+import com.safjnest.spring.controller.lol.LolApiCache.Resource;
 
 @RestController
 @RequestMapping("/api/lol")
@@ -22,6 +24,7 @@ public class LeaderboardController {
     }
 
     @GetMapping("/leaderboard")
+    @Cached(Resource.LEADERBOARD)
     public ResponseEntity<?> leaderboard(
             @RequestParam(value = "rank", required = false) String rankValue,
             @RequestParam(value = "summoner", required = false) String summonerValue,
@@ -72,6 +75,7 @@ public class LeaderboardController {
     }
 
     @GetMapping("/leaderboard/rank-distribution")
+    @Cached(Resource.RANK_AGGREGATES)
     public LeaderboardDistribution rankDistribution(
             @RequestParam(value = "region", required = false) String regionValue,
             @RequestParam(value = "queue", required = false) String queueValue
@@ -83,6 +87,7 @@ public class LeaderboardController {
     }
 
     @GetMapping("/leaderboard/top-regions")
+    @Cached(Resource.RANK_AGGREGATES)
     public LeaderboardDistribution topRegions(
             @RequestParam("rank") String rankValue,
             @RequestParam(value = "queue", required = false) String queueValue

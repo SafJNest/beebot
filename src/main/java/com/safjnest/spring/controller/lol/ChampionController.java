@@ -10,6 +10,8 @@ import com.safjnest.lol.model.ApiResult;
 import com.safjnest.lol.service.ChampionService;
 import com.safjnest.lol.utils.GameQueueTypeUtils;
 import com.safjnest.lol.utils.LeagueShardUtils;
+import com.safjnest.spring.controller.lol.LolApiCache.Cached;
+import com.safjnest.spring.controller.lol.LolApiCache.Resource;
 
 import no.stelar7.api.r4j.basic.constants.api.regions.LeagueShard;
 import no.stelar7.api.r4j.basic.constants.types.lol.GameQueueType;
@@ -32,6 +34,7 @@ public class ChampionController {
     }
 
     @GetMapping("/champions/tier-list")
+    @Cached(Resource.TIER_LIST)
     public ResponseEntity<?> tierList(
             @RequestParam(value = "patch", required = false) String patchValue,
             @RequestParam(value = "rank", required = false) String rankValue,
@@ -53,6 +56,7 @@ public class ChampionController {
     }
 
     @GetMapping("/champion/{champion}")
+    @Cached(Resource.CHAMPION)
     public ResponseEntity<?> champion(
             @PathVariable("champion") String championValue,
             @RequestParam(value = "patch", required = false) String patchValue,

@@ -30,7 +30,11 @@ public record Settings(Runtime runtime, Api api, BotSettings bot, ServiceSetting
     public record Runtime(boolean testing, String host, String bot) {}
 
     public record Api(Integer port, String cdnUrl, Discord discord,
-            @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) String lolBearerToken, Mcp mcp) {
+            @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) String lolBearerToken, Mcp mcp, boolean lolCloudflareCache) {
+        public Api(Integer port, String cdnUrl, Discord discord, String lolBearerToken, Mcp mcp) {
+            this(port, cdnUrl, discord, lolBearerToken, mcp, false);
+        }
+
         public Api {
             if (port == null)
                 port = 8080;

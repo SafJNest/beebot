@@ -10,6 +10,9 @@ import java.util.Locale;
 import java.util.Map;   
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.TimeUnit;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.safjnest.database.nosql.MongoDB;
@@ -20,6 +23,7 @@ import com.safjnest.lol.model.Filter;
 import com.safjnest.lol.model.match.LiveGame;
 import com.safjnest.lol.queue.QueueHandler;
 import com.safjnest.lol.queue.job.JobPriority;
+import com.safjnest.lol.queue.scheduler.ComputeScheduler;
 import com.safjnest.lol.queue.scheduler.RiotScheduler;
 import com.safjnest.lol.model.statistics.ProfileStatistics;
 
@@ -40,23 +44,48 @@ import no.stelar7.api.r4j.pojo.shared.RiotAccount;
 
 public final class SummonerService {
 
-    private record SummonerAutocompleteChoice(String riotId, String puuid) {}
-
-    public record RefreshResult(
-        no.stelar7.api.r4j.pojo.lol.summoner.Summoner summoner,
-        boolean refreshed
-    ) {
-        private static RefreshResult ignored() {
-            return new RefreshResult(null, false);
-        }
-    }
-
+    private static final ConcurrentMap<RefreshKey, RefreshWork> PROFILE_REFRESHES = new ConcurrentHashMap<>();
     private static final TypeReference<List<SummonerView>> SUMMONER_SEARCH_TYPE =
         new TypeReference<List<SummonerView>>() {};
     private static final TypeReference<List<SummonerAutocompleteChoice>> SUMMONER_AUTOCOMPLETE_TYPE =
         new TypeReference<>() {};
 
     private static final no.stelar7.api.r4j.impl.R4J RIOT_API = LeagueHandler.getRiotApi();
+
+    private record SummonerAutocompleteChoice(String riotId, String puuid) {}
+
+    private record RefreshKey(String puuid, LeagueShard shard) {}
+
+    public record RefreshResult(
+        no.stelar7.api.r4j.pojo.lol.summoner.Summoner summoner,
+        boolean refreshed,
+        CompletableFuture<Boolean> profileUpdate
+    ) {
+        private static RefreshResult ignored() {
+            return new RefreshResult(null, false, CompletableFuture.completedFuture(false));
+        }
+    }
+
+    private static final class RefreshWork {
+        private final CompletableFuture<RefreshResult> source;
+        private CompletableFuture<Boolean> profile;
+
+        private RefreshWork(CompletableFuture<RefreshResult> source) {
+            this.source = source;
+        }
+
+        private synchronized CompletableFuture<Boolean> completeProfile(RefreshKey key) {
+            if (profile == null) {
+                profile = source.thenComposeAsync(result -> {
+                    if (!result.refreshed()) return result.profileUpdate();
+                    ProfileService.markManuallySeen(key.puuid());
+                    MatchService.queueMatchHistory(key.puuid(), key.shard(), false);
+                    return result.profileUpdate();
+                });
+            }
+            return profile;
+        }
+    }
 
     private SummonerService() {
     }
@@ -127,18 +156,14 @@ public final class SummonerService {
     }
 
     public static CompletableFuture<RefreshResult> refreshAsync(String puuid, LeagueShard shard) {
-        if (!valid(puuid, shard)
-                || !RedisClient.claim(RedisKey.R4J_SUMMONER_REFRESH_COOLDOWN, "1", shard.name(), puuid)) {
-            return CompletableFuture.completedFuture(RefreshResult.ignored());
-        }
+        if (!valid(puuid, shard)) return CompletableFuture.completedFuture(RefreshResult.ignored());
+        return refreshWork(new RefreshKey(puuid, shard)).source;
+    }
 
-        invalidateRefreshSourceCaches(puuid, shard);
-        return refreshRiotAccountAsync(puuid, shard).thenCompose(account -> refreshRiotSummonerAsync(puuid, shard)
-            .thenComposeAsync(source -> refreshProfile(source, account)))
-            .exceptionally(exception -> {
-                System.err.println("Summoner refresh failed puuid=" + puuid + " shard=" + shard + " " + exception.getMessage());
-                return RefreshResult.ignored();
-            });
+    public static CompletableFuture<Boolean> refreshProfileAsync(String puuid, LeagueShard shard) {
+        if (!valid(puuid, shard)) return CompletableFuture.completedFuture(false);
+        RefreshKey key = new RefreshKey(puuid, shard);
+        return refreshWork(key).completeProfile(key);
     }
 
     public static no.stelar7.api.r4j.pojo.lol.summoner.Summoner getRiotSummoner(String puuid, LeagueShard shard) {
@@ -407,6 +432,31 @@ public final class SummonerService {
 
     // ============================================================================
 
+    private static RefreshWork refreshWork(RefreshKey key) {
+        return PROFILE_REFRESHES.computeIfAbsent(key, request -> {
+            RefreshWork work = new RefreshWork(startRefresh(request.puuid(), request.shard()));
+            // Keep the outcome for POST retries, even when the work outlasts the Redis cooldown.
+            work.source.thenCompose(RefreshResult::profileUpdate).whenCompleteAsync(
+                (ready, failure) -> PROFILE_REFRESHES.remove(request, work),
+                CompletableFuture.delayedExecutor(RedisKey.R4J_SUMMONER_REFRESH_COOLDOWN.ttlSeconds(), TimeUnit.SECONDS));
+            return work;
+        });
+    }
+
+    private static CompletableFuture<RefreshResult> startRefresh(String puuid, LeagueShard shard) {
+        if (!RedisClient.claim(RedisKey.R4J_SUMMONER_REFRESH_COOLDOWN, "1", shard.name(), puuid)) {
+            return CompletableFuture.completedFuture(RefreshResult.ignored());
+        }
+
+        invalidateRefreshSourceCaches(puuid, shard);
+        return refreshRiotAccountAsync(puuid, shard).thenCompose(account -> refreshRiotSummonerAsync(puuid, shard)
+            .thenComposeAsync(source -> refreshProfile(source, account)))
+            .exceptionally(exception -> {
+                System.err.println("Summoner refresh failed puuid=" + puuid + " shard=" + shard + " " + exception.getMessage());
+                return RefreshResult.ignored();
+            });
+    }
+
     private static String normalizeAccountPart(String value) {
         return value.trim().toLowerCase(Locale.ROOT);
     }
@@ -495,10 +545,7 @@ public final class SummonerService {
         LeagueShard sourceShard = source.getPlatform();
         return RankService.refreshAsync(source.getPUUID(), sourceShard)
             .thenCompose(ignored -> MasteryService.refreshAsync(source.getPUUID(), sourceShard))
-            .thenApply(ignored -> {
-                ProfileService.refreshProfile(profile, sourceShard);
-                return new RefreshResult(source, true);
-            });
+            .thenApply(ignored -> new RefreshResult(source, true, ComputeScheduler.refreshProfile(profile, sourceShard)));
     }
 
     private static void invalidateRefreshSourceCaches(String puuid, LeagueShard shard) {

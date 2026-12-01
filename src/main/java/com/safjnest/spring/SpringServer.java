@@ -60,7 +60,7 @@ public class SpringServer {
         registerFilter(context, "beebotAuth", "/*", new AuthFilter(auth::authenticate));
         registerFilter(context, "lolCors", LOL_API_MAPPING, lolCors());
         registerFilter(context, "lolBearerAuth", LOL_API_MAPPING, new LolBearerAuthFilter(api.lolBearerToken()));
-        registerDispatcher(context, auth);
+        registerDispatcher(context, auth, api);
         Wrapper mcp = Tomcat.addServlet(context, "iodidMcp", new IodidMcpServlet(api.mcp()));
         mcp.setLoadOnStartup(LOAD_ON_STARTUP);
         context.addServletMappingDecoded("/mcp", "iodidMcp");
@@ -103,9 +103,12 @@ public class SpringServer {
         return new CorsFilter(source);
     }
 
-    private static void registerDispatcher(Context context, DiscordAuthService auth) {
+    private static void registerDispatcher(Context context, DiscordAuthService auth, Settings.Api api) {
         AnnotationConfigWebApplicationContext applicationContext = new AnnotationConfigWebApplicationContext();
-        applicationContext.addBeanFactoryPostProcessor(factory -> factory.registerSingleton("discordAuthService", auth));
+        applicationContext.addBeanFactoryPostProcessor(factory -> {
+            factory.registerSingleton("discordAuthService", auth);
+            factory.registerSingleton("apiSettings", api);
+        });
         applicationContext.register(LolApiConfig.class);
 
         DispatcherServlet dispatcherServlet = new ApiDispatcherServlet(applicationContext);
