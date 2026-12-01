@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.regex.Pattern;
 
 import org.springframework.core.MethodParameter;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -95,6 +96,7 @@ public final class LolApiCache implements ResponseBodyAdvice<Object> {
 
         String tags = tags(resource, body, http);
         if (tags != null) {
+            response.getHeaders().add(HttpHeaders.VARY, HttpHeaders.AUTHORIZATION);
             response.getHeaders().set(CDN_CACHE_CONTROL, "s-maxage=" + resource.seconds);
             response.getHeaders().set(CACHE_TAG, tags);
         }
