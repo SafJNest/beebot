@@ -25,7 +25,6 @@ import com.safjnest.lol.queue.scheduler.ComputeScheduler;
 import com.safjnest.lol.queue.scheduler.DatabaseWorkerType;
 import com.safjnest.lol.queue.scheduler.RiotScheduler;
 import com.safjnest.lol.queue.scheduler.SyncScheduler;
-import com.safjnest.lol.service.ChampionService;
 import com.safjnest.lol.service.AggregateService;
 import com.safjnest.lol.service.CompetitiveService;
 import com.safjnest.lol.service.FacetsService;
@@ -626,7 +625,7 @@ public class Test extends Command {
                 job.phase("MATCHUPS");
                 if (matchesFound == 0) return "No matches found for this PUUID and shard.";
                 boolean generated = new ProfileService().generateMatchups(puuid, shard, filter);
-                ProfileMatchups matchups = generated ? MongoDB.findProfileMatchups(puuid, filter) : null;
+                ProfileMatchups matchups = generated ? MongoDB.findProfileMatchups(puuid, shard, filter) : null;
                 int championBuckets = matchups == null || matchups.champions() == null
                     ? 0 : matchups.champions().size();
                 return "Read " + matchesFound + " matches; champion buckets=" + championBuckets
@@ -729,7 +728,7 @@ public class Test extends Command {
         ProfileService profileService = new ProfileService();
         int refreshed = 0;
         for (LeagueShard shard : LeagueShardUtils.getActives()) {
-            int result = profileService.refreshAll(shard, true);
+            int result = profileService.refreshAll(shard);
             if (result > 0) refreshed += result;
         }
         System.out.println("[Regenerate profiles] refreshed=" + refreshed);
@@ -761,9 +760,8 @@ public class Test extends Command {
     }
 
     private static void regenerateIndexables() {
-        int champions = new ChampionService().refreshIndexables().size();
         int profiles = new ProfileService().refreshIndexables().size();
-        System.out.println("[Regenerate indexables] champions=" + champions + " profiles=" + profiles);
+        System.out.println("[Regenerate indexables] profiles=" + profiles);
     }
 
     private static void replyRankingStatus(CommandEvent event) {

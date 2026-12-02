@@ -19,9 +19,6 @@ import java.security.NoSuchAlgorithmException;
 import java.util.regex.Pattern;
 
 import org.bson.Document;
-import org.bson.BsonBinaryWriter;
-import org.bson.codecs.EncoderContext;
-import org.bson.io.BasicOutputBuffer;
 import org.bson.types.Binary;
 import org.bson.types.ObjectId;
 import org.bson.conversions.Bson;
@@ -56,7 +53,6 @@ import com.mongodb.client.result.UpdateResult;
 import com.safjnest.App;
 import com.safjnest.database.sql.QueryRecord;
 import com.safjnest.database.sql.QueryRecordParser;
-import com.safjnest.lol.utils.ItemUtils;
 import com.safjnest.lol.model.Build;
 import com.safjnest.lol.model.ChampionBuildSnapshot;
 import com.safjnest.lol.model.statistics.ChampionStatsDocument;
@@ -87,7 +83,6 @@ import com.safjnest.lol.model.summoner.Summoner;
 import com.safjnest.lol.utils.GameQueueTypeUtils;
 import com.safjnest.lol.utils.LeagueConstants;
 import com.safjnest.lol.utils.PatchUtils;
-import com.safjnest.lol.utils.LaneTypeUtils;
 import com.safjnest.lol.utils.LeagueShardUtils;
 import com.safjnest.lol.utils.MatchMemoryUtils;
 import com.safjnest.lol.queue.job.Job;
@@ -113,14 +108,12 @@ public final class MongoDB {
     private static final int RANK_PROGRESS_HISTORY_BULK_SIZE = 1_000;
     private static final int COMPETITIVE_REBUILD_BATCH_SIZE = 250;
     private static final int COMPETITIVE_ID_BYTES = 16;
-    private static final int PROFILE_RECORD_MATCH_BATCH_SIZE = 250;
     private static final int AI_TRAINING_CURSOR_BATCH_SIZE = 10_000;
     private static final String COMPRESSED_STORAGE_ENGINE_CONFIG = "block_compressor=zstd";
     private static final String MATCH_FACETS_COLLECTION = "match_facets";
     private static final Logger CHAMPION_INPUT_LOG = LoggerFactory.getLogger("ChampionInput");
     private static final int CHAMPION_MATCH_BATCH_SIZE = 2_000;
     private static final int CHAMPION_EVENT_BATCH_SIZE = 1_000;
-    private static final int CHAMPION_BUILD_MAX_BSON_BYTES = 16 * 1024 * 1024 - 256 * 1024;
     private static final List<String> CHAMPION_BUILD_PARTICIPANT_PROJECTION_FIELDS = List.of(
             "participants.id", "participants.puuid", "participants.champion", "participants.lane", "participants.win",
             "participants.boots", "participants.subTeamPlacement",
@@ -131,8 +124,6 @@ public final class MongoDB {
             "participants.primaryRunes", "participants.secondaryRunes", "participants.statsRunes");
     private static final String AGGREGATES_COLLECTION = "aggregates";
     private static final String COMPETITIVE_COLLECTION = "competitive";
-    private static final String CHAMPION_INDEXABLES_COLLECTION = "champions_indexable";
-    private static final String PROFILE_INDEXABLES_COLLECTION = "profiles_indexable";
     private static final String PROFILE_RECORDS_COLLECTION = "profile_records";
     private static final List<String> INDEXABLE_PROFILE_RANKS = List.of(
             TierDivisionType.MASTER_I.name(),
@@ -147,10 +138,10 @@ public final class MongoDB {
             GameQueueType.NORMAL_5X5_DRAFT.name(),
             GameQueueType.TEAM_BUILDER_DRAFT_UNRANKED_5X5.name());
     private static final List<String> COLLECTION_NAMES = List.of(
-            "summoner", "match", "match_events", MATCH_FACETS_COLLECTION, "profile_statistics", "champion",
-            "champion_builds", "champion_stats", "profile_activity", "profile_matchups", PROFILE_RECORDS_COLLECTION, AGGREGATES_COLLECTION,
-            COMPETITIVE_COLLECTION,
-            CHAMPION_INDEXABLES_COLLECTION, PROFILE_INDEXABLES_COLLECTION, "migration_runs");
+            "summoner", "match", "match_events", MATCH_FACETS_COLLECTION,
+            MongoAnalytics.CHAMPION_MANIFEST, MongoAnalytics.CHAMPION_BUILDS, MongoAnalytics.CHAMPION_STATS,
+            MongoAnalytics.PROFILE_MANIFEST, MongoAnalytics.PROFILE_ANALYTICS, PROFILE_RECORDS_COLLECTION,
+            AGGREGATES_COLLECTION, COMPETITIVE_COLLECTION, "migration_runs");
     private static void ensureCollections(MongoDatabase database) {
         List<String> existing = database.listCollectionNames().into(new ArrayList<>());
         for (String name : COLLECTION_NAMES) if (!existing.contains(name)) {
@@ -756,55 +747,8 @@ public final class MongoDB {
         return result;
     }
 
-    public static Map<Integer, Map<LaneType, Integer>> findChampionRoleGames() {
-        String current = patchMajor(PatchUtils.getPatch());
-        String previous = patchMajor(PatchUtils.getPreviousPatch());
-
-        List<Bson> pipeline = List.of(
-                new Document("$match", Filters.in("patchMajor", List.of(current, previous))),
-                new Document("$unwind", "$participants"),
-                new Document("$match", Filters.in("participants.lane", playableRoleNames())),
-                new Document("$group", new Document("_id", new Document("champion", "$participants.champion")
-                        .append("role", "$participants.lane")).append("games", new Document("$sum", 1))),
-                new Document("$sort", new Document("_id.champion", 1))
-        );
-        Map<Integer, Map<LaneType, Integer>> result = new LinkedHashMap<>();
-        for (Document document : matches().aggregate(pipeline)) {
-            Document id = document.get("_id", Document.class);
-            if (id == null) continue;
-            int champion = (int) number(id.get("champion"));
-            LaneType role = enumValue(LaneType.class, id.getString("role"));
-            if (champion == 0 || role == null || !LaneTypeUtils.playables().contains(role)) continue;
-            result.computeIfAbsent(champion, ignored -> new LinkedHashMap<>())
-                    .put(role, (int) number(document.get("games")));
-        }
-        return result;
-    }
-
     public static List<ChampionIndexable> findChampionIndexables(String patch) {
-        String majorPatch = patchMajor(patch);
-        if (majorPatch == null || majorPatch.isBlank()) return List.of();
-
-        List<ChampionIndexable> result = new ArrayList<>();
-        for (Document document : championIndexables().find(Filters.eq("patchMajor", majorPatch))) {
-            int champion = (int) number(document.get("championId"));
-            LaneType role = enumValue(LaneType.class, document.getString("role"));
-            if (champion == 0 || role == null || !LaneTypeUtils.playables().contains(role)) continue;
-            result.add(new ChampionIndexable(
-                    champion,
-                    role,
-                    (int) number(document.get("games")),
-                    document.getBoolean("indexable", false),
-                    number(document.get("lastUpdate"))));
-        }
-        result.sort((left, right) -> {
-            int championOrder = Integer.compare(left.champion(), right.champion());
-            if (championOrder != 0) return championOrder;
-            int gamesOrder = Integer.compare(right.games(), left.games());
-            return gamesOrder != 0 ? gamesOrder
-                    : Integer.compare(LaneTypeUtils.playableOrder(left.role()), LaneTypeUtils.playableOrder(right.role()));
-        });
-        return result;
+        return MongoAnalytics.findChampionIndexables(patch);
     }
 
     public static String getSummonerNameById(String puuid, LeagueShard shard) {
@@ -1358,28 +1302,6 @@ public final class MongoDB {
         }
     }
 
-    public static void forEachProfileRecordMatch(
-        String puuid,
-        LeagueShard shard,
-        Filter filter,
-        Consumer<Match> consumer
-    ) {
-        if (puuid == null || puuid.isBlank() || filter == null || consumer == null) return;
-        List<Match> batch = new ArrayList<>(PROFILE_RECORD_MATCH_BATCH_SIZE);
-        try (MongoCursor<Document> cursor = matches().find(buildMatchFilter(puuid, shard, filter, 0, 0))
-                .projection(profileStatisticsMatchProjection())
-                .sort(Sorts.ascending("timeStart"))
-                .iterator()) {
-            while (cursor.hasNext()) {
-                Match match = read(matchRecord(cursor.next()), Match.class);
-                if (!ProfileStatistics.matchesFilter(match, puuid, filter)) continue;
-                batch.add(match);
-                if (batch.size() == PROFILE_RECORD_MATCH_BATCH_SIZE) flushProfileRecordMatches(batch, consumer);
-            }
-        }
-        flushProfileRecordMatches(batch, consumer);
-    }
-
         public static List<com.safjnest.lol.model.match.Match> findAnalysisMatches(
             String puuid,
             LeagueShard shard,
@@ -1436,21 +1358,6 @@ public final class MongoDB {
             if (puuid != null) result.add(puuid);
         }
         return result;
-    }
-
-        public static QueryRecord findSummaryProjection(
-            String puuid,
-            LeagueShard shard,
-            long timeStart,
-            long timeEnd,
-            GameQueueType queue) {
-        Document document = profileStatistics().find(Filters.and(
-                Filters.eq("puuid", puuid),
-                Filters.gte("timeEnd", timeStart),
-                Filters.lte("timeStart", timeEnd)))
-            .sort(Sorts.descending("timeEnd"))
-            .first();
-        return document == null ? null : profileRecord(document);
     }
 
     public static List<QueryRecord> findSummonerData(
@@ -1516,41 +1423,25 @@ public final class MongoDB {
     }
 
     public static List<ProfileIndexable> refreshProfileIndexables() {
-        List<Document> candidates = new ArrayList<>();
-        for (Document document : summoners().find(profileIndexableFilter())
-                .projection(Projections.include("_id", "puuid", "riotId", "region"))
-                .sort(Sorts.ascending("region", "riotId"))) {
-            String puuid = puuid(document);
-            String riotId = document.getString("riotId");
-            String region = document.getString("region");
-            if (puuid == null || puuid.isBlank() || riotId == null || riotId.isBlank()
-                    || region == null || region.isBlank()) continue;
-            candidates.add(new Document("_id", puuid).append("riotId", riotId).append("region", region));
-        }
+        MongoCollection<Document> profiles = summoners();
+        Bson eligible = profileIndexableFilter();
+        Bson indexable = Filters.eq("indexable", true);
 
-        long now = System.currentTimeMillis();
-        Set<String> ids = new HashSet<>();
-        List<WriteModel<Document>> operations = new ArrayList<>(candidates.size());
-        for (Document candidate : candidates) {
-            String puuid = candidate.getString("_id");
-            ids.add(puuid);
-            operations.add(new UpdateOneModel<>(Filters.eq("_id", puuid), Updates.combine(
-                    Updates.set("puuid", puuid),
-                    Updates.set("riotId", candidate.getString("riotId")),
-                    Updates.set("region", candidate.getString("region")),
-                    Updates.setOnInsert("lastUpdate", now)),
-                    new UpdateOptions().upsert(true)));
-        }
-        if (!operations.isEmpty()) bulkWrite(profileIndexables(), operations);
-        deleteStaleProfileIndexables(ids);
+        if (!profiles.updateMany(Filters.and(eligible, Filters.ne("indexable", true)),
+                Updates.set("indexable", true)).wasAcknowledged())
+            throw new IllegalStateException("Mongo profile indexable update was not acknowledged");
+
+        if (!profiles.updateMany(Filters.and(indexable, Filters.nor(eligible)),
+                Updates.unset("indexable")).wasAcknowledged())
+            throw new IllegalStateException("Mongo profile indexable cleanup was not acknowledged");
 
         return findProfileIndexables();
     }
 
     public static List<ProfileIndexable> findProfileIndexables() {
         List<ProfileIndexable> result = new ArrayList<>();
-        for (Document document : profileIndexables().find()
-                .projection(Projections.include("riotId", "region"))
+        for (Document document : summoners().find(Filters.eq("indexable", true))
+                .projection(Projections.fields(Projections.include("riotId", "region"), Projections.excludeId()))
                 .sort(Sorts.ascending("region", "riotId"))) {
             String riotId = document.getString("riotId");
             String region = document.getString("region");
@@ -1567,25 +1458,24 @@ public final class MongoDB {
         return document == null ? null : record(document);
     }
 
-    public static ProfileStatistics findProfileStatistics(String puuid, Filter filter) {
-        if (puuid == null || puuid.isBlank() || filter == null) return null;
-        Document document = profileStatistics().find(Filters.and(
-                Filters.eq("puuid", puuid), Filters.eq("filterKey", filter.toSummonerKey()))).first();
-        return document == null ? null : readProfileStatistics(document);
+    public static ProfileStatistics findProfileStatistics(String puuid, LeagueShard shard, Filter filter) {
+        return MongoAnalytics.readProfile(puuid, shard, filter, MongoAnalytics.ProfileType.STATISTICS, ProfileStatistics.class);
     }
 
-    public static ProfileActivity findProfileActivity(String puuid, Filter filter) {
-        if (puuid == null || puuid.isBlank() || filter == null) return null;
-        Document document = profileActivity().find(Filters.and(
-                Filters.eq("puuid", puuid), Filters.eq("filterKey", filter.toSummonerKey()))).first();
-        return document == null ? null : readProfileActivity(document);
+    public static ProfileActivity findProfileActivity(String puuid, LeagueShard shard, Filter filter) {
+        return MongoAnalytics.readProfile(puuid, shard, filter, MongoAnalytics.ProfileType.ACTIVITY, ProfileActivity.class);
     }
 
-    public static ProfileMatchups findProfileMatchups(String puuid, Filter filter) {
-        if (puuid == null || puuid.isBlank() || filter == null) return null;
-        Document document = profileMatchups().find(Filters.and(
-                Filters.eq("puuid", puuid), Filters.eq("filterKey", filter.toSummonerKey()))).first();
-        return document == null ? null : readProfileMatchups(document);
+    public static ProfileMatchups findProfileMatchups(String puuid, LeagueShard shard, Filter filter) {
+        return MongoAnalytics.readProfile(puuid, shard, filter, MongoAnalytics.ProfileType.MATCHUPS, ProfileMatchups.class);
+    }
+
+    public static long findProfileEmptyRecordsUpdatedAt(String puuid, LeagueShard shard, Filter filter) {
+        return MongoAnalytics.profileEmptyRecordsUpdatedAt(puuid, shard, filter);
+    }
+
+    public static void publishProfileRecords(String puuid, LeagueShard shard, Filter filter, int count) {
+        MongoAnalytics.publishProfileRecords(puuid, shard, filter, count);
     }
 
     public static List<ProfileRecord> findProfileRecords(String puuid, Filter filter) {
@@ -1662,131 +1552,65 @@ public final class MongoDB {
         return profileRecords().countDocuments(Filters.and(filters));
     }
 
-    public static List<Filter> findProfileRefreshFilters(String puuid) {
-        if (puuid == null || puuid.isBlank()) return List.of();
-
-        Map<String, Filter> filters = new LinkedHashMap<>();
-        readProfileRefreshFilters(profileStatistics(), puuid, filters);
-        readProfileRefreshFilters(profileActivity(), puuid, filters);
-        readProfileRefreshFilters(profileMatchups(), puuid, filters);
-        return new ArrayList<>(filters.values());
+    public static Map<String, ProfileStatistics> findProfileStatistics(List<String> puuids, LeagueShard shard, Filter filter) {
+        return MongoAnalytics.readProfileStatistics(puuids, filter, ignored -> shard);
     }
 
-    public static void pruneProfileNonCanonical(
-        String puuid,
-        Filter statisticsFilter,
-        Filter activityFilter,
-        Filter matchupsFilter
-    ) {
-        if (puuid == null || puuid.isBlank() || statisticsFilter == null
-                || activityFilter == null || matchupsFilter == null) return;
-        profileStatistics().deleteMany(Filters.and(Filters.eq("puuid", puuid),
-            Filters.ne("filterKey", statisticsFilter.toSummonerKey())));
-        profileActivity().deleteMany(Filters.and(Filters.eq("puuid", puuid),
-            Filters.ne("filterKey", activityFilter.toSummonerKey())));
-        profileMatchups().deleteMany(Filters.and(Filters.eq("puuid", puuid),
-            Filters.ne("filterKey", matchupsFilter.toSummonerKey())));
-    }
-
-    public static ProfileStatistics findProfileStatistics(String puuid, long seasonStart) {
-        return findProfileStatistics(puuid, Filter.summoner(seasonStart, 0));
-    }
-
-    public static Map<String, ProfileStatistics> findProfileStatistics(List<String> puuids, Filter filter) {
-        if (puuids == null || puuids.isEmpty()) return Map.of();
-        if (filter == null) return Map.of();
-        Map<String, ProfileStatistics> result = new HashMap<>();
-        for (int start = 0; start < puuids.size(); start += MAX_BATCH_IDS) {
-            int end = Math.min(puuids.size(), start + MAX_BATCH_IDS);
-            List<String> ids = boundedIds(puuids.subList(start, end));
-            for (Document document : profileStatistics().find(Filters.and(
-                    Filters.in("puuid", ids), Filters.eq("filterKey", filter.toSummonerKey())))
-                    .limit(ids.size())) {
-                ProfileStatistics statistics = readProfileStatistics(document);
-                if (statistics != null) result.put(document.getString("puuid"), statistics);
-            }
-        }
-        return result;
-    }
-
-    public static Map<String, ProfileStatistics> findProfileStatistics(List<String> puuids, long seasonStart) {
-        return findProfileStatistics(puuids, Filter.summoner(seasonStart, 0));
+    public static Map<String, ProfileStatistics> findProfileStatistics(Map<String, LeagueShard> shardsByPuuid, Filter filter) {
+        return MongoAnalytics.readProfileStatistics(new ArrayList<>(shardsByPuuid.keySet()), filter, shardsByPuuid::get);
     }
 
     public record StoredChampionBuilds(ChampionBuildSnapshot snapshot, Build arenaBuild, long updatedAt) {}
 
+    public static final class ChampionPublication {
+
+        private final Filter filter;
+        private final ChampionStatsScope scope;
+        private final Document manifest;
+
+        private ChampionPublication(Filter filter) {
+            this.filter = filter;
+            scope = ChampionStatsScope.from(filter);
+            manifest = MongoAnalytics.championManifest(scope, filter);
+        }
+
+        public long statisticsUpdatedAt() {
+            return MongoAnalytics.statisticsUpdatedAt(manifest);
+        }
+
+        public long buildUpdatedAt() {
+            return MongoAnalytics.buildUpdatedAt(filter, manifest);
+        }
+
+        public ChampionStatsDocument statistics() {
+            return MongoAnalytics.readChampionStats(scope, manifest, List.of(filter.champion()));
+        }
+
+        public StoredChampionBuilds builds() {
+            return MongoAnalytics.readChampionBuilds(filter, manifest);
+        }
+    }
+
+    public static ChampionPublication findChampionPublication(Filter filter) {
+        return new ChampionPublication(filter);
+    }
+
     public static StoredChampionBuilds findStoredChampionBuilds(Filter filter) {
-        Document document = championBuildDocument(filter, null);
-        if (document == null)
-            return null;
-        if (filter.queue() == GameQueueType.CHERRY) {
-            long updatedAt = championBuildUpdatedAt(filter, document);
-            return new StoredChampionBuilds(null, readChampionArenaBuild(filter, document), updatedAt);
-        }
-        ChampionBuildSnapshot snapshot = readChampionBuildSnapshot(filter, document);
-        return new StoredChampionBuilds(snapshot, null, number(document, "lastUpdate"));
+        if (filter.queue() == GameQueueType.CHERRY) requireArenaBuildFilter(filter);
+        return findChampionPublication(filter).builds();
     }
 
-    private static Build readChampionArenaBuild(Filter filter, Document document) {
-        if (document.get("build") instanceof Map<?, ?> payload) {
-            ArenaBuildData arena = readStructured(payload.get("arena"), ArenaBuildData.class);
-            if (arena != null) {
-                return Build.fromArena(filter, arena);
-            }
-        }
-        throw invalidChampionAggregate("build", filter.toKey(), "Invalid build payload");
-    }
-
-    private static Document championBuildDocument(Filter filter, Bson projection) {
-        String key = filter.toKey();
-        if (filter.queue() == GameQueueType.CHERRY) {
-            requireArenaBuildFilter(filter);
-            return builds().find(Filters.and(Filters.eq("_id", key),
-                    Filters.exists("build.arena.coverage.orderedItemGames"),
-                    Filters.nin("build.arena.boots.id", ItemUtils.BASE_BOOTS, ItemUtils.MAGICAL_FOOTWEAR),
-                    Filters.nin("build.arena.coreBuilds.items", ItemUtils.BASE_BOOTS, ItemUtils.MAGICAL_FOOTWEAR)))
-                .projection(projection).first();
-        }
-        return builds().find(Filters.eq("_id", key)).projection(projection).first();
-    }
-
-    private static long championBuildUpdatedAt(Filter filter, Document document) {
-        boolean arena = filter.queue() == GameQueueType.CHERRY;
-        long updatedAt = number(document, arena ? "arenaLastUpdate" : "lastUpdate");
-        if (updatedAt <= 0)
-            throw invalidChampionAggregate("build", filter.toKey(), "Missing build update timestamp");
-        return updatedAt;
-    }
-
-    private static com.safjnest.exception.Exception invalidChampionAggregate(String component, String key, String cause) {
-        return new com.safjnest.exception.Exception(com.safjnest.exception.Exception.Type.INVALID_UPSTREAM_RESPONSE,
-            "champion_" + component + "_invalid", cause + " for " + component + " key=" + key);
-    }
-
-    public static List<Filter> findStoredChampionBuildFilters() {
-        List<Filter> result = new ArrayList<>();
-        for (Document document : builds().find().projection(Projections.include("_id"))) {
-            if (!(document.get("_id") instanceof String key)) {
-                continue;
-            }
-            try {
-                result.add(Filter.fromKey(key));
-            } catch (RuntimeException ignored) {
-                // Ignore invalid filter keys when planning refreshes.
-            }
-        }
-        return result;
+    public static List<Filter> findStoredChampionBuildFilters(String patch) {
+        return MongoAnalytics.findStoredChampionBuildFilters(patch);
     }
 
     public static List<Filter> findChampionBuildRefreshFilters(String patch) {
         return findChampionSourceFilters(patch, true);
     }
 
-    // Old champion_statistics flow removed — use ChampionStatsDocument with scope
-
     public static long findChampionBuildLastUpdate(Filter filter) {
-        Document document = championBuildDocument(filter, Projections.include("lastUpdate", "arenaLastUpdate"));
-        return document == null ? 0 : championBuildUpdatedAt(filter, document);
+        if (filter.queue() == GameQueueType.CHERRY) requireArenaBuildFilter(filter);
+        return MongoAnalytics.findChampionBuildLastUpdate(filter);
     }
 
     public static List<GameQueueType> findChampionQueues(String patch) {
@@ -2444,28 +2268,6 @@ public final class MongoDB {
 
     public record CompetitiveRebuild(long candidates, long entries, long removed) {}
 
-    public static OtpRefresh refreshCanonicalProfileOtp() {
-        Filter filter = Filter.canonical();
-        long scanned = 0;
-        long saved = 0;
-        try (MongoCursor<Document> cursor = profileStatistics().find(Filters.eq("filterKey", filter.toSummonerKey()))
-                .batchSize(COMPETITIVE_REBUILD_BATCH_SIZE)
-                .iterator()) {
-            while (cursor.hasNext()) {
-                Document document = cursor.next();
-                String puuid = document.getString("puuid");
-                ProfileStatistics statistics = readProfileStatistics(document);
-                if (puuid == null || puuid.isBlank() || statistics == null) continue;
-                scanned++;
-                statistics.finish();
-                if (upsertProfileStatistics(puuid, filter, statistics)) saved++;
-            }
-        }
-        return new OtpRefresh(scanned, saved);
-    }
-
-    public record OtpRefresh(long scanned, long saved) {}
-
     public static boolean upsertMasteries(String puuid, LeagueShard shard, List<Mastery> masteries) {
         List<Document> values = new ArrayList<>();
         if (masteries != null) for (Mastery mastery : masteries) values.add(write(mastery));
@@ -2844,51 +2646,16 @@ public final class MongoDB {
         return true;
     }
 
-    public static boolean upsertProfileStatistics(String puuid, Filter filter, ProfileStatistics statistics) {
-        if (puuid == null || puuid.isBlank() || filter == null || statistics == null) return false;
-        String filterKey = filter.toSummonerKey();
-        Document values = JsonCodec.toDocument(statistics);
-        List<Bson> updates = new ArrayList<>(values.size() + 3);
-        updates.add(Updates.set("puuid", puuid));
-        updates.add(Updates.set("filterKey", filterKey));
-        for (Map.Entry<String, Object> entry : values.entrySet()) {
-            if (!"_id".equals(entry.getKey())) updates.add(Updates.set(entry.getKey(), entry.getValue()));
-        }
-        for (String obsolete : List.of("schemaVersion", "statistics", "total", "queueStats", "laneStats", "championStats", "matchups", "duoStats"))
-            updates.add(Updates.unset(obsolete));
-        updates.add(Updates.setOnInsert("_id", new ObjectId()));
-        UpdateResult result = profileStatistics().updateOne(
-                Filters.and(Filters.eq("puuid", puuid), Filters.eq("filterKey", filterKey)),
-                Updates.combine(updates), new UpdateOptions().upsert(true));
-        return result.wasAcknowledged();
+    public static boolean upsertProfileStatistics(String puuid, LeagueShard shard, Filter filter, ProfileStatistics statistics) {
+        return MongoAnalytics.saveProfile(puuid, shard, filter, MongoAnalytics.ProfileType.STATISTICS, statistics);
     }
 
-    public static boolean upsertProfileActivity(String puuid, Filter filter, ProfileActivity activity) {
-        if (puuid == null || puuid.isBlank() || filter == null || activity == null) return false;
-        String filterKey = filter.toSummonerKey();
-        UpdateResult result = profileActivity().updateOne(
-                Filters.and(Filters.eq("puuid", puuid), Filters.eq("filterKey", filterKey)),
-                Updates.combine(
-                        Updates.set("puuid", puuid),
-                        Updates.set("filterKey", filterKey),
-                        Updates.set("activity", structuredWithoutMetadata(activity)),
-                        Updates.setOnInsert("_id", new ObjectId())),
-                new UpdateOptions().upsert(true));
-        return result.wasAcknowledged();
+    public static boolean upsertProfileActivity(String puuid, LeagueShard shard, Filter filter, ProfileActivity activity) {
+        return MongoAnalytics.saveProfile(puuid, shard, filter, MongoAnalytics.ProfileType.ACTIVITY, activity);
     }
 
-    public static boolean upsertProfileMatchups(String puuid, Filter filter, ProfileMatchups matchups) {
-        if (puuid == null || puuid.isBlank() || filter == null || matchups == null) return false;
-        String filterKey = filter.toSummonerKey();
-        UpdateResult result = profileMatchups().updateOne(
-                Filters.and(Filters.eq("puuid", puuid), Filters.eq("filterKey", filterKey)),
-                Updates.combine(
-                        Updates.set("puuid", puuid),
-                        Updates.set("filterKey", filterKey),
-                        Updates.set("matchups", structuredWithoutMetadata(matchups)),
-                        Updates.setOnInsert("_id", new ObjectId())),
-                new UpdateOptions().upsert(true));
-        return result.wasAcknowledged();
+    public static boolean upsertProfileMatchups(String puuid, LeagueShard shard, Filter filter, ProfileMatchups matchups) {
+        return MongoAnalytics.saveProfile(puuid, shard, filter, MongoAnalytics.ProfileType.MATCHUPS, matchups);
     }
 
     public static boolean upsertProfileRecords(String puuid, Filter filter, List<ProfileRecord> records) {
@@ -2965,161 +2732,42 @@ public final class MongoDB {
         return true;
     }
 
-    public static boolean upsertProfileStatistics(String puuid, long seasonStart, ProfileStatistics statistics) {
-        return upsertProfileStatistics(puuid, Filter.summoner(seasonStart, 0), statistics);
-    }
-
-    public static boolean deleteProfileStatistics(String puuid, Filter filter) {
-        if (puuid == null || puuid.isBlank() || filter == null) return false;
-        return profileStatistics().deleteOne(Filters.and(
-                Filters.eq("puuid", puuid), Filters.eq("filterKey", filter.toSummonerKey()))).getDeletedCount() > 0;
-    }
-
-    public static boolean deleteProfileStatistics(String puuid, long seasonStart) {
-        return deleteProfileStatistics(puuid, Filter.summoner(seasonStart, 0));
-    }
-
     public static boolean upsertChampionBuild(ChampionBuildSnapshot snapshot) {
-        if (snapshot == null) {
-            return false;
-        }
-        Document document = standardBuildDocument(snapshot);
-        replace(builds(), document);
-        return true;
+        return MongoAnalytics.saveChampionBuild(snapshot);
     }
 
     public static boolean upsertChampionArena(Filter filter, ArenaBuildData arena) {
-        if (arena == null) return false;
+        if (arena == null)
+            return false;
         requireArenaBuildFilter(filter);
-        Document payload = JsonCodec.toDocument(arena);
-        requireChampionBuildSize(payload);
-        Document update = new Document("$set", new Document("build.arena", payload)
-            .append("arenaLastUpdate", System.currentTimeMillis()))
-            .append("$setOnInsert", new Document("filterKey", filter.toKey()));
-        requireChampionBuildSize(update);
-        UpdateResult result = builds().updateOne(Filters.eq("_id", filter.toKey()), update,
-            new UpdateOptions().upsert(true));
-        if (!result.wasAcknowledged()) throw new IllegalStateException("Arena build update was not acknowledged");
-        return true;
+        return MongoAnalytics.saveChampionArena(filter, arena);
     }
 
-    // New shape: 1 doc per scope (queue|rankBehavior|rank|patch|region) with lanes inside
-    public static boolean upsertChampionStatsDocument(com.safjnest.lol.model.statistics.ChampionStatsDocument doc) {
-        if (doc == null || doc.scope == null) return false;
-        doc._id = doc.scope.toKey();
-        doc.updatedAt = System.currentTimeMillis();
-        doc.ready = true;
-        Document document = new Document("_id", doc._id)
-            .append("scope", new Document("queue", doc.scope.queue() == null ? null : doc.scope.queue().name())
-                .append("rank", doc.scope.rank() == null ? null : doc.scope.rank().name())
-                .append("rankBehavior", doc.scope.rankBehavior().name())
-                .append("patch", doc.scope.patch())
-                .append("region", doc.scope.region() == null ? null : doc.scope.region().name()))
-            .append("games", doc.games)
-            .append("banGames", doc.banGames)
-            .append("previousPatch", doc.previousPatch)
-            .append("ready", true)
-            .append("updatedAt", doc.updatedAt)
-            .append("champions", write(doc.champions));
-        replace(championStats(), document);
-        return true;
-    }
-
-    public static long findChampionStatsLastUpdate(ChampionStatsScope scope) {
-        Document document = championStats().find(Filters.eq("_id", scope.toKey()))
-            .projection(Projections.include("ready", "updatedAt")).first();
-        if (document == null)
-            return 0;
-        long updatedAt = number(document, "updatedAt");
-        if (!Boolean.TRUE.equals(document.get("ready")) || updatedAt <= 0)
-            throw invalidChampionAggregate("stats", scope.toKey(), "Stats document is incomplete");
-        return updatedAt;
+    public static boolean upsertChampionStatsDocument(ChampionStatsDocument stats) {
+        return MongoAnalytics.saveChampionStats(stats);
     }
 
     public static Set<String> findFreshChampionStatsKeys(List<Filter> filters, long cutoff) {
         List<String> keys = new ArrayList<>(filters.size());
-        for (Filter filter : filters)
+        for (Filter filter : filters) {
             keys.add(ChampionStatsScope.from(filter).toKey());
-        Set<String> result = new HashSet<>();
-        for (Document document : findReadyChampionStats(keys, cutoff, "_id")) {
-            result.add(document.getString("_id"));
         }
-        return result;
+        return MongoAnalytics.findFreshChampionStatsKeys(keys, cutoff);
     }
 
     public record ChampionCoverage(long games, long banGames, long updatedAt) {}
 
     public static Map<ChampionStatsScope, ChampionCoverage> findChampionStatisticsCoverage(List<ChampionStatsScope> scopes) {
-        if (scopes.isEmpty())
-            return Map.of();
-        Map<String, ChampionStatsScope> keys = new HashMap<>();
-        for (ChampionStatsScope scope : scopes)
-            keys.put(scope.toKey(), scope);
-        Map<ChampionStatsScope, ChampionCoverage> coverage = new HashMap<>();
-        for (Document document : findReadyChampionStats(keys.keySet(), null, "games", "banGames", "updatedAt")) {
-            coverage.put(keys.get(document.getString("_id")),
-                new ChampionCoverage(number(document, "games"), number(document, "banGames"), number(document, "updatedAt")));
-        }
-        return coverage;
-    }
-
-    private static FindIterable<Document> findReadyChampionStats(Collection<String> keys, Long updatedAfter, String... fields) {
-        Bson filter = Filters.and(Filters.in("_id", keys), Filters.eq("ready", true));
-        if (updatedAfter != null)
-            filter = Filters.and(filter, Filters.gt("updatedAt", updatedAfter));
-        return championStats().find(filter).projection(Projections.include(fields));
+        if (scopes.isEmpty()) return Map.of();
+        return MongoAnalytics.findChampionStatisticsCoverage(scopes);
     }
 
     public static ChampionStatsDocument findChampionStatsDocument(ChampionStatsScope scope) {
-        return findChampionStatsDocument(scope, false);
+        return findChampionStatsDocument(scope, null);
     }
 
-    public static ChampionStatsDocument findChampionStatsDocument(ChampionStatsScope scope, boolean strict) {
-        if (scope == null) return null;
-        Document document = championStats().find(Filters.eq("_id", scope.toKey())).first();
-        if (document == null)
-            return null;
-        ChampionStatsDocument stats = readStructured(document, ChampionStatsDocument.class);
-        if (strict && (stats == null || !scope.equals(stats.scope) || !(document.get("champions") instanceof Map<?, ?>)))
-            throw invalidChampionAggregate("stats", scope.toKey(), "Invalid stats payload");
-        return stats;
-    }
-
-    public static void upsertChampionIndexables(String patch, List<ChampionIndexable> values) {
-        String majorPatch = patchMajor(patch);
-        if (majorPatch == null || majorPatch.isBlank() || values == null) return;
-
-        Map<String, Document> previous = new HashMap<>();
-        for (Document document : championIndexables().find()) {
-            Object id = document.get("_id");
-            if (id != null) previous.put(String.valueOf(id), document);
-        }
-
-        long now = System.currentTimeMillis();
-        Set<String> ids = new HashSet<>();
-        List<WriteModel<Document>> operations = new ArrayList<>();
-        for (ChampionIndexable value : values) {
-            if (value == null || value.champion() == 0 || value.role() == null) continue;
-            String id = value.champion() + "_" + value.role().name();
-            Document old = previous.get(id);
-            boolean changed = old == null || old.getBoolean("indexable", false) != value.indexable();
-            long previousUpdate = old == null ? 0L : number(old.get("lastUpdate"));
-            long lastUpdate = changed
-                    ? previousUpdate == Long.MAX_VALUE ? now : Math.max(now, previousUpdate + 1)
-                    : previousUpdate == 0L ? now : previousUpdate;
-            Document document = new Document("_id", id)
-                    .append("patchMajor", majorPatch)
-                    .append("championId", value.champion())
-                    .append("role", value.role().name())
-                    .append("games", value.games())
-                    .append("indexable", value.indexable())
-                    .append("lastUpdate", lastUpdate);
-            ids.add(id);
-            operations.add(new ReplaceOneModel<>(Filters.eq("_id", id), document,
-                    new ReplaceOptions().upsert(true)));
-        }
-        if (!operations.isEmpty()) bulkWrite(championIndexables(), operations);
-        championIndexables().deleteMany(ids.isEmpty() ? new Document() : Filters.nin("_id", ids));
+    public static ChampionStatsDocument findChampionStatsDocument(ChampionStatsScope scope, Collection<Integer> champions) {
+        return scope == null ? null : MongoAnalytics.readChampionStats(scope, MongoAnalytics.championManifest(scope), champions);
     }
 
     public static <T> T read(QueryRecord record, Class<T> type) {
@@ -3132,7 +2780,6 @@ public final class MongoDB {
                 case "com.safjnest.lol.model.match.Participant" -> readParticipant(record);
                 case "com.safjnest.lol.model.match.Match" -> readMatch(record);
                 case "com.safjnest.lol.model.match.MatchResult" -> readMatchResult(record);
-                case "com.safjnest.lol.model.statistics.ProfileStatistics" -> readProfileStatistics(QueryRecordParser.toDocument(record));
                 default -> readStructured(QueryRecordParser.toDocument(record), type);
             };
             return type.cast(value);
@@ -3516,22 +3163,6 @@ public final class MongoDB {
         }
     }
 
-    private static void flushProfileRecordMatches(List<Match> matches, Consumer<Match> consumer) {
-        if (matches.isEmpty()) return;
-        try {
-            attachEvents(matches);
-            for (Match match : matches) {
-                try {
-                    consumer.accept(match);
-                } finally {
-                    MatchMemoryUtils.release(match);
-                }
-            }
-        } finally {
-            MatchMemoryUtils.release(matches);
-        }
-    }
-
     private static Map<String, Object> decodeMatchEvents(Document document) {
         String data = decodeMatchEventsJson(document);
         if (data.isEmpty()) return new LinkedHashMap<>();
@@ -3628,36 +3259,8 @@ public final class MongoDB {
         return database().getCollection("match_events");
     }
 
-    private static MongoCollection<Document> profileStatistics() {
-        return database().getCollection("profile_statistics");
-    }
-
-    private static MongoCollection<Document> profileActivity() {
-        return database().getCollection("profile_activity");
-    }
-
-    private static MongoCollection<Document> profileMatchups() {
-        return database().getCollection("profile_matchups");
-    }
-
     private static MongoCollection<Document> profileRecords() {
         return database().getCollection(PROFILE_RECORDS_COLLECTION);
-    }
-
-    private static MongoCollection<Document> builds() {
-        return database().getCollection("champion_builds");
-    }
-
-    private static MongoCollection<Document> championStats() {
-        return database().getCollection("champion_stats");
-    }
-
-    private static MongoCollection<Document> championIndexables() {
-        return database().getCollection(CHAMPION_INDEXABLES_COLLECTION);
-    }
-
-    private static MongoCollection<Document> profileIndexables() {
-        return database().getCollection(PROFILE_INDEXABLES_COLLECTION);
     }
 
     private static QueryRecord matchRecord(Document document) {
@@ -3714,10 +3317,6 @@ public final class MongoDB {
             case "UTILITY" -> "SUPPORT";
             default -> null;
         };
-    }
-
-    private static QueryRecord profileRecord(Document document) {
-        return QueryRecordParser.fromDocument(document);
     }
 
     private static Bson matchParticipantFilter(String puuid, int champion, LaneType lane) {
@@ -3868,16 +3467,14 @@ public final class MongoDB {
     }
 
     private static Bson profileIndexableFilter() {
-        List<Bson> ranks = new ArrayList<>();
-        for (GameQueueType queue : List.of(GameQueueType.RANKED_SOLO_5X5, GameQueueType.RANKED_FLEX_SR))
-            ranks.add(Filters.in(rankPath(queue) + ".rank", INDEXABLE_PROFILE_RANKS));
-        return Filters.or(Filters.eq("tracking", true), Filters.or(ranks));
-    }
-
-    private static List<String> playableRoleNames() {
-        List<String> result = new ArrayList<>(LaneTypeUtils.playables().size());
-        for (LaneType role : LaneTypeUtils.playables()) result.add(role.name());
-        return result;
+        Bson active = Filters.or(
+                Filters.eq("tracking", true),
+                Filters.in(rankPath(GameQueueType.RANKED_SOLO_5X5) + ".rank", INDEXABLE_PROFILE_RANKS),
+                Filters.in(rankPath(GameQueueType.RANKED_FLEX_SR) + ".rank", INDEXABLE_PROFILE_RANKS));
+        Bson identified = Filters.or(
+                Filters.regex("puuid", "\\S"),
+                Filters.and(Filters.eq("puuid", null), Filters.regex("_id", "\\S")));
+        return Filters.and(active, identified, Filters.regex("riotId", "\\S"), Filters.regex("region", "\\S"));
     }
 
     static Bson competitiveFilter(TierType rank, GameQueueType queue, String region, LaneType role) {
@@ -3909,22 +3506,6 @@ public final class MongoDB {
             result.add(matchRecord(document));
         }
         return result;
-    }
-
-    private static void readProfileRefreshFilters(
-            MongoCollection<Document> collection,
-            String puuid,
-            Map<String, Filter> filters) {
-        for (Document document : collection.find(Filters.eq("puuid", puuid))
-                .projection(Projections.include("filterKey"))) {
-            String key = document.getString("filterKey");
-            if (key == null || filters.containsKey(key)) continue;
-            try {
-                filters.put(key, Filter.fromSummonerKey(key));
-            } catch (RuntimeException ignored) {
-                // Invalid historical filters are ignored; they are reported by migration verification.
-            }
-        }
     }
 
     private static List<Filter> findChampionSourceFilters(String patch, boolean includeChampion) {
@@ -4042,26 +3623,6 @@ public final class MongoDB {
         catch (IllegalArgumentException ignored) { return LeagueShard.UNKNOWN; }
     }
 
-    private static ProfileStatistics readProfileStatistics(Document document) {
-        Object legacyStatistics = document.get("statistics");
-        if (legacyStatistics != null) return readStructured(legacyStatistics, ProfileStatistics.class);
-
-        Document values = new Document(document);
-        values.remove("_id");
-        values.remove("puuid");
-        values.remove("filterKey");
-        values.remove("seasonStart");
-        return readStructured(values, ProfileStatistics.class);
-    }
-
-    private static ProfileActivity readProfileActivity(Document document) {
-        return readStructured(document.get("activity"), ProfileActivity.class);
-    }
-
-    private static ProfileMatchups readProfileMatchups(Document document) {
-        return readStructured(document.get("matchups"), ProfileMatchups.class);
-    }
-
     private static CompetitiveEntry competitiveEntry(Document document) {
         if (document == null) return null;
         String puuid = document.getString("puuid");
@@ -4092,12 +3653,6 @@ public final class MongoDB {
         return JsonCodec.toDocument(value);
     }
 
-    private static Document structuredWithoutMetadata(Object value) {
-        Document document = structured(value);
-        document.remove("metadata");
-        return document;
-    }
-
     private static Bson summonerUpdate(Summoner summoner, boolean historical) {
         Document fields = write(summoner);
         fields.remove("_id");
@@ -4114,74 +3669,12 @@ public final class MongoDB {
         return Updates.combine(updates);
     }
 
-    static Document standardBuildDocument(ChampionBuildSnapshot snapshot) {
-        Filter filter = snapshot.filter();
-        if (filter.queue() == GameQueueType.CHERRY) {
-            throw new IllegalArgumentException("Arena requires its dedicated build.arena write path");
-        }
-        String key = filter.toKey();
-        List<Document> variants = new ArrayList<>(snapshot.builds().size());
-        for (Build variant : snapshot.builds()) {
-            variants.add(JsonCodec.toDocument(variant));
-        }
-        Document document = new Document("_id", key)
-            .append("lastUpdate", System.currentTimeMillis())
-            .append("builds", variants)
-            .append("defaultBuildId", snapshot.defaultBuildId())
-            .append("bestAdjustedWinrateBuildId", snapshot.bestAdjustedWinrateBuildId());
-        requireChampionBuildSize(document);
-        return document;
-    }
-
-    static ChampionBuildSnapshot readChampionBuildSnapshot(Filter filter, Document document) {
-        if (document == null) {
-            return null;
-        }
-        championBuildUpdatedAt(filter, document);
-        String key = filter.toKey();
-        if (!(document.get("builds") instanceof List<?> rows)) {
-            throw invalidChampionAggregate("build", key, "Missing build variants");
-        }
-        List<Build> variants = new ArrayList<>(rows.size());
-        for (Object row : rows) {
-            Build variant = readStructured(row, Build.class);
-            if (!isStandardChampionBuild(variant) || variant.filter() == null
-                    || variant.filter().rankBehavior() == null || !key.equals(variant.filter().toKey())) {
-                throw invalidChampionAggregate("build", key, "Invalid build variant payload");
-            }
-            variants.add(variant);
-        }
-        try {
-            return new ChampionBuildSnapshot(filter, variants, document.getString("defaultBuildId"),
-                document.getString("bestAdjustedWinrateBuildId"));
-        } catch (IllegalArgumentException | ClassCastException | NullPointerException failure) {
-            throw invalidChampionAggregate("build", key, "Invalid build variant selection");
-        }
-    }
-
-    private static boolean isStandardChampionBuild(Build build) {
-        return build != null && build.coreBuilds() != null && build.coreItems() != null
-            && build.starterOptions() != null && build.bootOptions() != null
-            && build.supportItemOptions() != null && build.itemSlots() != null
-            && build.runeOptions() != null && build.summonerSpellOptions() != null
-            && build.skillOrders() != null && build.prismaticOptions() != null && build.augmentOptions() != null;
-    }
-
     private static void requireArenaBuildFilter(Filter filter) {
         if (filter == null || filter.champion() <= 0 || filter.queue() != GameQueueType.CHERRY
                 || filter.patch() == null || !filter.patch().matches("[0-9]+\\.[0-9]+(?:\\.[0-9]+)*")
                 || filter.lane() != null
                 || filter.opponent() != 0 || filter.duo() != 0 || filter.timeStart() != 0 || filter.timeEnd() != 0)
             throw new IllegalArgumentException("Arena requires champion/patch/CHERRY without role, opponent, duo or period");
-    }
-
-    private static void requireChampionBuildSize(Document document) {
-        try (BasicOutputBuffer output = new BasicOutputBuffer(); BsonBinaryWriter writer = new BsonBinaryWriter(output)) {
-            MongoClientSettings.getDefaultCodecRegistry().get(Document.class).encode(writer, document,
-                EncoderContext.builder().build());
-            if (output.getSize() > CHAMPION_BUILD_MAX_BSON_BYTES)
-                throw new IllegalArgumentException("Champion build BSON exceeds safe update size: " + output.getSize());
-        }
     }
 
     private static Bson entityUpdateStage(Map<String, Object> operation) {
@@ -4306,26 +3799,6 @@ public final class MongoDB {
             if (!collection.bulkWrite(operations.subList(start, end), new BulkWriteOptions().ordered(false)).wasAcknowledged()) {
                 throw new IllegalStateException("Mongo bulk replace was not acknowledged for collection=" + collection.getNamespace().getCollectionName());
             }
-        }
-    }
-
-    private static void deleteStaleProfileIndexables(Set<String> ids) {
-        List<String> staleIds = new ArrayList<>(MAX_BATCH_IDS);
-        for (Document document : profileIndexables().find().projection(Projections.include("_id"))) {
-            String id = document.getString("_id");
-            if (id == null || ids.contains(id)) continue;
-            staleIds.add(id);
-            if (staleIds.size() == MAX_BATCH_IDS) {
-                deleteProfileIndexableBatch(staleIds);
-                staleIds.clear();
-            }
-        }
-        if (!staleIds.isEmpty()) deleteProfileIndexableBatch(staleIds);
-    }
-
-    private static void deleteProfileIndexableBatch(List<String> ids) {
-        if (!profileIndexables().deleteMany(Filters.in("_id", ids)).wasAcknowledged()) {
-            throw new IllegalStateException("Mongo profile indexable cleanup was not acknowledged");
         }
     }
 

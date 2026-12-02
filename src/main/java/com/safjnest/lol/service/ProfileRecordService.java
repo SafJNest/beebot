@@ -30,8 +30,8 @@ public final class ProfileRecordService {
     public ApiResult<ProfileRecordPage> get(String puuid, LeagueShard shard, Filter filter) {
         if (puuid == null || puuid.isBlank() || shard == null || filter == null) return ApiResult.notFound();
         List<ProfileRecord> records = MongoDB.findProfileRecords(puuid, filter);
-        if (!records.isEmpty()) {
-            long lastUpdate = lastUpdate(records);
+        long lastUpdate = records.isEmpty() ? MongoDB.findProfileEmptyRecordsUpdatedAt(puuid, shard, filter) : lastUpdate(records);
+        if (!records.isEmpty() || lastUpdate > 0) {
             ProfileRecordPage page = ProfileRecordPage.of(records, lastUpdate, ResponseMetadata.ready(lastUpdate, filter));
             return ApiResult.ready(page, page.metadata());
         }
@@ -89,12 +89,18 @@ public final class ProfileRecordService {
 
     public boolean generate(String puuid, LeagueShard shard, Filter filter) {
         if (puuid == null || puuid.isBlank() || shard == null || filter == null) return false;
-        List<ProfileRecord> previous = MongoDB.findProfileRecords(puuid, filter);
         ProfileRecordAnalyzer.Accumulator accumulator = ProfileRecordAnalyzer.accumulator(puuid, filter);
-        MongoDB.forEachProfileRecordMatch(puuid, shard, filter, accumulator::accept);
-        List<ProfileRecord> records = accumulator.finish();
+        MongoDB.forEachProfileStatisticsMatchWithEvents(puuid, shard, filter, 0, 0, accumulator::accept);
+        return publish(puuid, shard, filter, accumulator.finish());
+    }
+
+    boolean publish(String puuid, LeagueShard shard, Filter filter, List<ProfileRecord> records) {
+        List<ProfileRecord> previous = MongoDB.findProfileRecords(puuid, filter);
         boolean saved = MongoDB.upsertProfileRecords(puuid, filter, records);
-        if (saved) invalidateCounts(previous, records);
+        if (saved) {
+            invalidateCounts(previous, records);
+            MongoDB.publishProfileRecords(puuid, shard, filter, records.size());
+        }
         return saved;
     }
 

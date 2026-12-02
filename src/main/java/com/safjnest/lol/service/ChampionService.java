@@ -139,7 +139,8 @@ public class ChampionService {
         StaticChampion champion = ChampionUtils.findChampion(championValue);
         if (champion == null) return ApiResult.notFound();
         Filter filter = resolveFilter(champion.getId(), patch, rank, region, queue, role);
-        Availability availability = availability(filter);
+        MongoDB.ChampionPublication publication = publication(filter);
+        Availability availability = availability(publication);
         if (availability.missing()) {
             return pending(filter, availability);
         }
@@ -162,7 +163,7 @@ public class ChampionService {
                 && cached.page().stats() != null && (arena ? cached.page().build() != null : cached.page().builds() != null)) {
             rawPage = cached.page();
         } else {
-            ChampionData data = readData(filter);
+            ChampionData data = readData(filter, publication);
             if (data.stats() == null || !data.hasBuild()) {
                 Availability remaining = new Availability(data.stats() == null ? 0 : availability.statsUpdatedAt(),
                     data.hasBuild() ? availability.buildUpdatedAt() : 0);
@@ -179,9 +180,15 @@ public class ChampionService {
 
     public CompletableFuture<ChampionData> getForDiscord(Filter filter) {
         Filter snapshot = dataFilter(filter);
-        Availability availability = availability(snapshot);
-        if (!availability.missing())
-            return CompletableFuture.completedFuture(readRequiredData(snapshot));
+        MongoDB.ChampionPublication publication = publication(snapshot);
+        Availability availability = availability(publication);
+        if (!availability.missing()) {
+            ChampionData data = readData(snapshot, publication);
+            if (data.stats() != null && data.hasBuild())
+                return CompletableFuture.completedFuture(data);
+            availability = new Availability(data.stats() == null ? 0 : availability.statsUpdatedAt(),
+                data.hasBuild() ? availability.buildUpdatedAt() : 0);
+        }
         return schedule(snapshot, availability.missingStats(), availability.missingBuild())
             .future().thenApplyAsync(ignored -> readRequiredData(snapshot));
     }
@@ -207,7 +214,7 @@ public class ChampionService {
     }
 
     public StoredStatistics findStatistics(Filter filter, Map<Integer, LaneType> champions) {
-        ChampionStatsDocument document = MongoDB.findChampionStatsDocument(ChampionStatsScope.from(filter), true);
+        ChampionStatsDocument document = MongoDB.findChampionStatsDocument(ChampionStatsScope.from(filter), champions.keySet());
         if (document == null || !document.ready)
             return null;
         Map<Integer, ChampionStatistics> result = new LinkedHashMap<>();
@@ -386,30 +393,6 @@ public class ChampionService {
             result.filters() - result.emptyFilters(), result.emptyFilters(), result.persistedChampions());
     }
 
-    public List<ChampionIndexable> refreshIndexables() {
-        String patch = PatchUtils.getPatch();
-        if (patch == null || patch.isBlank()) return List.of();
-        Map<Integer, Map<LaneType, Integer>> gamesByChampion = MongoDB.findChampionRoleGames();
-        List<ChampionIndexable> values = new ArrayList<>();
-        for (Map.Entry<Integer, Map<LaneType, Integer>> entry : gamesByChampion.entrySet()) {
-            int totalGames = 0;
-            for (int games : entry.getValue().values()) totalGames += games;
-            List<LaneType> roles = new ArrayList<>(LaneTypeUtils.playables());
-            roles.sort(java.util.Comparator.comparingInt(
-                (LaneType role) -> -entry.getValue().getOrDefault(role, 0)
-            ).thenComparingInt(LaneTypeUtils::playableOrder));
-            for (LaneType role : roles) {
-                int games = entry.getValue().getOrDefault(role, 0);
-                values.add(new ChampionIndexable(entry.getKey(), role, games,
-                    isIndexable(games, totalGames), 0L));
-            }
-        }
-        MongoDB.upsertChampionIndexables(patch, values);
-        List<ChampionIndexable> refreshed = List.copyOf(MongoDB.findChampionIndexables(patch));
-        INDEXABLES.put(patch, refreshed);
-        return refreshed;
-    }
-
     public void refresh(String patch, Job<?> job) {
         job.phase("PLAN_SCOPES");
         List<GameQueueType> queues = new ArrayList<>(getStatQueues(patch));
@@ -478,6 +461,10 @@ public class ChampionService {
         if (filter != null) CacheInvalidationService.clearRedis(RedisKey.CHAMPION_PAGE, filter.champion(), filter.pageKey());
     }
 
+    static void invalidateIndexables(String patch) {
+        INDEXABLES.invalidate(patch);
+    }
+
     public static void invalidateTierList(Filter filter) {
         if (filter != null) CacheInvalidationService.clearRedis(
             RedisKey.CHAMPION_TIER_LIST, tierFilter(filter, null).genericKey());
@@ -539,28 +526,22 @@ public class ChampionService {
         return ApiResult.pending(ResponseMetadata.championPending(availability.lastUpdate(), filter, missing, work.jobIds()));
     }
 
-    private static Availability availability(Filter filter) {
-        ChampionStatsScope scope = ChampionStatsScope.from(filter);
+    private static MongoDB.ChampionPublication publication(Filter filter) {
         try {
-            return new Availability(MongoDB.findChampionStatsLastUpdate(scope), MongoDB.findChampionBuildLastUpdate(filter));
+            return MongoDB.findChampionPublication(dataFilter(filter));
         } catch (MongoException failure) {
             throw lookupFailure(filter, failure);
-        } catch (Exception failure) {
-            LOG.warn("[ChampionLookup] filter=" + filter.toKey() + " statsScope=" + scope.toKey()
-                + " code=" + failure.getCode() + " cause=" + failure.getMessage());
-            throw failure;
         }
     }
 
-    private static ChampionData readData(Filter filter) {
-        try {
-            ChampionStatsDocument document = MongoDB.findChampionStatsDocument(ChampionStatsScope.from(filter), true);
-            if (document != null && !document.ready) {
-                throw new Exception(Exception.Type.UNAVAILABLE, "champion_data_changed",
-                    "Champion snapshot is no longer available for " + filter.toKey());
-            }
+    private static Availability availability(MongoDB.ChampionPublication publication) {
+        return new Availability(publication.statisticsUpdatedAt(), publication.buildUpdatedAt());
+    }
 
-            StoredBuilds builds = findBuilds(filter);
+    private static ChampionData readData(Filter filter, MongoDB.ChampionPublication publication) {
+        try {
+            ChampionStatsDocument document = publication.statistics();
+            MongoDB.StoredChampionBuilds builds = publication.builds();
             ChampionStatistics stats = readStatistics(filter, document);
             if (stats == null && document != null)
                 stats = ChampionAnalyzer.empty(filter);
@@ -585,7 +566,7 @@ public class ChampionService {
     }
 
     private static ChampionData readRequiredData(Filter filter) {
-        ChampionData data = readData(filter);
+        ChampionData data = readData(filter, publication(filter));
         if (data.stats() == null || !data.hasBuild()) {
             throw new Exception(Exception.Type.UNAVAILABLE, "champion_data_changed",
                 "Champion snapshot is no longer available for " + filter.toKey());
@@ -603,7 +584,7 @@ public class ChampionService {
     private List<Filter> getBuildFilters(String patch) {
         Map<String, Filter> filters = new LinkedHashMap<>();
         for (Filter filter : MongoDB.findChampionBuildRefreshFilters(patch)) addBuildFilter(filters, filter, patch);
-        for (Filter filter : MongoDB.findStoredChampionBuildFilters()) addBuildFilter(filters, filter, patch);
+        for (Filter filter : MongoDB.findStoredChampionBuildFilters(patch)) addBuildFilter(filters, filter, patch);
         return new ArrayList<>(filters.values());
     }
 
@@ -655,9 +636,5 @@ public class ChampionService {
         if (first <= 0) return second;
         if (second <= 0) return first;
         return Math.min(first, second);
-    }
-
-    static boolean isIndexable(int games, int totalGames) {
-        return totalGames > 0 && games > 0 && (double) games / totalGames >= 0.10D;
     }
 }

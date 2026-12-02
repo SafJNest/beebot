@@ -439,7 +439,8 @@ public final class ChampionAnalyzer {
                         }
                     }
                     addPreviousTrend(doc);
-                    MongoDB.upsertChampionStatsDocument(doc);
+                    if (MongoDB.upsertChampionStatsDocument(doc) && scope.includesIndexables())
+                        ChampionService.invalidateIndexables(scope.patch());
                     if (doc.games == 0)
                         emptyScopes++;
                     persistedChampions += doc.champions.size();

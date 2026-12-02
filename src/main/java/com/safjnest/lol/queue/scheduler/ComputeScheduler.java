@@ -280,7 +280,7 @@ public final class ComputeScheduler extends AbstractScheduler<DatabaseWorkerType
         String key = "profile-statistics:" + puuid + ":" + requestFilter.toSummonerKey();
         String name = "profile statistics " + (rebuild ? "rebuild " : "") + "puuid=" + puuid;
         return submit(DatabaseWorkerType.PROFILE, priority, key, name,
-            ignored -> generateProfileStatistics(puuid, shard, requestFilter, rebuild));
+            ignored -> generateProfileStatistics(puuid, shard, requestFilter));
     }
 
     private static CompletableFuture<Boolean> startProfileMatchups(
@@ -431,11 +431,10 @@ public final class ComputeScheduler extends AbstractScheduler<DatabaseWorkerType
     private static boolean generateProfileStatistics(
         String puuid,
         LeagueShard shard,
-        Filter filter,
-        boolean rebuild
+        Filter filter
     ) {
         try {
-            if (!PROFILE_SERVICE.generateStatistics(puuid, shard, filter, rebuild)) {
+            if (!PROFILE_SERVICE.generateStatistics(puuid, shard, filter)) {
                 BotLogger.error("Profile statistics refresh failed for summoner=" + puuid);
                 return false;
             }

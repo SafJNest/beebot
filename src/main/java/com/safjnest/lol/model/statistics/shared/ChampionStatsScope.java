@@ -27,6 +27,15 @@ public record ChampionStatsScope(
         );
     }
 
+    public static ChampionStatsScope indexables(String patch) {
+        return new ChampionStatsScope(GameQueueType.TEAM_BUILDER_RANKED_SOLO, null,
+            Filter.RankBehavior.GREATER_OR_EQUAL, patch, null);
+    }
+
+    public boolean includesIndexables() {
+        return equals(indexables(patch));
+    }
+
     public String toKey() {
         String raw = FilterCodec.join(
             FilterCodec.encodeEnum(queue),
