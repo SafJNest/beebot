@@ -1,6 +1,7 @@
 package com.safjnest.database.nosql;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
 
@@ -90,10 +91,10 @@ public final class AnalyticsRefresh {
         private final ClientSession snapshot;
         private final Position through;
 
-        private Source(MongoMatchChanges changes) {
+        private Source(MongoMatchChanges changes, boolean useJournal) {
             snapshot = changes.openSnapshot();
             try {
-                through = changes.position(snapshot);
+                through = useJournal ? changes.position(snapshot) : null;
             } catch (RuntimeException | Error failure) {
                 close();
                 throw failure;
@@ -108,14 +109,17 @@ public final class AnalyticsRefresh {
             return MongoDB.findChampionBuildRefreshFilters(snapshot, scope, matchIds);
         }
 
-        /** A null match ID list reads the full scope. An empty list reads nothing. */
-        public void readProfile(String puuid, LeagueShard shard, Filter filter, List<String> matchIds, boolean withEvents,
+        public long countProfileThrough(String puuid, LeagueShard shard, Filter filter, long lastStart) {
+            return MongoDB.countProfileMatchesThrough(snapshot, puuid, shard, filter, lastStart);
+        }
+
+        public void readProfile(String puuid, LeagueShard shard, Filter filter, long fromStart, boolean withEvents,
                 Consumer<Match> consumer) {
             if (withEvents) {
-                MongoDB.forEachProfileStatisticsMatchWithEvents(snapshot, puuid, shard, filter, 0, 0, matchIds, consumer);
+                MongoDB.forEachProfileStatisticsMatchWithEvents(snapshot, puuid, shard, filter, fromStart, 0, consumer);
                 return;
             }
-            MongoDB.forEachProfileStatisticsMatchWhile(snapshot, puuid, shard, filter, 0, 0, false, matchIds, match -> {
+            MongoDB.forEachProfileStatisticsMatchWhile(snapshot, puuid, shard, filter, fromStart, 0, false, match -> {
                 try {
                     consumer.accept(match);
                     return true;
@@ -128,7 +132,16 @@ public final class AnalyticsRefresh {
         /** A null match ID list reads the full scope. An empty list reads nothing. */
         public void readChampions(Filter filter, boolean withBuild, Job<?> job, List<String> matchIds,
                 List<Integer> champions, Consumer<MongoDB.ChampionRawMatch> consumer) {
-            MongoDB.forEachChampionRawMatchEventBatch(snapshot, filter, withBuild, job, matchIds, champions, consumer);
+            MongoDB.forEachChampionRawMatchEventBatch(snapshot, filter, withBuild, job, matchIds, champions, List.of(), consumer);
+        }
+
+        public Map<Long, Long> countChampionDays(Filter filter) {
+            return MongoDB.countChampionDays(snapshot, filter);
+        }
+
+        public void readChampionDays(Filter filter, List<Long> days, Job<?> job, Consumer<MongoDB.ChampionRawMatch> consumer) {
+            if (!days.isEmpty())
+                MongoDB.forEachChampionRawMatchEventBatch(snapshot, filter, false, job, null, List.of(), days, consumer);
         }
 
         @Override
@@ -141,6 +154,10 @@ public final class AnalyticsRefresh {
     private AnalyticsRefresh() {}
 
     public static Source open() {
-        return new Source(MongoDB.matchChanges());
+        return new Source(MongoDB.matchChanges(), true);
+    }
+
+    public static Source openProfile() {
+        return new Source(MongoDB.matchChanges(), false);
     }
 }

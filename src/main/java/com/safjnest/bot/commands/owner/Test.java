@@ -733,7 +733,7 @@ public class Test extends Command {
                 long[] counts = new long[3];
                 event.reply("Match search export started: estimated total=" + total + ".");
                 MongoDB.forEachSearchMatch(match -> {
-                    int rows = MongoDB.insertFacets(match);
+                    int rows = MongoDB.upsertMatchIndex(match);
                     counts[0]++;
                     counts[1] += rows;
                     if (rows == 0) counts[2]++;

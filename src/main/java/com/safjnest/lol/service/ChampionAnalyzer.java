@@ -2,6 +2,7 @@ package com.safjnest.lol.service;
 
 import com.safjnest.database.nosql.AnalyticsRefresh;
 import com.safjnest.database.nosql.MongoAnalytics;
+import com.safjnest.database.nosql.MongoAnalytics.ChampionDay;
 import com.safjnest.database.nosql.MongoDB;
 import com.safjnest.lol.champion.ChampionStatsData;
 import com.safjnest.lol.champion.ChampionStatsProvider;
@@ -27,6 +28,7 @@ import com.safjnest.lol.utils.LaneTypeUtils;
 import com.safjnest.lol.utils.GameQueueTypeUtils;
 import com.safjnest.lol.utils.PatchUtils;
 import com.safjnest.lol.utils.MatchMemoryUtils;
+import com.safjnest.utils.TimeConstant;
 
 import no.stelar7.api.r4j.basic.constants.api.regions.LeagueShard;
 import no.stelar7.api.r4j.basic.constants.types.lol.LaneType;
@@ -41,6 +43,7 @@ import org.slf4j.LoggerFactory;
 
 import it.unimi.dsi.fastutil.ints.Int2IntMap;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.Long2IntMap;
@@ -58,6 +61,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.TreeMap;
+import java.util.function.Consumer;
+import java.util.function.LongUnaryOperator;
 
 public final class ChampionAnalyzer {
 
@@ -296,53 +302,96 @@ public final class ChampionAnalyzer {
                 }
             }
 
-            AnalyticsRefresh.Window window = matrix.delta(matrix.stateParts() > 0, forceFull);
-            RawMatrix restored = window == null ? null : RawMatrix.restore(MongoAnalytics.restoreChampionMatrix(matrix));
-            boolean full = restored == null;
-            RawMatrix raw = full ? new RawMatrix() : restored;
-            MatrixResult result = recomputeMatrix(builds, matrixScope, matrix, full ? null : window,
-                raw, full, scopes, views, freshnessCutoff, job);
+            Map<Long, Long> coverage = new TreeMap<>(input.countChampionDays(source));
+            Map<Long, ChampionDay> stored = MongoAnalytics.readChampionDays(matrix);
+            boolean full = forceFull || stored == null || (matrix.through() != null && matrix.delta(true, false) == null);
+            Map<Long, ChampionDay> previous = stored == null ? Map.of() : stored;
+            if (!forceFull) {
+                for (Map.Entry<Long, ChampionDay> day : previous.entrySet()) {
+                    if (coverage.getOrDefault(day.getKey(), 0L) < day.getValue().games())
+                        throw new IllegalStateException("Champion source coverage decreased on UTC day " + day.getKey());
+                }
+            }
+            List<Long> changed = coverage.keySet().stream()
+                .filter(day -> full || !previous.containsKey(day) || previous.get(day).games() != coverage.get(day)).toList();
+            if (!full && changed.isEmpty()) {
+                scopes.keySet().removeIf(key -> views.get(key).updatedAt() > freshnessCutoff
+                    && Objects.equals(views.get(key).matrixGeneration(), matrix.generation()));
+                if (scopes.isEmpty()) {
+                    builds.scan(null, null, null, job);
+                    if (matrix.resumable() && !Objects.equals(matrix.through(), matrix.previous()))
+                        MongoAnalytics.advanceChampionMatrix(matrix);
+                    return new MatrixResult(0, 0, 0, builds.publish(job, nightly));
+                }
+            }
+
+            Map<Long, RawMatrix> rebuilt = new HashMap<>();
+            Map<Long, Long> seen = new HashMap<>();
+            Consumer<MongoDB.ChampionRawMatch> collect = match -> {
+                long time = ((Number) match.document().get("timeStart")).longValue();
+                long day = Math.floorDiv(time, TimeConstant.DAY) * TimeConstant.DAY;
+                seen.merge(day, 1L, Long::sum);
+                accumulateMatrix(rebuilt.computeIfAbsent(day, ignored -> new RawMatrix()), ChampionStatsProvider.read(match), job);
+            };
+            if (full) {
+                builds.scan(null, null, collect, job);
+            } else {
+                input.readChampionDays(source, changed, job, collect);
+                builds.scan(null, null, null, job);
+            }
+
+            RawMatrix raw = new RawMatrix();
+            Map<Long, List<Document>> replacements = new LinkedHashMap<>();
+            for (Map.Entry<Long, Long> entry : coverage.entrySet()) {
+                long day = entry.getKey();
+                RawMatrix daily = rebuilt.remove(day);
+                if (daily == null && !changed.contains(day)) {
+                    daily = RawMatrix.restore(MongoAnalytics.restoreChampionDay(day, previous.get(day)));
+                    if (daily == null) {
+                        input.readChampionDays(source, List.of(day), job, collect);
+                        daily = rebuilt.remove(day);
+                    } else {
+                        raw.merge(daily);
+                        daily.clear();
+                        continue;
+                    }
+                }
+                if (daily == null || !entry.getValue().equals(seen.get(day)))
+                    throw new IllegalStateException("Champion source changed during refresh on UTC day " + day);
+                raw.merge(daily);
+                replacements.put(day, daily.snapshot());
+                daily.clear();
+            }
+            if (!rebuilt.isEmpty())
+                throw new IllegalStateException("Unexpected champion input days " + rebuilt.keySet());
+
+            String matrixGeneration = matrix.generation();
+            if (full || !replacements.isEmpty()) {
+                if (job != null)
+                    job.phase("PUBLISH_MATRIX");
+                matrixGeneration = MongoAnalytics.saveChampionMatrix(matrixScope, matrix, coverage, previous, replacements);
+                for (Filter filter : filters) {
+                    ChampionStatsScope scope = ChampionStatsScope.from(filter);
+                    scopes.putIfAbsent(scope.toKey(), scope);
+                }
+            } else if (matrix.resumable() && !Objects.equals(matrix.through(), matrix.previous())) {
+                MongoAnalytics.advanceChampionMatrix(matrix);
+            }
+
+            LOG.info("[ChampionMatrix] patch={} queue={} days={} rebuiltDays={} games={}",
+                matrixScope.patch(), matrixScope.queue(), coverage.size(), replacements.size(), raw.totalGames());
+            MatrixResult result = publishMatrixViews(matrixScope, matrixGeneration, raw, scopes, views, job);
             return new MatrixResult(result.filters(), result.emptyFilters(), result.persistedChampions(),
                 builds.publish(job, nightly));
         }
     }
 
-    private static MatrixResult recomputeMatrix(ChampionBuildRefresh builds,
-            ChampionStatsScope matrixScope, AnalyticsRefresh.Run matrix, AnalyticsRefresh.Window window, RawMatrix raw,
-            boolean full, Map<String, ChampionStatsScope> scopes, Map<String, AnalyticsRefresh.Run> views,
-            long freshnessCutoff, Job<?> job) {
+    private static MatrixResult publishMatrixViews(ChampionStatsScope matrixScope, String matrixGeneration,
+            RawMatrix raw, Map<String, ChampionStatsScope> scopes, Map<String, AnalyticsRefresh.Run> views, Job<?> job) {
         int persistedChampions = 0;
         int emptyScopes = 0;
         List<Filter> refreshed = new ArrayList<>();
         try {
-            long baselineGames = raw.totalGames();
-            String matrixGeneration = matrix.through() == null ? null : matrix.generation();
-            builds.scan(matrix, window,
-                match -> accumulateMatrix(raw, ChampionStatsProvider.read(match), job), job);
-            long games = raw.totalGames();
-            if (matrix.through() != null) {
-                if (full || games != baselineGames) {
-                    if (job != null)
-                        job.phase("PUBLISH_MATRIX");
-                    matrixGeneration = MongoAnalytics.saveChampionMatrix(matrixScope,
-                        new AnalyticsRefresh.Publication(matrix, raw.snapshot()));
-                } else if (!matrix.through().equals(matrix.previous())) {
-                    MongoAnalytics.advanceChampionMatrix(matrix);
-                }
-            } else if (matrix.previous() != null) {
-                MongoAnalytics.saveChampionMatrix(matrixScope, new AnalyticsRefresh.Publication(matrix, List.of()));
-            }
-            LOG.info("[ChampionMatrix] patch={} queue={} mode={} games={} added={}",
-                matrixScope.patch(), matrixScope.queue(), full ? "FULL" : "DELTA", games, games - baselineGames);
-
-            if (!full) {
-                String generation = matrixGeneration;
-                scopes.keySet().removeIf(key -> views.get(key).updatedAt() > freshnessCutoff
-                    && Objects.equals(views.get(key).matrixGeneration(), generation));
-            }
-            if (scopes.isEmpty())
-                return new MatrixResult(0, 0, 0, true);
-
             if (job != null)
                 job.phase("PUBLISH_STATS");
             String previousPatch = previousPatch(matrixScope.patch());
@@ -743,6 +792,26 @@ public final class ChampionAnalyzer {
                 }
                 return matrix;
             });
+        }
+
+        void merge(RawMatrix source) {
+            int[] indexes = new int[source.championIds.size()];
+            for (int index = 1; index < indexes.length; index++)
+                indexes[index] = index(source.championIds.getInt(index));
+            int laneMask = (1 << LANE_BITS) - 1;
+            int powerMask = (1 << POWER_BITS) - 1;
+            LongUnaryOperator player = key -> playerKey(indexes[(int) (key >>> LANE_BITS)], (int) (key & laneMask));
+            LongUnaryOperator pair = key -> packedPair(indexes[(int) (key >>> 28)],
+                indexes[(int) ((key >>> LANE_BITS) & CHAMPION_MASK)], (int) (key & laneMask));
+            LongUnaryOperator synergy = key -> synergyKey(indexes[(int) (key >>> 32)],
+                (int) ((key >>> LANE_BITS) & laneMask), indexes[(int) ((key >>> 8) & CHAMPION_MASK)], (int) (key & laneMask));
+            LongUnaryOperator power = key -> (player.applyAsLong(key >>> POWER_BITS) << POWER_BITS) | (key & powerMask);
+            for (Int2ObjectMap.Entry<RawBucket> entry : source.buckets.int2ObjectEntrySet()) {
+                RawBucket bucket = entry.getValue();
+                buckets.computeIfAbsent(entry.getIntKey(), ignored -> new RawBucket(bucket.region, bucket.rank))
+                    .merge(bucket, player, pair, synergy, power, sequence);
+            }
+            sequence += source.sequence;
         }
 
         void addBase(ChampionStatsData.Game game, ChampionStatsData.MatchMeta metadata) {
@@ -1342,19 +1411,30 @@ public final class ChampionAnalyzer {
         }
 
         private void merge(RawBucket source) {
+            LongUnaryOperator identity = LongUnaryOperator.identity();
+            merge(source, identity, identity, identity, identity, 0);
+        }
+
+        private void merge(RawBucket source, LongUnaryOperator player, LongUnaryOperator pair,
+                LongUnaryOperator synergy, LongUnaryOperator power, int orderOffset) {
             totalGames += source.totalGames;
             banGames += source.banGames;
             for (var entry : source.banCount.int2IntEntrySet()) banCount.addTo(entry.getIntKey(), entry.getIntValue());
             for (var entry : source.playerOrder.long2IntEntrySet()) {
-                int order = playerOrder.get(entry.getLongKey());
-                if (entry.getIntValue() < order) playerOrder.put(entry.getLongKey(), entry.getIntValue());
+                long key = player.applyAsLong(entry.getLongKey());
+                int order = entry.getIntValue() + orderOffset;
+                if (order < playerOrder.get(key)) playerOrder.put(key, order);
             }
             for (var entry : source.matchupOrder.long2IntEntrySet()) {
-                int order = matchupOrder.get(entry.getLongKey());
-                if (entry.getIntValue() < order) matchupOrder.put(entry.getLongKey(), entry.getIntValue());
+                long key = pair.applyAsLong(entry.getLongKey());
+                int order = entry.getIntValue() + orderOffset;
+                if (order < matchupOrder.get(key)) matchupOrder.put(key, order);
             }
-            mergeInts(pickWin, source.pickWin); mergeDoubles(metrics, source.metrics); mergeInts(powerCurve, source.powerCurve);
-            mergeDoubles(matchups, source.matchups); mergeDoubles(synergies, source.synergies);
+            mergeInts(pickWin, source.pickWin, player);
+            mergeDoubles(metrics, source.metrics, player);
+            mergeInts(powerCurve, source.powerCurve, power);
+            mergeDoubles(matchups, source.matchups, pair);
+            mergeDoubles(synergies, source.synergies, synergy);
             mergeArenaCounts(arenaSynergies, source.arenaSynergies);
             mergeArenaCounts(arenaSubteams, source.arenaSubteams);
             mergeArenaCounts(arenaSubteamIds, source.arenaSubteamIds);
@@ -1390,18 +1470,22 @@ public final class ChampionAnalyzer {
             if (!matchupOrder.containsKey(key)) matchupOrder.put(key, order);
         }
 
-        private static void mergeInts(Long2ObjectOpenHashMap<int[]> target, Long2ObjectOpenHashMap<int[]> source) {
+        private static void mergeInts(Long2ObjectOpenHashMap<int[]> target,
+                Long2ObjectOpenHashMap<int[]> source, LongUnaryOperator remap) {
             for (var entry : source.long2ObjectEntrySet()) {
-                int[] value = target.get(entry.getLongKey());
-                if (value == null) target.put(entry.getLongKey(), entry.getValue().clone());
+                long key = remap.applyAsLong(entry.getLongKey());
+                int[] value = target.get(key);
+                if (value == null) target.put(key, entry.getValue().clone());
                 else for (int index = 0; index < value.length; index++) value[index] += entry.getValue()[index];
             }
         }
 
-        private static void mergeDoubles(Long2ObjectOpenHashMap<double[]> target, Long2ObjectOpenHashMap<double[]> source) {
+        private static void mergeDoubles(Long2ObjectOpenHashMap<double[]> target,
+                Long2ObjectOpenHashMap<double[]> source, LongUnaryOperator remap) {
             for (var entry : source.long2ObjectEntrySet()) {
-                double[] value = target.get(entry.getLongKey());
-                if (value == null) target.put(entry.getLongKey(), entry.getValue().clone());
+                long key = remap.applyAsLong(entry.getLongKey());
+                double[] value = target.get(key);
+                if (value == null) target.put(key, entry.getValue().clone());
                 else for (int index = 0; index < value.length; index++) value[index] += entry.getValue()[index];
             }
         }

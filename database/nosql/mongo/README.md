@@ -4,7 +4,7 @@
 
 The [index script](beebot-index-alignment-v1.mongosh.js) declares the 37
 secondary indexes from the December 2 export, the partial index for the
-profile sitemap and two indexes for the analytics change journal. MongoDB
+profile sitemap and the index for the champion change journal. MongoDB
 creates the built-in `_id` indexes. The definitions
 from the export keep the original key order, names, unique constraints and
 partial predicates.
@@ -22,6 +22,18 @@ definitions to existing collections. The three legacy profile collections
 remain in the baseline inventory for reference. Once they are absent, the
 index script skips them. The application initializes its collections at
 startup and secondary indexes are managed by the operator.
+
+## Match index
+
+`match_index` stores one search projection per match and player. Its `_id`
+remains the SHA-256 of `gameId:puuid`. The facets API reads this index and
+continues to return the same response.
+
+For an existing database, stop Beebot and rename `match_facets` to
+`match_index` before starting the new code. Run the rename only if the
+destination does not exist. This preserves the projection rows and their
+indexes. For a fresh database, `!test export-match-search` can rebuild the
+projection from MongoDB matches.
 
 ## Sitemap indexables
 
@@ -70,13 +82,13 @@ unreferenced payloads for later maintenance.
 
 `analytics_match_changes` records match acquisition and corrections on MongoDB
 replica sets and sharded clusters. Match data, timeline writes, the sequence and
-the change commit together. Entries route to the player IDs and patch/queue
+the change commit together. Entries route to the champion patch and queue
 pairs from both sides of a correction. The supported writers include normal
 match ingestion, tracker updates, timeline repair and rank backfills. An
 unchanged write leaves the sequence alone. Changes applied outside the app's
 match writers require a FULL rebuild of the affected scopes.
 
-`AnalyticsRefresh` captures a fixed upper sequence and the manifest generation
+The champion refresh captures a fixed upper sequence and the manifest generation
 at the start. It reads changes in bounded pages and selects FULL for a missing
 checkpoint, missing state, a forced rebuild or a correction in range. The
 publication primitive saves the projected output and state parts together with
@@ -84,15 +96,16 @@ the checkpoint and compares the generation read at the start. Match and timeline
 reads use the same snapshot as the upper sequence. Acquisitions committed while
 the refresh runs belong to the next window.
 
-Summoner statistics, activity, matchups and match records keep independent
-checkpoints for each profile and filter. The canonical refresh reads the
-selected matches and timelines once and shares that input across all four
-sections. Freshness and checkpoints for unchanged sections are updated in
-one manifest write. Statistics and activity on their own skip timeline reads.
+Summoner refresh reads `match.timeStart` after the last game in the saved
+analytics. The canonical refresh shares the query and timeline reads across
+statistics, activity, matchups and records. Statistics and activity on their
+own skip timeline reads. Existing manifests track freshness for unchanged
+sections.
 
-Activity restores its heatmap and latest session. A late match that changes
-chronological order rebuilds the affected sections. A correction or missing
-state can use one shared FULL scan. Owner rebuilds force a FULL.
+When statistics are available, the refresh compares their game count against
+matches through the last game already processed. A different count triggers
+a FULL scan, including late imports. Use the owner FULL rebuild for corrections
+that leave the historical game count unchanged.
 
 Match records resume from the current winners and write only the improved or
 new rows in a DELTA. FULL can replace or remove obsolete winners. On a
@@ -100,13 +113,17 @@ transaction-capable topology, the indexed rows, record checkpoint and
 affected Mongo count caches are updated atomically. Mastery records continue
 to use the mastery source.
 
-The nightly champion stats job resumes one additive matrix per patch and
-queue. The global `champion_manifest` document holds the matrix checkpoint
-and points to compressed parts in `champion_stats`, each containing at most
-1 MiB of compressed data. Region and rank views reference the matrix
-generation that produced them. An interrupted publication can fill in
-missing or outdated views from the saved matrix. An empty delta can advance
-the checkpoint without rewriting fresh views or the raw state.
+Champion statistics store UTC day coverage and generations under `matrix.days`
+in the global `champion_manifest` for each patch and queue. Each day points to
+compressed parts in `champion_stats`, each containing at most 1 MiB of
+compressed data. The refresh reads match counts from MongoDB. A late import
+rebuilds the affected day and reuses the other daily parts. Apply
+`match_queue_patch_time` from the index script for the day-scoped reads.
+Region and rank views reference the matrix generation that produced them.
+The first refresh of a legacy matrix and corrections reported by the journal
+use FULL. If the count of an already covered day decreases, automatic refresh
+leaves the published generation available. Use a manual FULL for an intentional
+deletion after verifying source coverage.
 
 Standard and Arena builds keep a checkpoint per build filter. The published
 variants and the compressed accumulator parts live in `champion_builds`.
@@ -122,8 +139,9 @@ no eligible matches advances build checkpoints without rewriting payloads.
 The first FULL establishes the baseline from the existing matches.
 Corrections and missing or unreadable state trigger FULL using the affected
 patch and queue or build filter. `!test regenerate champions [patch]` forces
-FULL for stats and builds on the selected patch. Incremental checkpoints
-require a transaction-capable topology. A standalone MongoDB runs FULL.
+FULL for stats and builds on the selected patch. Champion incremental
+checkpoints require a transaction-capable topology. Champion refresh uses
+FULL on standalone MongoDB.
 
 ## Candidates to measure after the FULL cutover
 
@@ -131,7 +149,7 @@ require a transaction-capable topology. A standalone MongoDB runs FULL.
   respective indexes. Collect the winning plans and write cost alongside read
   time.
 - Compare index usage before dropping legacy secondary indexes on
-  `champion_stats` and `match_facets`. The current champion reads use the
+  `champion_stats` and `match_index`. The current champion reads use the
   manifest and `_id`.
 - Compare bytes returned for a tier-list-specific projection against loading
   every detailed champion document. Include matchup counters in the comparison.

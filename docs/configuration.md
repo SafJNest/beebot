@@ -148,8 +148,8 @@ when a scheduled DELTA is already pending.
 
 ### Validate a deployment
 
-- Apply the journal indexes with the separate index alignment script on the
-  selected database. It can create these indexes before the first journal
+- Apply the champion journal index with the separate index alignment script on the
+  selected database. It can create the index before the first journal
   write.
 - Run a FULL for a patch with known coverage on staging. Record elapsed time,
   heap used, match and timeline reads, and the size of the published documents.

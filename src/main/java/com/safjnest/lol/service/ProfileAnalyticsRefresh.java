@@ -8,10 +8,8 @@ import static com.safjnest.database.nosql.AnalyticsRefresh.ProfileSection.STATIS
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.EnumSet;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Consumer;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -34,26 +32,16 @@ import no.stelar7.api.r4j.basic.constants.api.regions.LeagueShard;
 final class ProfileAnalyticsRefresh {
 
     private static final Logger LOG = LoggerFactory.getLogger(ProfileAnalyticsRefresh.class);
-    private static final int DELTA_PAGE_SIZE = 500;
 
     private static final class Work {
         private final AnalyticsRefresh.Run run;
         private long newest;
-        private boolean full;
         private boolean changed;
-        private boolean deferred;
 
         private Work(AnalyticsRefresh.Run run) {
             this.run = run;
         }
 
-        private boolean replaces(ProfileSection section, List<ProfileRecord> recordChanges) {
-            return full || (section == RECORDS ? !recordChanges.isEmpty() : changed);
-        }
-
-        private AnalyticsRefresh.Publication publication() {
-            return new AnalyticsRefresh.Publication(deferred ? run.withoutCheckpoint() : run, List.of());
-        }
     }
 
     private final String puuid;
@@ -62,6 +50,7 @@ final class ProfileAnalyticsRefresh {
     private final long statisticsCutoff;
     private final EnumMap<ProfileSection, Work> sections = new EnumMap<>(ProfileSection.class);
 
+    private boolean full;
     private ProfileStatistics statistics;
     private ProfileActivity.Accumulator activity;
     private ProfileMatchups.Accumulator matchups;
@@ -83,8 +72,8 @@ final class ProfileAnalyticsRefresh {
             return false;
 
         ProfileAnalyticsRefresh refresh = new ProfileAnalyticsRefresh(puuid, shard, filter);
-        try (AnalyticsRefresh.Source input = AnalyticsRefresh.open()) {
-            MongoAnalytics.beginProfile(puuid, shard, filter, selected, input.position())
+        try (AnalyticsRefresh.Source input = AnalyticsRefresh.openProfile()) {
+            MongoAnalytics.beginProfile(puuid, shard, filter, selected)
                 .forEach((section, run) -> refresh.sections.put(section, new Work(run)));
             refresh.compute(input, forceFull);
         }
@@ -95,45 +84,27 @@ final class ProfileAnalyticsRefresh {
         if (sections.containsKey(RECORDS))
             previousRecords = MongoDB.findProfileRecords(puuid, filter);
 
-        AnalyticsRefresh.Run earliest = forceFull ? null : earliestRun();
-        AnalyticsRefresh.Window window = earliest == null ? null : earliest.delta(true, false);
-        if (window != null && restore()) {
-            readDelta(input, earliest, window);
+        full = forceFull || !restore(input);
+        long fromStart = 0;
+        if (full) {
+            for (ProfileSection section : sections.keySet())
+                reset(section);
         } else {
-            // One historical scan also seeds any other requested sections.
-            for (Work work : sections.values())
-                work.full = true;
+            fromStart = sections.values().stream().mapToLong(work -> work.newest).min().orElseThrow() + 1;
         }
-
-        boolean withEvents = needsFull(MATCHUPS) || needsFull(RECORDS);
-        if (sections.values().stream().anyMatch(work -> work.full)) {
-            for (Map.Entry<ProfileSection, Work> entry : sections.entrySet()) {
-                if (entry.getValue().full)
-                    reset(entry.getKey());
-            }
-            input.readProfile(puuid, shard, filter, null, withEvents, match -> accept(match, null));
-        }
+        boolean withEvents = sections.containsKey(MATCHUPS) || sections.containsKey(RECORDS);
+        input.readProfile(puuid, shard, filter, fromStart, withEvents, this::accept);
 
         if (LOG.isDebugEnabled()) {
             LOG.debug("[ProfileAnalytics] modes={} puuid={} filter={}",
-                sections.entrySet().stream().map(entry -> entry.getKey() + "=" + (entry.getValue().full ? "FULL" : "DELTA")).toList(),
+                sections.entrySet().stream().map(entry -> entry.getKey() + "=" + (full ? "FULL" : "DELTA")).toList(),
                 puuid, filter.toSummonerKey());
         }
     }
 
-    private AnalyticsRefresh.Run earliestRun() {
-        AnalyticsRefresh.Run earliest = null;
-        for (Work work : sections.values()) {
-            AnalyticsRefresh.Run run = work.run;
-            if (!run.resumable())
-                return null;
-            if (earliest == null || run.previous().sequence() < earliest.previous().sequence())
-                earliest = run;
-        }
-        return earliest;
-    }
-
-    private boolean restore() {
+    private boolean restore(AnalyticsRefresh.Source input) {
+        if (filter.opponent() != 0 || filter.duo() != 0)
+            return false;
         for (Map.Entry<ProfileSection, Work> entry : sections.entrySet()) {
             Work work = entry.getValue();
             switch (entry.getKey()) {
@@ -159,13 +130,15 @@ final class ProfileAnalyticsRefresh {
                     work.newest = matchups.newestMatchStart();
                 }
                 case RECORDS -> {
-                    if (!recordsPresent(work.run))
+                    Work stats = sections.get(STATISTICS);
+                    if (stats == null || work.run.updatedAt() < stats.run.updatedAt() || !recordsPresent(work.run))
                         return false;
+                    work.newest = stats.newest;
                     records = ProfileRecordAnalyzer.accumulator(puuid, filter, previousRecords);
                 }
             }
         }
-        return true;
+        return statistics == null || input.countProfileThrough(puuid, shard, filter, statistics.newestMatchAt) == statistics.total().games;
     }
 
     private boolean recordsPresent(AnalyticsRefresh.Run run) {
@@ -189,71 +162,27 @@ final class ProfileAnalyticsRefresh {
         }
     }
 
-    private boolean needsFull(ProfileSection section) {
-        Work work = sections.get(section);
-        return work != null && work.full;
-    }
-
-    private void readDelta(AnalyticsRefresh.Source input, AnalyticsRefresh.Run earliest, AnalyticsRefresh.Window window) {
-        while (window.after() < window.through().sequence()) {
-            List<AnalyticsRefresh.MatchChange> page = earliest.changes(window, DELTA_PAGE_SIZE);
-            if (page.isEmpty())
-                break;
-
-            Map<String, Long> sequences = new HashMap<>(page.size());
-            for (AnalyticsRefresh.MatchChange change : page)
-                sequences.put(change.matchId(), change.sequence());
-            long lastSequence = page.getLast().sequence();
-            boolean withEvents = needsEvents(MATCHUPS, lastSequence) || needsEvents(RECORDS, lastSequence);
-            input.readProfile(puuid, shard, filter, List.copyOf(sequences.keySet()), withEvents, match -> {
-                Long sequence = sequences.get(match.gameId);
-                if (sequence == null)
-                    throw new IllegalStateException("Profile match returned outside the selected delta");
-                accept(match, sequence);
-            });
-            if (page.size() < DELTA_PAGE_SIZE || sections.values().stream().allMatch(work -> work.full))
-                break;
-            window = new AnalyticsRefresh.Window(lastSequence, window.through());
-        }
-    }
-
-    private boolean needsEvents(ProfileSection section, long through) {
-        Work work = sections.get(section);
-        return work != null && !work.full && through > work.run.previous().sequence();
-    }
-
-    private void accept(Match match, Long sequence) {
+    private void accept(Match match) {
         Participant player = ProfileAnalyzer.participant(match, puuid);
         if (player == null)
             return;
-        boolean includeStatistics = accepts(STATISTICS, match, sequence);
-        boolean includeMatchups = accepts(MATCHUPS, match, sequence);
+        boolean includeStatistics = accepts(STATISTICS, match);
+        boolean includeMatchups = accepts(MATCHUPS, match);
         ProfileAnalyzer.accumulate(match, player, includeStatistics ? statistics : null, includeMatchups ? matchups : null);
-        if (accepts(ACTIVITY, match, sequence))
+        if (accepts(ACTIVITY, match))
             activity.accept(match, player);
-        if (accepts(RECORDS, match, sequence))
+        if (accepts(RECORDS, match))
             records.accept(match, player);
     }
 
-    private boolean accepts(ProfileSection section, Match match, Long sequence) {
+    private boolean accepts(ProfileSection section, Match match) {
         Work work = sections.get(section);
-        if (work == null || (sequence == null ? !work.full : work.full || sequence <= work.run.previous().sequence()))
+        if (work == null || (!full && match.timeStart <= work.newest))
             return false;
-
         if (section == STATISTICS && statisticsCutoff != 0
-                && (match.timeStart > statisticsCutoff || match.timeEnd > statisticsCutoff)) {
-            // A future-dated game remains eligible on the next refresh.
-            work.full = true;
-            work.deferred = true;
+                && (match.timeStart > statisticsCutoff || match.timeEnd > statisticsCutoff))
             return false;
-        }
-        if (sequence != null && section != RECORDS && match.timeStart <= work.newest) {
-            // Insertion order matters to sessions and to the public statistics breakdowns.
-            work.full = true;
-            return false;
-        }
         work.changed = true;
-        work.newest = Math.max(work.newest, match.timeStart);
         return true;
     }
 
@@ -263,32 +192,33 @@ final class ProfileAnalyticsRefresh {
         List<AnalyticsRefresh.Run> checked = new ArrayList<>();
         for (Map.Entry<ProfileSection, Work> entry : sections.entrySet()) {
             Work work = entry.getValue();
-            if (!work.replaces(entry.getKey(), recordChanges))
+            if (!full && !work.changed)
                 checked.add(work.run);
         }
         MongoAnalytics.checkProfiles(checked, now);
 
         for (Map.Entry<ProfileSection, Work> entry : sections.entrySet()) {
             Work work = entry.getValue();
-            boolean replace = work.replaces(entry.getKey(), recordChanges);
+            boolean replace = full || work.changed;
+            AnalyticsRefresh.Publication publication = new AnalyticsRefresh.Publication(work.run, List.of());
             switch (entry.getKey()) {
                 case STATISTICS -> {
                     if (replace)
                         statistics.finish();
                     statistics.lastUpdate = now;
-                    if (replace && !MongoAnalytics.saveProfile(puuid, shard, filter, entry.getKey(), statistics, work.publication()))
+                    if (replace && !MongoAnalytics.saveProfile(puuid, shard, filter, entry.getKey(), statistics, publication))
                         return false;
                     ProfileService.cacheStatistics(puuid, shard, filter, statistics);
                 }
                 case ACTIVITY -> {
                     ProfileActivity value = replace ? activity.finish() : storedActivity.withCalculatedAt(now);
-                    if (replace && !MongoAnalytics.saveProfile(puuid, shard, filter, entry.getKey(), value, work.publication()))
+                    if (replace && !MongoAnalytics.saveProfile(puuid, shard, filter, entry.getKey(), value, publication))
                         return false;
                     ProfileService.cacheActivity(puuid, shard, filter, value);
                 }
                 case MATCHUPS -> {
                     ProfileMatchups value = (replace ? matchups.finish() : storedMatchups).withLastUpdate(now);
-                    if (replace && !MongoAnalytics.saveProfile(puuid, shard, filter, entry.getKey(), value, work.publication()))
+                    if (replace && !MongoAnalytics.saveProfile(puuid, shard, filter, entry.getKey(), value, publication))
                         return false;
                     ProfileService.cacheMatchups(puuid, shard, filter, value);
                 }
@@ -296,7 +226,7 @@ final class ProfileAnalyticsRefresh {
                     if (replace) {
                         List<ProfileRecord> winners = records.finish();
                         List<String> counts = ProfileRecordService.changedCountKeys(previousRecords, winners);
-                        MongoAnalytics.publishProfileRecords(puuid, shard, filter, work.run, winners, recordChanges, work.full, counts);
+                        MongoAnalytics.publishProfileRecords(puuid, shard, filter, work.run, winners, recordChanges, full, counts);
                         AggregateService.invalidate(counts);
                     }
                 }

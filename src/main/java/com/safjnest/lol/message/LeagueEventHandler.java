@@ -3,9 +3,12 @@ package com.safjnest.lol.message;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 
 import com.safjnest.lol.service.MatchService;
 import com.safjnest.lol.service.SummonerService;
+import com.safjnest.lol.model.Filter;
+import com.safjnest.lol.queue.scheduler.ComputeScheduler;
 import com.safjnest.lol.utils.ChampionUtils;
 import com.safjnest.lol.utils.GameQueueTypeUtils;
 import com.safjnest.lol.utils.LeagueConstants;
@@ -109,6 +112,16 @@ public class LeagueEventHandler extends EventButtonHandler {
         LeagueMessage.send(hook, user_id, s, s == null ? null : s.puuid(), context.parameter());
     }
 
+    private void refreshProfile(LeagueContext context) {
+        LeagueShard shard = LeagueShard.valueOf(context.region());
+        Filter filter = context.parameter().toFilter();
+        LeagueMessageType type = context.parameter().getMessageType();
+        CompletableFuture.runAsync(() -> SummonerService.refreshProfileAsync(context.puuid(), shard).thenAcceptAsync(ready -> {
+            if (ready && type != LeagueMessageType.LIVEGAME && !Filter.canonical().toSummonerKey().equals(filter.toSummonerKey()))
+                ComputeScheduler.startProfileStatistics(SummonerService.find(context.puuid(), shard), filter);
+        }));
+    }
+
     // ---- handlers ----
 
     private LeagueContext button(ButtonInteractionEvent event, List<Button> buttons, LeagueContext context) {
@@ -181,14 +194,15 @@ public class LeagueEventHandler extends EventButtonHandler {
             case "leftpage" -> parameter.setOffset(Math.max(0, parameter.getOffset() - parameter.getMessageType().getPageItem()));
             case "rightpage" -> parameter.setOffset(parameter.getOffset() + parameter.getMessageType().getPageItem());
             case "refresh" -> {
-                LeagueShard shard = LeagueShard.valueOf(region);
                 if (parameter.getMessageType() == LeagueMessageType.OPGG) {
                     MatchService.invalidateMatchlist(
-                        SummonerService.getRiotSummoner(puuid, shard),
+                        SummonerService.getRiotSummoner(puuid, LeagueShard.valueOf(region)),
                         parameter.getQueueType(),
                         parameter.getOffset()
                     );
-                } else SummonerService.refresh(puuid, shard);
+                } else {
+                    refreshProfile(context);
+                }
             }
         }
 

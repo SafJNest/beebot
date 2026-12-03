@@ -9,6 +9,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletionException;
 import java.util.stream.Collectors;
 
 import com.jagrosh.jdautilities.command.CommandEvent;
@@ -48,6 +49,7 @@ import com.safjnest.lol.service.FacetsService;
 import com.safjnest.lol.service.MatchService;
 import com.safjnest.lol.service.SummonerService;
 import com.safjnest.lol.service.ProfileService;
+import com.safjnest.lol.queue.job.JobPriority;
 import com.safjnest.lol.queue.scheduler.ComputeScheduler;
 import com.safjnest.utils.DateHandler;
 import com.safjnest.utils.SafJNest;
@@ -314,14 +316,26 @@ public class LeagueMessage {
 
     private static List<Match> getOpggMatches(Summoner summoner, LeagueMessageParameter parameter) {
         List<Match> matches = new ArrayList<>();
+        boolean recovered = false;
         int limit = parameter.getMessageType().getPageItem();
         List<String> gameIds = getMatchIds(summoner, parameter.getQueueType(), parameter.getOffset());
         for (int position = 0; position < gameIds.size(); position++) {
             if (matches.size() >= limit) break;
-            Match match = MatchService.get(gameIds.get(position), summoner.region());
+            String id = gameIds.get(position);
+            Match match = MatchService.find(id, summoner.region());
+            if (match == null) {
+                try {
+                    match = MatchService.queue(summoner.region(), id, JobPriority.IMMEDIATE).join();
+                    recovered |= match != null;
+                } catch (CompletionException ignored) {
+                    continue;
+                }
+            }
             if (match != null) matches.add(match);
         }
         MatchService.upsertRankProgress(matches, summoner.region());
+        if (recovered)
+            ComputeScheduler.refreshProfile(summoner, summoner.region());
         return matches;
     }
 

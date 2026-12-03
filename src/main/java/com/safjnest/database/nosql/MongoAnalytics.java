@@ -68,6 +68,8 @@ public final class MongoAnalytics {
     private static final Logger LOG = LoggerFactory.getLogger(MongoAnalytics.class);
     private static final Object STANDALONE_RECORD_PUBLICATION = new Object();
 
+    public record ChampionDay(long games, String generation, int partCount) {}
+
     private MongoAnalytics() {}
 
     public static AnalyticsRefresh.Run beginChampionMatrix(ChampionStatsScope scope, AnalyticsRefresh.Position through) {
@@ -134,15 +136,15 @@ public final class MongoAnalytics {
     }
 
     public static Map<ProfileSection, AnalyticsRefresh.Run> beginProfile(String puuid, LeagueShard shard, Filter filter,
-            Set<ProfileSection> sections, AnalyticsRefresh.Position through) {
+            Set<ProfileSection> sections) {
         String id = profileId(puuid, filter.toSummonerKey());
         String region = sourceShard(shard, filter).name();
         List<String> paths = sections.stream().map(section -> section.path).toList();
         Document stored = collection(PROFILE_MANIFEST).find(Filters.eq("_id", id)).projection(Projections.include(paths)).first();
         Map<ProfileSection, AnalyticsRefresh.Run> result = new EnumMap<>(ProfileSection.class);
         for (ProfileSection section : sections) {
-            result.put(section, begin(PROFILE_MANIFEST, id, section.path, "players", puuid, region,
-                through, atPath(stored, section.path)));
+            result.put(section, begin(PROFILE_MANIFEST, id, section.path, null, null, region,
+                null, atPath(stored, section.path)));
         }
         return result;
     }
@@ -155,8 +157,9 @@ public final class MongoAnalytics {
             String region, AnalyticsRefresh.Position through, Document current) {
         int stateParts = current != null && current.get("statePartCount") instanceof Integer count ? count : -1;
         long updatedAt = updatedAt(current);
-        Document checkpoint = updatedAt > 0 && stateParts >= 0
-                && (region == null || region.equals(current.getString("region"))) ? section(current, "checkpoint") : null;
+        if (updatedAt > 0 && region != null && !region.equals(current.getString("region")))
+            updatedAt = 0;
+        Document checkpoint = updatedAt > 0 && stateParts >= 0 ? section(current, "checkpoint") : null;
         AnalyticsRefresh.Position previous = position(checkpoint);
         if (previous != null && through != null && previous.source().equals(through.source()) && previous.sequence() > through.sequence())
             throw new IllegalStateException("Analytics input snapshot precedes the published checkpoint for " + id);
@@ -167,12 +170,31 @@ public final class MongoAnalytics {
             current != null && current.get("partCount") instanceof Integer count ? count : -1);
     }
 
-    public static List<Document> restoreChampionMatrix(AnalyticsRefresh.Run run) {
+    public static Map<Long, ChampionDay> readChampionDays(AnalyticsRefresh.Run run) {
         if (!CHAMPION_MANIFEST.equals(run.manifest()) || !MATRIX.equals(run.path()))
             throw new IllegalArgumentException("Expected a champion matrix refresh");
-        if (!run.resumable())
+        if (run.updatedAt() == 0)
             return null;
-        List<String> ids = statePartIds(run.generation(), run.stateParts());
+        Bson expected = Filters.and(Filters.eq("_id", run.id()), Filters.eq(MATRIX + ".generation", run.generation()));
+        Document current = collection(CHAMPION_MANIFEST).find(expected)
+            .projection(Projections.include(MATRIX + ".days")).first();
+        Document days = section(section(current, MATRIX), "days");
+        if (days == null)
+            return null;
+        Map<Long, ChampionDay> result = new LinkedHashMap<>();
+        for (String key : days.keySet()) {
+            Document day = section(days, key);
+            String generation = day == null ? null : day.getString("generation");
+            if (generation == null || number(day, "games") <= 0 || number(day, "partCount") <= 0)
+                return null;
+            result.put(Long.parseLong(key), new ChampionDay(number(day, "games"), generation,
+                Math.toIntExact(number(day, "partCount"))));
+        }
+        return result;
+    }
+
+    public static List<Document> restoreChampionDay(long day, ChampionDay reference) {
+        List<String> ids = championDayPartIds(day, reference.generation(), reference.partCount());
         return readState(ids, readParts(CHAMPION_STATS, ids));
     }
 
@@ -231,7 +253,7 @@ public final class MongoAnalytics {
 
     public static <T> T restoreProfile(AnalyticsRefresh.Run run, ProfileSection type, Class<T> target) {
         requireProfileRun(run, type.path);
-        if (!run.resumable())
+        if (run.updatedAt() == 0)
             return null;
         Document payload = collection(PROFILE_ANALYTICS).find(Filters.eq("_id", run.generation() + ":0")).first();
         if (type == ProfileSection.ACTIVITY && (payload == null || !ProfileActivity.zone().equals(payload.get("zone"))))
@@ -261,19 +283,22 @@ public final class MongoAnalytics {
         List<Bson> updates = new ArrayList<>();
         expected.add(Filters.eq("_id", first.id()));
         for (AnalyticsRefresh.Run run : runs) {
-            if (!run.resumable() || !through.equals(run.through()) || !first.manifest().equals(run.manifest())
-                    || !first.id().equals(run.id()))
+            if (!Objects.equals(through, run.through()) || !first.manifest().equals(run.manifest())
+                    || !first.id().equals(run.id()) || (through != null && !run.resumable()))
                 throw new IllegalArgumentException("Expected analytics delta checkpoints on the same manifest");
 
             String path = run.path();
             expected.add(Filters.eq(path + ".generation", run.generation()));
-            expected.add(Filters.eq(path + ".checkpoint", checkpoint(run.previous())));
             expected.add(Filters.ne(path + ".invalid", true));
             if (checkedAt > 0)
                 updates.add(Updates.max(path + ".checkedAt", checkedAt));
-            updates.add(Updates.set(path + ".checkpoint", checkpoint(through)));
+            if (through != null) {
+                expected.add(Filters.eq(path + ".checkpoint", checkpoint(run.previous())));
+                updates.add(Updates.set(path + ".checkpoint", checkpoint(through)));
+            }
         }
-        MongoDB.matchChanges().checkSource(through);
+        if (through != null)
+            MongoDB.matchChanges().checkSource(through);
         UpdateResult result = collection(first.manifest()).updateOne(Filters.and(expected), Updates.combine(updates));
         requireAcknowledged(result);
         if (result.getMatchedCount() != 1)
@@ -441,10 +466,28 @@ public final class MongoAnalytics {
         return true;
     }
 
-    public static String saveChampionMatrix(ChampionStatsScope scope, AnalyticsRefresh.Publication publication) {
+    public static String saveChampionMatrix(ChampionStatsScope scope, AnalyticsRefresh.Run run,
+            Map<Long, Long> coverage, Map<Long, ChampionDay> previousDays, Map<Long, List<Document>> replacements) {
         String generation = new ObjectId().toHexString();
+        Document days = new Document();
+        List<Document> parts = new ArrayList<>();
+        for (Map.Entry<Long, Long> entry : coverage.entrySet()) {
+            long day = entry.getKey();
+            List<Document> state = replacements.get(day);
+            ChampionDay previous = previousDays.get(day);
+            if (state != null) {
+                List<String> ids = championDayPartIds(day, generation, state.size());
+                for (int index = 0; index < ids.size(); index++)
+                    parts.add(new Document("_id", ids.get(index)).append("state", state.get(index)));
+                days.append(Long.toString(day), new Document("games", entry.getValue())
+                    .append("generation", generation).append("partCount", state.size()));
+            } else {
+                days.append(Long.toString(day), new Document("games", entry.getValue())
+                    .append("generation", previous.generation()).append("partCount", previous.partCount()));
+            }
+        }
         publish(CHAMPION_MANIFEST, scopeDocument(scope), MATRIX, CHAMPION_STATS, generation,
-            (previous, time) -> new Document(), List.of(), publication);
+            (previous, time) -> new Document("days", days), parts, new AnalyticsRefresh.Publication(run, List.of()));
         return generation;
     }
 
@@ -613,18 +656,15 @@ public final class MongoAnalytics {
             for (ProfileRecord winner : winners)
                 keep.add(winner.metric.name());
         }
-        if (run.through() == null) {
-            synchronized (STANDALONE_RECORD_PUBLICATION) {
-                writeProfileRecords(null, root, run, puuid, filterKey, records, changes, keep);
+        MongoDB.matchChanges().inTransaction(session -> {
+            if (session == null) {
+                synchronized (STANDALONE_RECORD_PUBLICATION) {
+                    writeProfileRecords(null, root, run, puuid, filterKey, records, changes, keep);
+                }
+            } else {
+                writeProfileRecords(session, root, run, puuid, filterKey, records, changes, keep);
+                MongoDB.deleteAggregates(session, counts);
             }
-            return;
-        }
-        MongoMatchChanges journal = MongoDB.matchChanges();
-        journal.checkSource(run.through());
-        records.append("statePartCount", 0).append("checkpoint", checkpoint(run.through()));
-        journal.inTransaction(session -> {
-            writeProfileRecords(session, root, run, puuid, filterKey, records, changes, keep);
-            MongoDB.deleteAggregates(session, counts);
             return null;
         });
     }
@@ -800,6 +840,8 @@ public final class MongoAnalytics {
                 .append("statePartCount", number(previous, "statePartCount"));
             if (previous.get("champions") instanceof Document champions)
                 reference.append("championIds", new ArrayList<>(champions.keySet()));
+            if (previous.get("days") instanceof Document days)
+                reference.append("days", days);
             next.append("previous", reference);
         }
         requireBsonSize(next);
@@ -835,6 +877,8 @@ public final class MongoAnalytics {
         if (retired != null) {
             List<String> retiredIds = new ArrayList<>(partIds(retired));
             retiredIds.addAll(statePartIds(retired.getString("generation"), Math.toIntExact(number(retired, "statePartCount"))));
+            if (retired.containsKey("days"))
+                retiredIds.removeAll(new HashSet<>(partIds(previous)));
             retire(payloads, retiredIds);
         }
         return updatedAt;
@@ -903,6 +947,15 @@ public final class MongoAnalytics {
         if (reference == null)
             return List.of();
         String generation = reference.getString("generation");
+        if (reference.get("days") instanceof Document days) {
+            List<String> ids = new ArrayList<>();
+            for (String key : days.keySet()) {
+                Document day = section(days, key);
+                ids.addAll(championDayPartIds(Long.parseLong(key), day.getString("generation"),
+                    Math.toIntExact(number(day, "partCount"))));
+            }
+            return ids;
+        }
         if (reference.containsKey("championIds"))
             return reference.getList("championIds", String.class).stream().map(id -> generation + ":" + id).toList();
 
@@ -918,6 +971,13 @@ public final class MongoAnalytics {
         List<String> ids = new ArrayList<>(count);
         for (int index = 0; index < count; index++)
             ids.add(generation + ":state:" + index);
+        return ids;
+    }
+
+    private static List<String> championDayPartIds(long day, String generation, int count) {
+        List<String> ids = new ArrayList<>(count);
+        for (int index = 0; index < count; index++)
+            ids.add(generation + ":day:" + day + ":" + index);
         return ids;
     }
 

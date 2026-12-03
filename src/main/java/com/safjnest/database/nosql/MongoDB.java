@@ -94,6 +94,7 @@ import com.safjnest.lol.utils.MatchupTimelineUtils;
 import com.safjnest.lol.utils.RankProgressUtils;
 import com.safjnest.lol.utils.TierDivisionUtils;
 import com.safjnest.utils.JsonCodec;
+import com.safjnest.utils.TimeConstant;
 
 import no.stelar7.api.r4j.basic.constants.api.regions.LeagueShard;
 import no.stelar7.api.r4j.basic.constants.types.lol.GameQueueType;
@@ -114,7 +115,7 @@ public final class MongoDB {
     private static final int COMPETITIVE_ID_BYTES = 16;
     private static final int AI_TRAINING_CURSOR_BATCH_SIZE = 10_000;
     private static final String COMPRESSED_STORAGE_ENGINE_CONFIG = "block_compressor=zstd";
-    private static final String MATCH_FACETS_COLLECTION = "match_facets";
+    private static final String MATCH_INDEX_COLLECTION = "match_index";
     private static final Logger CHAMPION_INPUT_LOG = LoggerFactory.getLogger("ChampionInput");
     private static final int CHAMPION_MATCH_BATCH_SIZE = 2_000;
     private static final int CHAMPION_EVENT_BATCH_SIZE = 1_000;
@@ -142,7 +143,7 @@ public final class MongoDB {
             GameQueueType.NORMAL_5X5_DRAFT.name(),
             GameQueueType.TEAM_BUILDER_DRAFT_UNRANKED_5X5.name());
     private static final List<String> COLLECTION_NAMES = List.of(
-            "summoner", "match", "match_events", MATCH_FACETS_COLLECTION, MongoMatchChanges.COLLECTION,
+            "summoner", "match", "match_events", MATCH_INDEX_COLLECTION, MongoMatchChanges.COLLECTION,
             MongoAnalytics.CHAMPION_MANIFEST, MongoAnalytics.CHAMPION_BUILDS, MongoAnalytics.CHAMPION_STATS,
             MongoAnalytics.PROFILE_MANIFEST, MongoAnalytics.PROFILE_ANALYTICS, PROFILE_RECORDS_COLLECTION,
             AGGREGATES_COLLECTION, COMPETITIVE_COLLECTION, "migration_runs");
@@ -161,7 +162,7 @@ public final class MongoDB {
     }
 
     private static CreateCollectionOptions collectionOptions(String collection) {
-        if (!"match_events".equals(collection) && !MATCH_FACETS_COLLECTION.equals(collection)) return new CreateCollectionOptions();
+        if (!"match_events".equals(collection) && !MATCH_INDEX_COLLECTION.equals(collection)) return new CreateCollectionOptions();
         return new CreateCollectionOptions().storageEngineOptions(new Document("wiredTiger", new Document("configString", COMPRESSED_STORAGE_ENGINE_CONFIG)));
     }
 
@@ -488,9 +489,9 @@ public final class MongoDB {
         return result;
     }
 
-    public static long countMatchFacets(String puuid) {
+    public static long countMatchIndex(String puuid) {
         if (puuid == null || puuid.isBlank()) return 0;
-        return database().getCollection(MATCH_FACETS_COLLECTION).countDocuments(Filters.eq("puuid", puuid));
+        return database().getCollection(MATCH_INDEX_COLLECTION).countDocuments(Filters.eq("puuid", puuid));
     }
 
     public static long estimatedMatchDocumentCount() {
@@ -506,7 +507,7 @@ public final class MongoDB {
         }
     }
 
-    public static int insertFacets(Match match) {
+    public static int upsertMatchIndex(Match match) {
         if (match == null || match.participants == null || match.participants.isEmpty()) return 0;
         if (match.gameId == null || match.gameId.isBlank() || match.leagueShard == null)
             throw new IllegalArgumentException("Match game ID and shard are required");
@@ -529,14 +530,14 @@ public final class MongoDB {
         } catch (NoSuchAlgorithmException exception) {
             throw new IllegalStateException("SHA-256 is not available", exception);
         }
-        bulkWrite(database().getCollection(MATCH_FACETS_COLLECTION), operations);
+        bulkWrite(database().getCollection(MATCH_INDEX_COLLECTION), operations);
         return operations.size();
     }
 
     public static MatchFacets searchFacets(String puuid, MatchFacetQuery query) {
         if (puuid == null || puuid.isBlank()) throw new IllegalArgumentException("PUUID is required");
         if (query == null || query.shard() == null) throw new IllegalArgumentException("Shard and facet query are required");
-        Document result = database().getCollection(MATCH_FACETS_COLLECTION)
+        Document result = database().getCollection(MATCH_INDEX_COLLECTION)
             .aggregate(matchFacetsPipeline(puuid, query)).first();
         return readMatchFacets(result, query);
     }
@@ -1235,15 +1236,14 @@ public final class MongoDB {
             long untilTime,
             boolean newestFirst,
             Predicate<Match> consumer) {
-        forEachProfileStatisticsMatchWhile(null, puuid, shard, filter, afterTime, untilTime, newestFirst, null, consumer);
+        forEachProfileStatisticsMatchWhile(null, puuid, shard, filter, afterTime, untilTime, newestFirst, consumer);
     }
 
     static boolean forEachProfileStatisticsMatchWhile(ClientSession snapshot, String puuid, LeagueShard shard, Filter filter,
-            long afterTime, long untilTime, boolean newestFirst, List<String> matchIds, Predicate<Match> consumer) {
+            long afterTime, long untilTime, boolean newestFirst, Predicate<Match> consumer) {
         traceRead("match.findProfileStatistics", "puuid=" + puuid + " filter=" + (filter == null ? "null" : filter.toSummonerKey()));
         if (puuid == null || puuid.isBlank() || filter == null || consumer == null) return true;
-        if (matchIds != null && matchIds.isEmpty()) return true;
-        Bson predicate = profileMatchSelection(puuid, shard, filter, afterTime, untilTime, matchIds);
+        Bson predicate = buildMatchFilter(puuid, shard, filter, afterTime, untilTime);
         try (MongoCursor<Document> cursor = findMatchSource(matches(), snapshot, predicate)
                 .projection(profileStatisticsMatchProjection())
                 .sort(newestFirst ? Sorts.descending("timeStart") : Sorts.ascending("timeStart"))
@@ -1257,10 +1257,9 @@ public final class MongoDB {
     }
 
     static void forEachProfileStatisticsMatchWithEvents(ClientSession snapshot, String puuid, LeagueShard shard, Filter filter,
-            long afterTime, long untilTime, List<String> matchIds, Consumer<Match> consumer) {
+            long afterTime, long untilTime, Consumer<Match> consumer) {
         if (puuid == null || puuid.isBlank() || filter == null || consumer == null) return;
-        if (matchIds != null && matchIds.isEmpty()) return;
-        Bson predicate = profileMatchSelection(puuid, shard, filter, afterTime, untilTime, matchIds);
+        Bson predicate = buildMatchFilter(puuid, shard, filter, afterTime, untilTime);
         List<Match> batch = new ArrayList<>(100);
         List<String> ids = new ArrayList<>(100);
         FindIterable<Document> query = findMatchSource(matches(), snapshot, predicate)
@@ -1284,6 +1283,12 @@ public final class MongoDB {
             MatchMemoryUtils.release(batch);
             MatchMemoryUtils.release(ids);
         }
+    }
+
+    static long countProfileMatchesThrough(ClientSession snapshot, String puuid, LeagueShard shard, Filter filter, long lastStart) {
+        Bson predicate = Filters.and(buildMatchFilter(puuid, shard, filter, 0, 0), Filters.lte("timeStart", lastStart));
+        return snapshot == null ? matches().countDocuments(predicate)
+            : matches().withReadPreference(ReadPreference.primary()).withReadConcern(ReadConcern.SNAPSHOT).countDocuments(snapshot, predicate);
     }
 
     private static void flushProfileStatisticsMatchEvents(ClientSession snapshot, List<Match> batch, List<String> ids,
@@ -1652,14 +1657,36 @@ public final class MongoDB {
 
     public record ChampionRawMatch(Document document, JSONObject timeline, boolean usableTimeline) {}
 
+    static Map<Long, Long> countChampionDays(ClientSession snapshot, Filter filter) {
+        long dayMillis = TimeConstant.DAY;
+        List<Bson> pipeline = List.of(Aggregates.match(championMatchFilter(filter, null)),
+            Aggregates.group(new Document("$subtract", List.of("$timeStart",
+                new Document("$mod", List.of("$timeStart", dayMillis)))), Accumulators.sum("games", 1L)));
+        MongoCollection<Document> matches = matches();
+        Iterable<Document> days = snapshot == null ? matches.aggregate(pipeline)
+            : matches.withReadPreference(ReadPreference.primary()).withReadConcern(ReadConcern.SNAPSHOT).aggregate(snapshot, pipeline);
+        Map<Long, Long> result = new LinkedHashMap<>();
+        for (Document day : days) {
+            if (!(day.get("_id") instanceof Number start))
+                throw new IllegalStateException("Champion match has no timeStart for patch " + filter.patch());
+            result.put(start.longValue(), number(day, "games"));
+        }
+        return result;
+    }
+
     static void forEachChampionRawMatchEventBatch(ClientSession snapshot, Filter filter, boolean withBuild, Job<?> job,
-            List<String> matchIds, List<Integer> champions, Consumer<ChampionRawMatch> consumer) {
+            List<String> matchIds, List<Integer> champions, List<Long> days, Consumer<ChampionRawMatch> consumer) {
         if (matchIds != null && matchIds.isEmpty()) return;
         Bson predicate = championMatchFilter(filter, null);
         if (matchIds != null)
             predicate = Filters.and(predicate, Filters.in("_id", matchIds));
         if (!champions.isEmpty())
             predicate = Filters.and(predicate, Filters.in("participants.champion", champions));
+        if (!days.isEmpty()) {
+            List<Bson> ranges = days.stream().map(day -> Filters.and(Filters.gte("timeStart", day),
+                Filters.lt("timeStart", day + TimeConstant.DAY))).toList();
+            predicate = Filters.and(predicate, ranges.size() == 1 ? ranges.getFirst() : Filters.or(ranges));
+        }
         List<String> ids = new ArrayList<>(CHAMPION_MATCH_BATCH_SIZE);
         boolean arena = withBuild && filter.queue() == GameQueueType.CHERRY;
         long pid = job == null ? 0 : job.pid();
@@ -2338,7 +2365,7 @@ public final class MongoDB {
             boolean changed = replaceMatchSource(matches(), session, document);
             return writeMatchEvents(session, fullGameId, events) || changed;
         }, Boolean::booleanValue);
-        insertFacets(match);
+        upsertMatchIndex(match);
         return true;
     }
 
@@ -2358,7 +2385,7 @@ public final class MongoDB {
         }, Boolean::booleanValue);
         if (!inserted)
             return false;
-        insertFacets(match);
+        upsertMatchIndex(match);
         return true;
     }
 
@@ -2393,7 +2420,7 @@ public final class MongoDB {
         if (match == null) return false;
         Document document = matchDocument(fullGameId, match, tracked);
         matchChanges().write(List.of(fullGameId), session -> replaceMatchSource(matches(), session, document), Boolean::booleanValue);
-        insertFacets(match);
+        upsertMatchIndex(match);
         return true;
     }
 
@@ -3392,12 +3419,6 @@ public final class MongoDB {
         long end = filter.timeEnd() == 0 ? untilTime : untilTime == 0 ? filter.timeEnd() : Math.min(filter.timeEnd(), untilTime);
         addMatchTimeFilters(filters, start, end);
         return filters.isEmpty() ? new Document() : Filters.and(filters);
-    }
-
-    private static Bson profileMatchSelection(String puuid, LeagueShard shard, Filter filter, long afterTime, long untilTime,
-            List<String> matchIds) {
-        Bson predicate = buildMatchFilter(puuid, shard, filter, afterTime, untilTime);
-        return matchIds == null ? predicate : Filters.and(predicate, Filters.in("_id", matchIds));
     }
 
     private static void addMatchTimeFilters(List<Bson> filters, long start, long end) {

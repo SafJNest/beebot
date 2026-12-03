@@ -7,7 +7,6 @@
 
     const indexes = [
         ["analytics_match_changes", [
-            [{players: 1, _id: 1}, {name: "analytics_changes_player_sequence"}],
             [{championScopes: 1, _id: 1}, {name: "analytics_changes_champion_scope_sequence"}]
         ]],
         ["champion_stats", [
@@ -29,9 +28,10 @@
             [{region: 1, timeStart: -1}, {name: "match_region_time_v3"}],
             [{patchMajor: 1, region: 1, timeStart: -1}, {name: "match_patch_region_time_v3"}],
             [{queue: 1, patchMajor: 1, region: 1, rank: 1, patch: 1}, {name: "match_queue_patch_scope_v3"}],
+            [{queue: 1, patchMajor: 1, timeStart: 1}, {name: "match_queue_patch_time"}],
             [{"participants.champion": 1, "participants.lane": 1, patchMajor: 1, queue: 1, region: 1, rank: 1, patch: 1}, {name: "match_champion_scope_v3"}]
         ]],
-        ["match_facets", [
+        ["match_index", [
             [{puuid: 1, region: 1, timeStart: 1}, {name: "facets_player_region_time"}],
             [{puuid: 1, region: 1, timeStart: 1, timeEnd: 1, queue: 1, lane: 1, champion: 1, patchMajor: 1}, {name: "facets_player_region_cover"}],
             [{gameId: 1}, {name: "gameId_1"}],

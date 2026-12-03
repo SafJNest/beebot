@@ -142,7 +142,7 @@ final class MongoMatchChanges {
     private Map<String, Document> routing(ClientSession session, Collection<String> ids) {
         Map<String, Document> result = new HashMap<>();
         for (Document match : matches.find(session, Filters.in("_id", ids))
-                .projection(Projections.include("patchMajor", "patch", "queue", "participants.puuid"))) {
+                .projection(Projections.include("patchMajor", "patch", "queue"))) {
             result.put(match.getString("_id"), match);
         }
         return result;
@@ -157,12 +157,11 @@ final class MongoMatchChanges {
         List<Document> entries = new ArrayList<>(ids.size());
         for (String id : ids) {
             Document oldMatch = before.get(id);
-            Set<String> players = new HashSet<>();
             Set<String> championScopes = new HashSet<>();
-            addRouting(oldMatch, players, championScopes);
-            addRouting(after.get(id), players, championScopes);
+            addRouting(oldMatch, championScopes);
+            addRouting(after.get(id), championScopes);
             entries.add(new Document("matchId", id).append("correction", oldMatch != null)
-                .append("players", new ArrayList<>(players)).append("championScopes", new ArrayList<>(championScopes)));
+                .append("championScopes", new ArrayList<>(championScopes)));
         }
 
         // The sequence and its entries become visible in the same commit.
@@ -177,7 +176,7 @@ final class MongoMatchChanges {
             throw new IllegalStateException("Analytics match changes were not acknowledged");
     }
 
-    private static void addRouting(Document match, Set<String> players, Set<String> championScopes) {
+    private static void addRouting(Document match, Set<String> championScopes) {
         if (match == null)
             return;
         String patch = match.getString("patchMajor");
@@ -186,11 +185,5 @@ final class MongoMatchChanges {
         String queue = match.getString("queue");
         if (patch != null && queue != null)
             championScopes.add(patch + ":" + queue);
-        if (match.get("participants") instanceof List<?> participants) {
-            for (Object value : participants) {
-                if (value instanceof Document player && player.get("puuid") instanceof String puuid && !puuid.isBlank())
-                    players.add(puuid);
-            }
-        }
     }
 }
