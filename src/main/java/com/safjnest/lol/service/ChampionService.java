@@ -259,7 +259,7 @@ public class ChampionService {
         Filter source = Filter.championBuild(0, first.patch(), first.queue());
         try (AnalyticsRefresh.Source input = AnalyticsRefresh.open();
              ChampionBuildRefresh refresh = new ChampionBuildRefresh(input, source, filters, forceFull, catalog)) {
-            refresh.scan(null, null, null, job);
+            refresh.scan(null, job);
             return refresh.publish(job, trackFilters);
         }
     }
