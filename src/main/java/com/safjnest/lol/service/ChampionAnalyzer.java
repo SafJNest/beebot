@@ -296,7 +296,7 @@ public final class ChampionAnalyzer {
             if (matrix.through() == null && !forceFull && !nightly) {
                 scopes.keySet().removeIf(key -> views.get(key).updatedAt() > freshnessCutoff);
                 if (scopes.isEmpty()) {
-                    builds.scan(null, null, null, job);
+                    builds.scan(null, job);
                     builds.publish(job, false);
                     return new MatrixResult(0, 0, 0, true);
                 }
@@ -318,7 +318,7 @@ public final class ChampionAnalyzer {
                 scopes.keySet().removeIf(key -> views.get(key).updatedAt() > freshnessCutoff
                     && Objects.equals(views.get(key).matrixGeneration(), matrix.generation()));
                 if (scopes.isEmpty()) {
-                    builds.scan(null, null, null, job);
+                    builds.scan(null, job);
                     if (matrix.resumable() && !Objects.equals(matrix.through(), matrix.previous()))
                         MongoAnalytics.advanceChampionMatrix(matrix);
                     return new MatrixResult(0, 0, 0, builds.publish(job, nightly));
@@ -334,10 +334,10 @@ public final class ChampionAnalyzer {
                 accumulateMatrix(rebuilt.computeIfAbsent(day, ignored -> new RawMatrix()), ChampionStatsProvider.read(match), job);
             };
             if (full) {
-                builds.scan(null, null, collect, job);
+                builds.scan(collect, job);
             } else {
                 input.readChampionDays(source, changed, job, collect);
-                builds.scan(null, null, null, job);
+                builds.scan(null, job);
             }
 
             RawMatrix raw = new RawMatrix();
@@ -867,7 +867,6 @@ public final class ChampionAnalyzer {
             for (RawBucket bucket : buckets.values()) if (matches(filter, bucket)) rollup.merge(bucket);
 
             Map<Integer, int[]> pickWin = new LinkedHashMap<>();
-            Map<Integer, Map<LaneType, int[]>> laneAccum = new HashMap<>();
             Map<Integer, Map<Integer, double[]>> matchupAccum = new LinkedHashMap<>();
             Map<Integer, Map<ChampionStatsData.SynergyKey, double[]>> synergyAccum = new HashMap<>();
             Map<Integer, double[]> metricAccum = new HashMap<>();
@@ -877,7 +876,6 @@ public final class ChampionAnalyzer {
                 int champion = champion(key);
                 int[] values = rollup.pickWin.get(key);
                 merge(pickWin, champion, values, 2);
-                merge(laneAccum.computeIfAbsent(champion, ignored -> new HashMap<>()), lane(key), values, 2);
             }
             for (var entry : rollup.metrics.long2ObjectEntrySet()) {
                 long key = entry.getLongKey();
@@ -1183,7 +1181,6 @@ public final class ChampionAnalyzer {
         }
 
         private int champion(long playerKey) { return championIds.getInt((int) (playerKey >>> LANE_BITS)); }
-        private LaneType lane(long playerKey) { return lane((int) (playerKey & ((1 << LANE_BITS) - 1))); }
         private int matchupChampion(long key) { return championIds.getInt((int) (key >>> 28)); }
         private int matchupOpponent(long key) { return championIds.getInt((int) ((key >>> LANE_BITS) & CHAMPION_MASK)); }
         private int synergyChampion(long key) { return championIds.getInt((int) (key >>> 32)); }

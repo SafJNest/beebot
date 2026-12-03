@@ -17,7 +17,6 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
-import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 
 import com.safjnest.lol.arena.ArenaGameParser;
 import com.safjnest.lol.arena.ArenaItemCatalog;
@@ -58,8 +57,6 @@ public final class ArenaChampionAnalyzer {
         private final String patch;
         private final boolean majorPatch;
         private final ArenaItemCatalog catalog;
-        private final Map<String, Map<Integer, LongOpenHashSet>> matchesByPlatform = new HashMap<>();
-        private final Set<String> oversizedMatchIds = new HashSet<>();
         private final StatsCounter overall = new StatsCounter();
         private final Options options = new Options();
         private final Int2ObjectOpenHashMap<StatsCounter> boots = new Int2ObjectOpenHashMap<>(4);
@@ -79,19 +76,6 @@ public final class ArenaChampionAnalyzer {
             this.patch = patch;
             this.majorPatch = patch.equals(PatchUtils.patchMajor(patch));
             this.catalog = java.util.Objects.requireNonNull(catalog);
-        }
-
-        public boolean accept(ChampionRawMatch raw) {
-            if (!inScope(raw))
-                return false;
-            String id = raw.document().getString("_id");
-            MatchIdentity matchId = matchIdentity(id);
-            if (containsMatch(matchId))
-                throw new IllegalArgumentException("Duplicate match: " + id);
-            if (!accept(parse(raw)))
-                return false;
-            rememberMatch(matchId);
-            return true;
         }
 
         List<ParsedArenaGame> parseUnique(ChampionRawMatch raw) {
@@ -204,8 +188,6 @@ public final class ArenaChampionAnalyzer {
         }
 
         public void clear() {
-            matchesByPlatform.clear();
-            oversizedMatchIds.clear();
             boots.clear();
             cores.clear();
             options.clear();
@@ -245,23 +227,6 @@ public final class ArenaChampionAnalyzer {
             cores.computeIfAbsent(key, ignored -> new CoreCounter()).add(game);
         }
 
-        private boolean containsMatch(MatchIdentity matchId) {
-            if (matchId.overflowId() != null) return oversizedMatchIds.contains(matchId.overflowId());
-            Map<Integer, LongOpenHashSet> idsByLength = matchesByPlatform.get(matchId.platform());
-            LongOpenHashSet ids = idsByLength == null ? null : idsByLength.get(matchId.digits());
-            return ids != null && ids.contains(matchId.numericId());
-        }
-
-        private void rememberMatch(MatchIdentity matchId) {
-            if (matchId.overflowId() != null) {
-                oversizedMatchIds.add(matchId.overflowId());
-                return;
-            }
-            matchesByPlatform.computeIfAbsent(matchId.platform(), ignored -> new HashMap<>())
-                .computeIfAbsent(matchId.digits(), ignored -> new LongOpenHashSet())
-                .add(matchId.numericId());
-        }
-
         private static void validateParticipants(List<Document> participants) {
             Set<Integer> ids = new HashSet<>();
             Set<String> puuids = new HashSet<>();
@@ -286,19 +251,6 @@ public final class ArenaChampionAnalyzer {
     private static int lowInt(long key) {
         return (int) key;
     }
-
-    private static MatchIdentity matchIdentity(String value) {
-        int separator = value.lastIndexOf('_');
-        String platform = value.substring(0, separator);
-        String numeric = value.substring(separator + 1);
-        try {
-            return new MatchIdentity(platform, numeric.length(), Long.parseUnsignedLong(numeric), null);
-        } catch (NumberFormatException exception) {
-            return new MatchIdentity(null, 0, 0, value);
-        }
-    }
-
-    private record MatchIdentity(String platform, int digits, long numericId, String overflowId) {}
 
     private static final class CoreCounter {
         private final StatsCounter stats = new StatsCounter();

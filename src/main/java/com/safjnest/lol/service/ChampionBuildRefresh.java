@@ -125,34 +125,30 @@ final class ChampionBuildRefresh implements AutoCloseable {
         }
     }
 
-    void scan(AnalyticsRefresh.Run statsRun, AnalyticsRefresh.Window statsWindow, Consumer<ChampionRawMatch> stats, Job<?> job) {
-        boolean fullStats = stats != null && statsWindow == null;
+    void scan(Consumer<ChampionRawMatch> stats, Job<?> job) {
         List<BuildWork> fullBuilds = new ArrayList<>();
-        AnalyticsRefresh.Run earliest = statsWindow == null ? null : statsRun;
-        AnalyticsRefresh.Window window = statsWindow;
+        BuildWork earliest = null;
         for (BuildWork work : works) {
             if (work.window == null) {
                 fullBuilds.add(work);
-            } else if (window == null || work.window.after() < window.after()) {
-                earliest = work.run;
-                window = work.window;
+            } else if (earliest == null || work.window.after() < earliest.window.after()) {
+                earliest = work;
             }
         }
 
-        if (fullStats || !fullBuilds.isEmpty()) {
-            read(fullStats, fullBuilds, null, job, match -> {
+        if (stats != null || !fullBuilds.isEmpty()) {
+            read(stats != null, fullBuilds, null, job, match -> {
                 if (!fullBuilds.isEmpty())
                     accept(match, FULL, job);
-                if (fullStats)
+                if (stats != null)
                     stats.accept(match);
             });
         }
-        if (window != null)
-            readDelta(earliest, window, statsWindow, stats, job);
+        if (earliest != null)
+            readDelta(earliest.run, earliest.window, job);
     }
 
-    private void readDelta(AnalyticsRefresh.Run run, AnalyticsRefresh.Window window,
-            AnalyticsRefresh.Window statsWindow, Consumer<ChampionRawMatch> stats, Job<?> job) {
+    private void readDelta(AnalyticsRefresh.Run run, AnalyticsRefresh.Window window, Job<?> job) {
         while (window.after() < window.through().sequence()) {
             if (job != null)
                 job.phase("READ_CHANGES");
@@ -164,20 +160,16 @@ final class ChampionBuildRefresh implements AutoCloseable {
             for (AnalyticsRefresh.MatchChange change : changes)
                 sequences.put(change.matchId(), change.sequence());
             long lastSequence = changes.getLast().sequence();
-            boolean includeStats = statsWindow != null && lastSequence > statsWindow.after();
             List<BuildWork> buildWorks = new ArrayList<>();
             for (BuildWork work : works)
                 if (work.window != null && work.accepts(lastSequence))
                     buildWorks.add(work);
-            if (includeStats || !buildWorks.isEmpty()) {
-                read(includeStats, buildWorks, List.copyOf(sequences.keySet()), job, match -> {
+            if (!buildWorks.isEmpty()) {
+                read(false, buildWorks, List.copyOf(sequences.keySet()), job, match -> {
                     Long sequence = sequences.get(match.document().getString("_id"));
                     if (sequence == null)
                         throw new IllegalStateException("Champion match returned outside the selected delta");
-                    if (!buildWorks.isEmpty())
-                        accept(match, sequence, job);
-                    if (includeStats && sequence > statsWindow.after())
-                        stats.accept(match);
+                    accept(match, sequence, job);
                 });
             }
             if (changes.size() < DELTA_PAGE_SIZE)
