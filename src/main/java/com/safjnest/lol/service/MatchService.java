@@ -251,11 +251,8 @@ public final class MatchService {
         if (rebuilt == null) {
             return false;
         }
-        if (!MongoDB.updateMatchSkillOrders(gameId, rebuilt.skillOrders())) {
-            return false;
-        }
         try {
-            return MongoDB.updateMatchEvents(gameId, rebuilt.events());
+            return MongoDB.replaceMatchTimeline(gameId, rebuilt.skillOrders(), rebuilt.events());
         } finally {
             invalidate(gameId, shard);
         }

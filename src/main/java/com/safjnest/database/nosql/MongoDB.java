@@ -28,9 +28,12 @@ import org.slf4j.LoggerFactory;
 
 import com.mongodb.MongoCommandException;
 import com.mongodb.MongoClientSettings;
+import com.mongodb.ReadConcern;
+import com.mongodb.ReadPreference;
 import com.mongodb.ConnectionString;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoClients;
+import com.mongodb.client.ClientSession;
 import com.mongodb.client.MongoCollection;
 import com.mongodb.client.MongoDatabase;
 import com.mongodb.client.FindIterable;
@@ -50,6 +53,8 @@ import com.mongodb.client.model.UpdateOptions;
 import com.mongodb.client.model.Updates;
 import com.mongodb.client.model.WriteModel;
 import com.mongodb.client.result.UpdateResult;
+import com.mongodb.client.result.DeleteResult;
+import com.mongodb.bulk.BulkWriteResult;
 import com.safjnest.App;
 import com.safjnest.database.sql.QueryRecord;
 import com.safjnest.database.sql.QueryRecordParser;
@@ -57,7 +62,6 @@ import com.safjnest.lol.model.Build;
 import com.safjnest.lol.model.ChampionBuildSnapshot;
 import com.safjnest.lol.model.statistics.ChampionStatsDocument;
 import com.safjnest.lol.model.statistics.shared.ChampionStatsScope;
-import com.safjnest.lol.model.ArenaBuildData;
 import com.safjnest.lol.model.ChampionIndexable;
 import com.safjnest.lol.model.ProfileIndexable;
 import com.safjnest.config.MongoSettings;
@@ -138,10 +142,13 @@ public final class MongoDB {
             GameQueueType.NORMAL_5X5_DRAFT.name(),
             GameQueueType.TEAM_BUILDER_DRAFT_UNRANKED_5X5.name());
     private static final List<String> COLLECTION_NAMES = List.of(
-            "summoner", "match", "match_events", MATCH_FACETS_COLLECTION,
+            "summoner", "match", "match_events", MATCH_FACETS_COLLECTION, MongoMatchChanges.COLLECTION,
             MongoAnalytics.CHAMPION_MANIFEST, MongoAnalytics.CHAMPION_BUILDS, MongoAnalytics.CHAMPION_STATS,
             MongoAnalytics.PROFILE_MANIFEST, MongoAnalytics.PROFILE_ANALYTICS, PROFILE_RECORDS_COLLECTION,
             AGGREGATES_COLLECTION, COMPETITIVE_COLLECTION, "migration_runs");
+
+    private record TimelineWrite(boolean matched, boolean changed) {}
+
     private static void ensureCollections(MongoDatabase database) {
         List<String> existing = database.listCollectionNames().into(new ArrayList<>());
         for (String name : COLLECTION_NAMES) if (!existing.contains(name)) {
@@ -160,6 +167,7 @@ public final class MongoDB {
 
     private static MongoClient client;
     private static MongoDatabase database;
+    private static volatile MongoMatchChanges matchChanges;
     private static boolean collectionsReady;
 
     private MongoDB() {
@@ -197,6 +205,17 @@ public final class MongoDB {
         return getDatabase();
     }
 
+    static MongoMatchChanges matchChanges() {
+        MongoMatchChanges source = matchChanges;
+        if (source != null)
+            return source;
+        synchronized (MongoDB.class) {
+            if (matchChanges == null)
+                matchChanges = new MongoMatchChanges(getClient(), getDatabase());
+            return matchChanges;
+        }
+    }
+
     public static synchronized MongoClient getClient() {
         if (client == null) {
             MongoSettings mongo = Settings.get().services().getMongo();
@@ -219,6 +238,7 @@ public final class MongoDB {
         if (client != null) client.close();
         client = null;
         database = null;
+        matchChanges = null;
         collectionsReady = false;
     }
 
@@ -1215,30 +1235,35 @@ public final class MongoDB {
             long untilTime,
             boolean newestFirst,
             Predicate<Match> consumer) {
+        forEachProfileStatisticsMatchWhile(null, puuid, shard, filter, afterTime, untilTime, newestFirst, null, consumer);
+    }
+
+    static boolean forEachProfileStatisticsMatchWhile(ClientSession snapshot, String puuid, LeagueShard shard, Filter filter,
+            long afterTime, long untilTime, boolean newestFirst, List<String> matchIds, Predicate<Match> consumer) {
         traceRead("match.findProfileStatistics", "puuid=" + puuid + " filter=" + (filter == null ? "null" : filter.toSummonerKey()));
-        if (puuid == null || puuid.isBlank() || filter == null || consumer == null) return;
-        try (MongoCursor<Document> cursor = matches().find(buildMatchFilter(puuid, shard, filter, afterTime, untilTime))
+        if (puuid == null || puuid.isBlank() || filter == null || consumer == null) return true;
+        if (matchIds != null && matchIds.isEmpty()) return true;
+        Bson predicate = profileMatchSelection(puuid, shard, filter, afterTime, untilTime, matchIds);
+        try (MongoCursor<Document> cursor = findMatchSource(matches(), snapshot, predicate)
                 .projection(profileStatisticsMatchProjection())
                 .sort(newestFirst ? Sorts.descending("timeStart") : Sorts.ascending("timeStart"))
                 .iterator()) {
             while (cursor.hasNext()) {
                 Match match = read(matchRecord(cursor.next()), Match.class);
-                if (ProfileStatistics.matchesFilter(match, puuid, filter) && !consumer.test(match)) return;
+                if (ProfileStatistics.matchesFilter(match, puuid, filter) && !consumer.test(match)) return false;
             }
         }
+        return true;
     }
 
-    public static void forEachProfileStatisticsMatchWithEvents(
-            String puuid,
-            LeagueShard shard,
-            Filter filter,
-            long afterTime,
-            long untilTime,
-            Consumer<Match> consumer) {
+    static void forEachProfileStatisticsMatchWithEvents(ClientSession snapshot, String puuid, LeagueShard shard, Filter filter,
+            long afterTime, long untilTime, List<String> matchIds, Consumer<Match> consumer) {
         if (puuid == null || puuid.isBlank() || filter == null || consumer == null) return;
+        if (matchIds != null && matchIds.isEmpty()) return;
+        Bson predicate = profileMatchSelection(puuid, shard, filter, afterTime, untilTime, matchIds);
         List<Match> batch = new ArrayList<>(100);
         List<String> ids = new ArrayList<>(100);
-        FindIterable<Document> query = matches().find(buildMatchFilter(puuid, shard, filter, afterTime, untilTime))
+        FindIterable<Document> query = findMatchSource(matches(), snapshot, predicate)
             .projection(profileStatisticsMatchProjection()).sort(Sorts.ascending("timeStart")).batchSize(100);
         try (MongoCursor<Document> cursor = query.iterator()) {
             while (cursor.hasNext()) {
@@ -1252,16 +1277,16 @@ public final class MongoDB {
                 } finally {
                     MatchMemoryUtils.release(document);
                 }
-                if (batch.size() >= 100) flushProfileStatisticsMatchEvents(batch, ids, consumer);
+                if (batch.size() >= 100) flushProfileStatisticsMatchEvents(snapshot, batch, ids, consumer);
             }
-            if (!batch.isEmpty()) flushProfileStatisticsMatchEvents(batch, ids, consumer);
+            if (!batch.isEmpty()) flushProfileStatisticsMatchEvents(snapshot, batch, ids, consumer);
         } finally {
             MatchMemoryUtils.release(batch);
             MatchMemoryUtils.release(ids);
         }
     }
 
-    private static void flushProfileStatisticsMatchEvents(List<Match> batch, List<String> ids,
+    private static void flushProfileStatisticsMatchEvents(ClientSession snapshot, List<Match> batch, List<String> ids,
                                                             Consumer<Match> consumer) {
         if (batch.isEmpty()) return;
         Map<String, Match> byId = new HashMap<>();
@@ -1270,7 +1295,8 @@ public final class MongoDB {
             byId.put(match.gameId, match);
         }
         try {
-            try (MongoCursor<Document> cursor = matchEvents().find(Filters.in("_id", ids)).batchSize(ids.size()).iterator()) {
+            try (MongoCursor<Document> cursor = findMatchSource(matchEvents(), snapshot, Filters.in("_id", ids))
+                    .batchSize(ids.size()).iterator()) {
                 while (cursor.hasNext()) {
                     Document event = cursor.next();
                     String id = event.getString("_id");
@@ -1459,23 +1485,19 @@ public final class MongoDB {
     }
 
     public static ProfileStatistics findProfileStatistics(String puuid, LeagueShard shard, Filter filter) {
-        return MongoAnalytics.readProfile(puuid, shard, filter, MongoAnalytics.ProfileType.STATISTICS, ProfileStatistics.class);
+        return MongoAnalytics.readProfile(puuid, shard, filter, AnalyticsRefresh.ProfileSection.STATISTICS, ProfileStatistics.class);
     }
 
     public static ProfileActivity findProfileActivity(String puuid, LeagueShard shard, Filter filter) {
-        return MongoAnalytics.readProfile(puuid, shard, filter, MongoAnalytics.ProfileType.ACTIVITY, ProfileActivity.class);
+        return MongoAnalytics.readProfile(puuid, shard, filter, AnalyticsRefresh.ProfileSection.ACTIVITY, ProfileActivity.class);
     }
 
     public static ProfileMatchups findProfileMatchups(String puuid, LeagueShard shard, Filter filter) {
-        return MongoAnalytics.readProfile(puuid, shard, filter, MongoAnalytics.ProfileType.MATCHUPS, ProfileMatchups.class);
+        return MongoAnalytics.readProfile(puuid, shard, filter, AnalyticsRefresh.ProfileSection.MATCHUPS, ProfileMatchups.class);
     }
 
-    public static long findProfileEmptyRecordsUpdatedAt(String puuid, LeagueShard shard, Filter filter) {
-        return MongoAnalytics.profileEmptyRecordsUpdatedAt(puuid, shard, filter);
-    }
-
-    public static void publishProfileRecords(String puuid, LeagueShard shard, Filter filter, int count) {
-        MongoAnalytics.publishProfileRecords(puuid, shard, filter, count);
+    public static long findProfileRecordsUpdatedAt(String puuid, LeagueShard shard, Filter filter, int count) {
+        return MongoAnalytics.profileRecordsUpdatedAt(puuid, shard, filter, count);
     }
 
     public static List<ProfileRecord> findProfileRecords(String puuid, Filter filter) {
@@ -1604,10 +1626,6 @@ public final class MongoDB {
         return MongoAnalytics.findStoredChampionBuildFilters(patch);
     }
 
-    public static List<Filter> findChampionBuildRefreshFilters(String patch) {
-        return findChampionSourceFilters(patch, true);
-    }
-
     public static long findChampionBuildLastUpdate(Filter filter) {
         if (filter.queue() == GameQueueType.CHERRY) requireArenaBuildFilter(filter);
         return MongoAnalytics.findChampionBuildLastUpdate(filter);
@@ -1634,9 +1652,14 @@ public final class MongoDB {
 
     public record ChampionRawMatch(Document document, JSONObject timeline, boolean usableTimeline) {}
 
-    public static void forEachChampionRawMatchEventBatch(Filter filter, boolean withBuild, Job<?> job,
-            Consumer<ChampionRawMatch> consumer) {
+    static void forEachChampionRawMatchEventBatch(ClientSession snapshot, Filter filter, boolean withBuild, Job<?> job,
+            List<String> matchIds, List<Integer> champions, Consumer<ChampionRawMatch> consumer) {
+        if (matchIds != null && matchIds.isEmpty()) return;
         Bson predicate = championMatchFilter(filter, null);
+        if (matchIds != null)
+            predicate = Filters.and(predicate, Filters.in("_id", matchIds));
+        if (!champions.isEmpty())
+            predicate = Filters.and(predicate, Filters.in("participants.champion", champions));
         List<String> ids = new ArrayList<>(CHAMPION_MATCH_BATCH_SIZE);
         boolean arena = withBuild && filter.queue() == GameQueueType.CHERRY;
         long pid = job == null ? 0 : job.pid();
@@ -1651,7 +1674,7 @@ public final class MongoDB {
                 job.phase("READ_MATCH_IDS");
             CHAMPION_INPUT_LOG.info("{} phase=READ_MATCH_IDS", context);
             long idsStarted = System.nanoTime();
-            try (MongoCursor<Document> cursor = matches().find(predicate).projection(Projections.include("_id"))
+            try (MongoCursor<Document> cursor = findMatchSource(matches(), snapshot, predicate).projection(Projections.include("_id"))
                     .batchSize(CHAMPION_MATCH_BATCH_SIZE).iterator()) {
                 while (cursor.hasNext()) {
                     String id = cursor.next().getString("_id");
@@ -1660,7 +1683,7 @@ public final class MongoDB {
                     if (ids.size() < CHAMPION_MATCH_BATCH_SIZE) continue;
                     seen += ids.size();
                     idsRead += System.nanoTime() - idsStarted;
-                    processChampionRawMatchEventBatch(ids, withBuild, arena, job, consumer, context, ++batch, seen);
+                    processChampionRawMatchEventBatch(snapshot, ids, withBuild, arena, job, consumer, context, ++batch, seen);
                     ids.clear();
                     if (job != null)
                         job.phase("READ_MATCH_IDS");
@@ -1669,7 +1692,7 @@ public final class MongoDB {
                 idsRead += System.nanoTime() - idsStarted;
                 if (!ids.isEmpty()) {
                     seen += ids.size();
-                    processChampionRawMatchEventBatch(ids, withBuild, arena, job, consumer, context, ++batch, seen);
+                    processChampionRawMatchEventBatch(snapshot, ids, withBuild, arena, job, consumer, context, ++batch, seen);
                 }
             }
             CHAMPION_INPUT_LOG.info("{} outcome=INPUT_DONE batches={} selected={} mongoMatchIdsMs={}",
@@ -1681,7 +1704,7 @@ public final class MongoDB {
         }
     }
 
-    private static void processChampionRawMatchEventBatch(List<String> ids, boolean withBuild, boolean arena, Job<?> job,
+    private static void processChampionRawMatchEventBatch(ClientSession snapshot, List<String> ids, boolean withBuild, boolean arena, Job<?> job,
             Consumer<ChampionRawMatch> consumer, String context, int batch, long seen) {
         Map<String, Document> matchesById = new HashMap<>();
         String progress = context + " batch=" + batch + " selected=" + seen;
@@ -1693,7 +1716,7 @@ public final class MongoDB {
         CHAMPION_INPUT_LOG.info("{} phase=READ_MATCHES ids={}", progress, ids.size());
         long matchesStarted = System.nanoTime();
         try {
-            try (MongoCursor<Document> cursor = matches().find(Filters.in("_id", ids))
+            try (MongoCursor<Document> cursor = findMatchSource(matches(), snapshot, Filters.in("_id", ids))
                     .projection(withBuild ? championRawWithBuildProjection() : championRawProjection())
                     .batchSize(CHAMPION_MATCH_BATCH_SIZE).iterator()) {
                 while (cursor.hasNext()) {
@@ -1713,7 +1736,7 @@ public final class MongoDB {
                 job.phase(readEvents);
             CHAMPION_INPUT_LOG.info("{} phase=READ_EVENTS matches={}", progress, matches);
             long readStarted = System.nanoTime();
-            try (MongoCursor<Document> cursor = matchEvents().find(Filters.in("_id", ids))
+            try (MongoCursor<Document> cursor = findMatchSource(matchEvents(), snapshot, Filters.in("_id", ids))
                     .projection(Projections.include("_id", "data", "encoding", "uncompressedBytes", "checksum"))
                     .batchSize(CHAMPION_EVENT_BATCH_SIZE).iterator()) {
                 while (cursor.hasNext()) {
@@ -1979,6 +2002,11 @@ public final class MongoDB {
             throw new IllegalStateException("Mongo aggregate deletion was not acknowledged");
     }
 
+    static void deleteAggregates(ClientSession session, List<String> ids) {
+        if (!ids.isEmpty() && !aggregates().deleteMany(session, Filters.in("_id", ids)).wasAcknowledged())
+            throw new IllegalStateException("Mongo aggregate deletions were not acknowledged");
+    }
+
     public static void forEachRecordCount(Consumer<Document> consumer) {
         Bson group = Aggregates.group(new Document("filterKey", "$filterKey").append("metric", "$metric")
                 .append("region", "$region").append("championId", "$championId"), Accumulators.sum("count", 1));
@@ -2023,10 +2051,11 @@ public final class MongoDB {
             }
         }
 
-        UpdateResult result = entityCollection(collectionName).updateOne(
-                rootFilters.size() == 1 ? rootFilters.get(0) : Filters.and(rootFilters),
-                pipeline,
-                new UpdateOptions().upsert(upsert));
+        Bson predicate = rootFilters.size() == 1 ? rootFilters.getFirst() : Filters.and(rootFilters);
+        UpdateOptions options = new UpdateOptions().upsert(upsert);
+        UpdateResult result = "match".equals(collectionName)
+            ? matchChanges().write(List.of(id), session -> updateMatch(session, predicate, pipeline, options), MongoDB::matchChanged)
+            : entityCollection(collectionName).updateOne(predicate, pipeline, options);
         if (!result.wasAcknowledged()) return false;
         return upsert || result.getMatchedCount() > 0;
     }
@@ -2303,22 +2332,32 @@ public final class MongoDB {
 
     public static boolean upsertMatch(String fullGameId, Match match, boolean tracked) {
         if (match == null) return false;
-        upsertMatchDocument(fullGameId, match, tracked);
-        upsertMatchEvents(fullGameId, match.eventData != null ? match.eventData : match.events == null ? Map.of() : match.events.toMap());
+        Document document = matchDocument(fullGameId, match, tracked);
+        Document events = matchEventDocument(fullGameId, matchEvents(match));
+        matchChanges().write(List.of(fullGameId), session -> {
+            boolean changed = replaceMatchSource(matches(), session, document);
+            return writeMatchEvents(session, fullGameId, events) || changed;
+        }, Boolean::booleanValue);
+        insertFacets(match);
         return true;
     }
 
     public static boolean insertMatch(Match match) {
         if (match == null || match.gameId == null || match.gameId.isBlank()) return false;
         String fullGameId = match.gameId;
-        Document document = write(match);
-        document.put("_id", fullGameId);
-        document.put("tracked", false);
-        UpdateResult update = matches().updateOne(Filters.eq("_id", fullGameId),
+        Document document = matchDocument(fullGameId, match, false);
+        boolean inserted = matchChanges().write(List.of(fullGameId), session -> {
+            UpdateResult update = updateMatch(session, Filters.eq("_id", fullGameId),
                 new Document("$setOnInsert", document), new UpdateOptions().upsert(true));
-        if (!update.wasAcknowledged()) throw new IllegalStateException("Mongo match insert was not acknowledged id=" + fullGameId);
-        if (update.getUpsertedId() == null) return false;
-        upsertMatchEvents(fullGameId, match.eventData != null ? match.eventData : match.events == null ? Map.of() : match.events.toMap());
+            if (!update.wasAcknowledged())
+                throw new IllegalStateException("Mongo match insert was not acknowledged id=" + fullGameId);
+            if (update.getUpsertedId() == null)
+                return false;
+            writeMatchEvents(session, fullGameId, matchEventDocument(fullGameId, matchEvents(match)));
+            return true;
+        }, Boolean::booleanValue);
+        if (!inserted)
+            return false;
         insertFacets(match);
         return true;
     }
@@ -2330,7 +2369,7 @@ public final class MongoDB {
                 Filters.exists("rankProgress.lp", false));
         Bson filter = Filters.and(Filters.eq("_id", fullGameId), Filters.ne("tracked", true),
                 Filters.elemMatch("participants", Filters.and(Filters.eq("puuid", puuid), missingSnapshot)));
-        UpdateResult update = matches().updateOne(filter, Updates.set("participants.$.rankProgress", rankProgressDocument(progress)));
+        UpdateResult update = changeMatch(fullGameId, filter, Updates.set("participants.$.rankProgress", rankProgressDocument(progress)), new UpdateOptions());
         if (!update.wasAcknowledged()) throw new IllegalStateException("Mongo rank snapshot update was not acknowledged id=" + fullGameId);
         return update.getModifiedCount() > 0;
     }
@@ -2341,7 +2380,7 @@ public final class MongoDB {
         RankProgress restored = new RankProgress(progress.rank, progress.lp, progress.gain, null, null);
         Bson filter = Filters.and(Filters.eq("_id", fullGameId), Filters.ne("tracked", true),
                 Filters.eq("participants.puuid", puuid));
-        UpdateResult update = matches().updateOne(filter, Updates.set("participants.$.rankProgress", rankProgressDocument(restored)));
+        UpdateResult update = changeMatch(fullGameId, filter, Updates.set("participants.$.rankProgress", rankProgressDocument(restored)), new UpdateOptions());
         if (!update.wasAcknowledged()) throw new IllegalStateException("Mongo rank progress restore was not acknowledged id=" + fullGameId);
         return update.getModifiedCount() > 0;
     }
@@ -2352,10 +2391,8 @@ public final class MongoDB {
 
     public static boolean upsertMatchDocument(String fullGameId, Match match, boolean tracked) {
         if (match == null) return false;
-        Document document = write(match);
-        document.put("_id", fullGameId);
-        document.put("tracked", tracked);
-        replace(matches(), document);
+        Document document = matchDocument(fullGameId, match, tracked);
+        matchChanges().write(List.of(fullGameId), session -> replaceMatchSource(matches(), session, document), Boolean::booleanValue);
         insertFacets(match);
         return true;
     }
@@ -2386,7 +2423,8 @@ public final class MongoDB {
                     if (document.containsKey(field)) updates.add(Updates.unset(field));
                 }
                 if (updates.isEmpty()) continue;
-                UpdateResult result = matches().updateOne(Filters.eq("_id", document.get("_id")), Updates.combine(updates));
+                String id = document.getString("_id");
+                UpdateResult result = changeMatch(id, Filters.eq("_id", id), Updates.combine(updates), new UpdateOptions());
                 if (!result.wasAcknowledged()) throw new IllegalStateException("Mongo match normalization was not acknowledged id=" + document.get("_id"));
                 if (result.getModifiedCount() > 0) updated++;
             }
@@ -2400,20 +2438,28 @@ public final class MongoDB {
         Bson filter = afterId == null || afterId.isBlank() ? legacyProgress : Filters.and(Filters.gt("_id", afterId), legacyProgress);
         int processed = 0;
         String cursor = afterId;
+        List<String> ids = new ArrayList<>(boundedLimit);
         for (Document match : matches().find(filter)
                 .projection(Projections.include("_id"))
                 .sort(Sorts.ascending("_id"))
                 .limit(boundedLimit)) {
             cursor = match.getString("_id");
+            ids.add(cursor);
             processed++;
         }
         if (processed == 0 || dryRun) return new RankProgressPage(cursor, processed, 0);
-        Bson page = afterId == null || afterId.isBlank()
-                ? Filters.lte("_id", cursor)
-                : Filters.and(Filters.gt("_id", afterId), Filters.lte("_id", cursor));
-        UpdateResult result = matches().updateMany(Filters.and(page, legacyProgress), rankProgressSchemaUpdate());
-        if (!result.wasAcknowledged()) throw new IllegalStateException("Mongo RankProgress schema update was not acknowledged");
-        return new RankProgressPage(cursor, processed, (int) result.getModifiedCount());
+        List<Bson> changes = rankProgressSchemaUpdate();
+        int modified = 0;
+        for (int start = 0; start < ids.size(); start += RANK_PROGRESS_HISTORY_BULK_SIZE) {
+            List<String> batch = ids.subList(start, Math.min(ids.size(), start + RANK_PROGRESS_HISTORY_BULK_SIZE));
+            Bson page = Filters.and(Filters.in("_id", batch), legacyProgress);
+            UpdateResult result = matchChanges().write(batch, session -> session == null
+                ? matches().updateMany(page, changes) : matches().updateMany(session, page, changes), MongoDB::matchChanged);
+            if (!result.wasAcknowledged())
+                throw new IllegalStateException("Mongo RankProgress schema update was not acknowledged");
+            modified += (int) result.getModifiedCount();
+        }
+        return new RankProgressPage(cursor, processed, modified);
     }
 
     private static List<Bson> rankProgressSchemaUpdate() {
@@ -2504,6 +2550,7 @@ public final class MongoDB {
         Document newerMatch = null;
         RankProgress newerProgress = null;
         List<WriteModel<Document>> updates = new ArrayList<>(RANK_PROGRESS_HISTORY_BULK_SIZE);
+        List<String> changedIds = new ArrayList<>(RANK_PROGRESS_HISTORY_BULK_SIZE);
         int updated = 0;
         for (Document match : matches().aggregate(pipeline).batchSize(RANK_PROGRESS_HISTORY_BULK_SIZE)) {
             Document progressDocument = match.get("rankProgress", Document.class);
@@ -2513,10 +2560,12 @@ public final class MongoDB {
                         newerMatch, subject.puuid(), newerProgress, current, recomputeProgress, markTracked);
                 if (update != null) {
                     updates.add(update);
+                    changedIds.add(newerMatch.getString("_id"));
                     updated++;
                     if (!dryRun && updates.size() == RANK_PROGRESS_HISTORY_BULK_SIZE) {
-                        bulkWrite(matches(), updates);
+                        writeRankProgressChanges(changedIds, updates);
                         updates.clear();
+                        changedIds.clear();
                     }
                 }
             }
@@ -2528,10 +2577,11 @@ public final class MongoDB {
                     newerMatch, subject.puuid(), newerProgress, null, recomputeProgress, markTracked);
             if (update != null) {
                 updates.add(update);
+                changedIds.add(newerMatch.getString("_id"));
                 updated++;
             }
         }
-        if (!dryRun && !updates.isEmpty()) bulkWrite(matches(), updates);
+        if (!dryRun && !updates.isEmpty()) writeRankProgressChanges(changedIds, updates);
         return updated;
     }
 
@@ -2578,14 +2628,15 @@ public final class MongoDB {
                 .append("as", "participant")
                 .append("cond", new Document("$ne", List.of("$$participant.puuid", participant.puuid))));
         Document updatePipeline = new Document("$set", new Document("participants", new Document("$concatArrays", List.of(filter, List.of(value)))));
-        UpdateResult update = matches().updateOne(Filters.eq("_id", fullGameId), List.of(updatePipeline));
+        UpdateResult update = matchChanges().write(List.of(fullGameId), session ->
+            updateMatch(session, Filters.eq("_id", fullGameId), List.of(updatePipeline), new UpdateOptions()), MongoDB::matchChanged);
         if (!update.wasAcknowledged()) throw new IllegalStateException("Mongo participant update was not acknowledged");
         return update.getMatchedCount() > 0;
     }
 
         public static boolean updateMatchRank(String fullGameId, TierType rank) {
-        UpdateResult update = matches().updateOne(Filters.eq("_id", fullGameId),
-                Updates.set("rank", rank == null ? null : rank.name()));
+        UpdateResult update = changeMatch(fullGameId, Filters.eq("_id", fullGameId),
+                Updates.set("rank", rank == null ? null : rank.name()), new UpdateOptions());
         if (!update.wasAcknowledged()) throw new IllegalStateException("Mongo match rank update was not acknowledged");
         return update.getMatchedCount() > 0;
     }
@@ -2595,10 +2646,23 @@ public final class MongoDB {
     }
 
     public static boolean updateMatchSkillOrders(String fullGameId, Map<String, List<Integer>> skillOrders) {
-        if (skillOrders.isEmpty()) {
-            return true;
-        }
+        if (skillOrders.isEmpty()) return true;
+        return matchChanges().write(List.of(fullGameId), session -> writeMatchSkillOrders(session, fullGameId, skillOrders),
+            MongoDB::matchChanged).getMatchedCount() > 0;
+    }
 
+    public static boolean replaceMatchTimeline(String fullGameId, Map<String, List<Integer>> skillOrders, Map<String, Object> events) {
+        Document timeline = matchEventDocument(fullGameId, events);
+        return matchChanges().write(List.of(fullGameId), session -> {
+            UpdateResult skills = skillOrders.isEmpty() ? null : writeMatchSkillOrders(session, fullGameId, skillOrders);
+            if (skills != null && skills.getMatchedCount() == 0)
+                return new TimelineWrite(false, false);
+            boolean eventsChanged = writeMatchEvents(session, fullGameId, timeline);
+            return new TimelineWrite(true, eventsChanged || (skills != null && matchChanged(skills)));
+        }, TimelineWrite::changed).matched();
+    }
+
+    private static UpdateResult writeMatchSkillOrders(ClientSession session, String fullGameId, Map<String, List<Integer>> skillOrders) {
         List<Bson> updates = new ArrayList<>(skillOrders.size());
         List<Bson> participantFilters = new ArrayList<>(skillOrders.size());
         for (Map.Entry<String, List<Integer>> order : skillOrders.entrySet()) {
@@ -2606,67 +2670,32 @@ public final class MongoDB {
             participantFilters.add(Filters.eq(alias + ".puuid", order.getKey()));
             updates.add(Updates.set("participants.$[" + alias + "].skillOrder", order.getValue()));
         }
-        UpdateResult result = matches().updateOne(Filters.eq("_id", fullGameId), Updates.combine(updates),
+        UpdateResult result = updateMatch(session, Filters.eq("_id", fullGameId), Updates.combine(updates),
             new UpdateOptions().arrayFilters(participantFilters));
         if (!result.wasAcknowledged()) {
             throw new IllegalStateException("Mongo match skill order update was not acknowledged");
         }
-        return result.getMatchedCount() > 0;
+        return result;
     }
 
     public static boolean upsertMatchEvents(String fullGameId, Map<String, Object> events) {
-        Map<String, Object> source = events == null ? Map.of() : events;
-        if (source.isEmpty()) {
-            matchEvents().deleteOne(Filters.eq("_id", fullGameId));
-            return true;
-        }
-        byte[] payload = eventJson(source);
-        Document document = new Document("_id", fullGameId)
-                .append("encoding", "json")
-                .append("uncompressedBytes", payload.length)
-                .append("data", new String(payload, StandardCharsets.UTF_8))
-                .append("checksum", sha256(payload));
-        replace(matchEvents(), document);
+        Document timeline = matchEventDocument(fullGameId, events);
+        matchChanges().write(List.of(fullGameId), session -> writeMatchEvents(session, fullGameId, timeline), Boolean::booleanValue);
         return true;
     }
 
     public static boolean upsertMatchEventsJson(String fullGameId, String json) {
         String source = json == null ? "" : json.trim();
-        if (source.isEmpty() || "{}".equals(source) || "null".equals(source)) {
-            matchEvents().deleteOne(Filters.eq("_id", fullGameId));
-            return true;
-        }
-        byte[] payload = source.getBytes(StandardCharsets.UTF_8);
-        Document document = new Document("_id", fullGameId)
-                .append("encoding", "json")
-                .append("uncompressedBytes", payload.length)
-                .append("data", source)
-                .append("checksum", sha256(payload));
-        replace(matchEvents(), document);
+        Document timeline = source.isEmpty() || "{}".equals(source) || "null".equals(source)
+            ? null : matchEventDocument(fullGameId, source.getBytes(StandardCharsets.UTF_8));
+        matchChanges().write(List.of(fullGameId), session -> writeMatchEvents(session, fullGameId, timeline), Boolean::booleanValue);
         return true;
     }
 
-    public static boolean upsertProfileStatistics(String puuid, LeagueShard shard, Filter filter, ProfileStatistics statistics) {
-        return MongoAnalytics.saveProfile(puuid, shard, filter, MongoAnalytics.ProfileType.STATISTICS, statistics);
-    }
-
-    public static boolean upsertProfileActivity(String puuid, LeagueShard shard, Filter filter, ProfileActivity activity) {
-        return MongoAnalytics.saveProfile(puuid, shard, filter, MongoAnalytics.ProfileType.ACTIVITY, activity);
-    }
-
-    public static boolean upsertProfileMatchups(String puuid, LeagueShard shard, Filter filter, ProfileMatchups matchups) {
-        return MongoAnalytics.saveProfile(puuid, shard, filter, MongoAnalytics.ProfileType.MATCHUPS, matchups);
-    }
-
-    public static boolean upsertProfileRecords(String puuid, Filter filter, List<ProfileRecord> records) {
-        if (puuid == null || puuid.isBlank() || filter == null) return false;
-        String filterKey = filter.toSummonerKey();
-        List<ProfileRecord> values = records == null ? List.of() : records;
-        List<String> metrics = new ArrayList<>(values.size());
-        List<WriteModel<Document>> operations = new ArrayList<>(values.size());
-        for (ProfileRecord record : values) {
-            if (record == null || record.metric == null) continue;
-            metrics.add(record.metric.name());
+    static void writeProfileRecords(ClientSession session, String puuid, String filterKey,
+            List<ProfileRecord> records, Set<String> keep) {
+        List<WriteModel<Document>> operations = new ArrayList<>(records.size());
+        for (ProfileRecord record : records) {
             Document document = JsonCodec.toDocument(record);
             List<Bson> updates = new ArrayList<>(document.size() + 3);
             updates.add(Updates.set("puuid", puuid));
@@ -2687,12 +2716,21 @@ public final class MongoDB {
                     Filters.eq("filterKey", filterKey),
                     Filters.eq("metric", record.metric.name())), Updates.combine(updates), new UpdateOptions().upsert(true)));
         }
-        if (!operations.isEmpty()) bulkWrite(profileRecords(), operations);
-        Bson identity = Filters.and(Filters.eq("puuid", puuid), Filters.eq("filterKey", filterKey));
-        Bson mastery = Filters.ne("metric", RecordMetric.HIGHEST_MASTERY.name());
-        profileRecords().deleteMany(metrics.isEmpty() ? Filters.and(identity, mastery)
-            : Filters.and(identity, Filters.nin("metric", metrics), mastery));
-        return true;
+        MongoCollection<Document> collection = profileRecords();
+        if (!operations.isEmpty()) {
+            BulkWriteOptions options = new BulkWriteOptions().ordered(false);
+            BulkWriteResult written = session == null ? collection.bulkWrite(operations, options)
+                : collection.bulkWrite(session, operations, options);
+            if (!written.wasAcknowledged())
+                throw new IllegalStateException("Profile record writes were not acknowledged");
+        }
+        if (keep != null) {
+            Bson obsolete = Filters.and(Filters.eq("puuid", puuid), Filters.eq("filterKey", filterKey),
+                Filters.ne("metric", RecordMetric.HIGHEST_MASTERY.name()), Filters.nin("metric", keep));
+            DeleteResult deleted = session == null ? collection.deleteMany(obsolete) : collection.deleteMany(session, obsolete);
+            if (!deleted.wasAcknowledged())
+                throw new IllegalStateException("Profile record cleanup was not acknowledged");
+        }
     }
 
     public static boolean upsertProfileMasteryRecords(String puuid, Filter filter, List<ProfileRecord> records) {
@@ -2730,29 +2768,6 @@ public final class MongoDB {
             Filters.eq("metric", RecordMetric.HIGHEST_MASTERY.name()));
         profileRecords().deleteMany(championIds.isEmpty() ? identity : Filters.and(identity, Filters.nin("championId", championIds)));
         return true;
-    }
-
-    public static boolean upsertChampionBuild(ChampionBuildSnapshot snapshot) {
-        return MongoAnalytics.saveChampionBuild(snapshot);
-    }
-
-    public static boolean upsertChampionArena(Filter filter, ArenaBuildData arena) {
-        if (arena == null)
-            return false;
-        requireArenaBuildFilter(filter);
-        return MongoAnalytics.saveChampionArena(filter, arena);
-    }
-
-    public static boolean upsertChampionStatsDocument(ChampionStatsDocument stats) {
-        return MongoAnalytics.saveChampionStats(stats);
-    }
-
-    public static Set<String> findFreshChampionStatsKeys(List<Filter> filters, long cutoff) {
-        List<String> keys = new ArrayList<>(filters.size());
-        for (Filter filter : filters) {
-            keys.add(ChampionStatsScope.from(filter).toKey());
-        }
-        return MongoAnalytics.findFreshChampionStatsKeys(keys, cutoff);
     }
 
     public record ChampionCoverage(long games, long banGames, long updatedAt) {}
@@ -3259,6 +3274,11 @@ public final class MongoDB {
         return database().getCollection("match_events");
     }
 
+    private static FindIterable<Document> findMatchSource(MongoCollection<Document> collection, ClientSession snapshot, Bson filter) {
+        return snapshot == null ? collection.find(filter)
+            : collection.withReadPreference(ReadPreference.primary()).withReadConcern(ReadConcern.SNAPSHOT).find(snapshot, filter);
+    }
+
     private static MongoCollection<Document> profileRecords() {
         return database().getCollection(PROFILE_RECORDS_COLLECTION);
     }
@@ -3372,6 +3392,12 @@ public final class MongoDB {
         long end = filter.timeEnd() == 0 ? untilTime : untilTime == 0 ? filter.timeEnd() : Math.min(filter.timeEnd(), untilTime);
         addMatchTimeFilters(filters, start, end);
         return filters.isEmpty() ? new Document() : Filters.and(filters);
+    }
+
+    private static Bson profileMatchSelection(String puuid, LeagueShard shard, Filter filter, long afterTime, long untilTime,
+            List<String> matchIds) {
+        Bson predicate = buildMatchFilter(puuid, shard, filter, afterTime, untilTime);
+        return matchIds == null ? predicate : Filters.and(predicate, Filters.in("_id", matchIds));
     }
 
     private static void addMatchTimeFilters(List<Bson> filters, long start, long end) {
@@ -3508,23 +3534,26 @@ public final class MongoDB {
         return result;
     }
 
-    private static List<Filter> findChampionSourceFilters(String patch, boolean includeChampion) {
-        if (patch == null || patch.isBlank()) return List.of();
+    static List<Filter> findChampionBuildRefreshFilters(ClientSession snapshot, Filter scope, List<String> matchIds) {
+        if (matchIds != null && matchIds.isEmpty())
+            return List.of();
+        Bson predicate = championMatchFilter(scope, null);
+        if (matchIds != null)
+            predicate = Filters.and(predicate, Filters.in("_id", matchIds));
         Map<String, Filter> result = new LinkedHashMap<>();
-        for (Document match : matches().find(Filters.eq("patchMajor", patchMajor(patch)))
-                .projection(Projections.include("queue", "rank", "region", "participants.champion", "participants.lane"))) {
-            GameQueueType queue = enumValue(GameQueueType.class, match.getString("queue"));
+        GameQueueType queue = scope.queue();
+        for (Document match : findMatchSource(matches(), snapshot, predicate)
+                .projection(Projections.include("rank", "region", "participants.champion", "participants.lane"))) {
             TierType rank = enumValue(TierType.class, match.getString("rank"));
             LeagueShard region = enumValue(LeagueShard.class, match.getString("region"));
             for (Document participant : documents(match.get("participants"))) {
-                Filter filter = new Filter()
-                        .setPatch(patch)
-                        .setQueue(queue)
-                        .setRank(rank)
-                        .setRegion(region);
-                if (includeChampion) filter.setChampion(participant.getInteger("champion", 0));
-                if (GameQueueTypeUtils.hasLane(queue)) filter.setLane(enumValue(LaneType.class, participant.getString("lane")));
-                result.putIfAbsent(includeChampion ? filter.toKey() : filter.genericKey(), filter);
+                int champion = participant.getInteger("champion", 0);
+                if (champion <= 0)
+                    continue;
+                Filter filter = Filter.championBuild(champion, scope.patch(), queue).setRank(rank).setRegion(region);
+                if (GameQueueTypeUtils.hasLane(queue))
+                    filter.setLane(enumValue(LaneType.class, participant.getString("lane")));
+                result.putIfAbsent(filter.toKey(), filter);
             }
         }
         return new ArrayList<>(result.values());
@@ -3791,6 +3820,72 @@ public final class MongoDB {
     private static void replace(MongoCollection<Document> collection, Document document) {
         UpdateResult update = collection.replaceOne(Filters.eq("_id", document.get("_id")), document, new ReplaceOptions().upsert(true));
         if (!update.wasAcknowledged()) throw new IllegalStateException("Mongo replace was not acknowledged for id=" + document.get("_id"));
+    }
+
+    private static Document matchDocument(String id, Match match, boolean tracked) {
+        Document document = write(match);
+        document.put("_id", id);
+        document.put("tracked", tracked);
+        return document;
+    }
+
+    private static Map<String, Object> matchEvents(Match match) {
+        return match.eventData != null ? match.eventData : match.events == null ? Map.of() : match.events.toMap();
+    }
+
+    private static Document matchEventDocument(String id, Map<String, Object> events) {
+        return events == null || events.isEmpty() ? null : matchEventDocument(id, eventJson(events));
+    }
+
+    private static Document matchEventDocument(String id, byte[] payload) {
+        return new Document("_id", id).append("encoding", "json")
+            .append("uncompressedBytes", payload.length).append("data", new String(payload, StandardCharsets.UTF_8))
+            .append("checksum", sha256(payload));
+    }
+
+    private static boolean replaceMatchSource(MongoCollection<Document> collection, ClientSession session, Document document) {
+        Bson predicate = Filters.eq("_id", document.get("_id"));
+        ReplaceOptions options = new ReplaceOptions().upsert(true);
+        UpdateResult result = session == null ? collection.replaceOne(predicate, document, options)
+            : collection.replaceOne(session, predicate, document, options);
+        if (!result.wasAcknowledged())
+            throw new IllegalStateException("Mongo match source replace was not acknowledged for id=" + document.get("_id"));
+        return matchChanged(result);
+    }
+
+    private static boolean writeMatchEvents(ClientSession session, String id, Document events) {
+        if (events != null)
+            return replaceMatchSource(matchEvents(), session, events);
+        Bson predicate = Filters.eq("_id", id);
+        DeleteResult result = session == null ? matchEvents().deleteOne(predicate) : matchEvents().deleteOne(session, predicate);
+        if (!result.wasAcknowledged())
+            throw new IllegalStateException("Mongo match events delete was not acknowledged for id=" + id);
+        return result.getDeletedCount() > 0;
+    }
+
+    private static UpdateResult changeMatch(String id, Bson predicate, Bson update, UpdateOptions options) {
+        return matchChanges().write(List.of(id), session -> updateMatch(session, predicate, update, options), MongoDB::matchChanged);
+    }
+
+    private static UpdateResult updateMatch(ClientSession session, Bson predicate, Bson update, UpdateOptions options) {
+        return session == null ? matches().updateOne(predicate, update, options) : matches().updateOne(session, predicate, update, options);
+    }
+
+    private static UpdateResult updateMatch(ClientSession session, Bson predicate, List<Bson> update, UpdateOptions options) {
+        return session == null ? matches().updateOne(predicate, update, options) : matches().updateOne(session, predicate, update, options);
+    }
+
+    private static boolean matchChanged(UpdateResult result) {
+        return result.wasAcknowledged() && (result.getModifiedCount() > 0 || result.getUpsertedId() != null);
+    }
+
+    private static void writeRankProgressChanges(List<String> ids, List<WriteModel<Document>> updates) {
+        BulkWriteOptions options = new BulkWriteOptions().ordered(false);
+        BulkWriteResult result = matchChanges().write(ids, session -> session == null
+                ? matches().bulkWrite(updates, options) : matches().bulkWrite(session, updates, options),
+            outcome -> outcome.wasAcknowledged() && outcome.getModifiedCount() > 0);
+        if (!result.wasAcknowledged())
+            throw new IllegalStateException("Mongo rank progress bulk write was not acknowledged");
     }
 
     private static void bulkWrite(MongoCollection<Document> collection, List<WriteModel<Document>> operations) {

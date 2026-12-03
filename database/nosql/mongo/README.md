@@ -3,8 +3,9 @@
 ## Index baseline
 
 The [index script](beebot-index-alignment-v1.mongosh.js) declares the 37
-secondary indexes from the December 2 export and the partial index for the
-profile sitemap. MongoDB creates the built-in `_id` indexes. The definitions
+secondary indexes from the December 2 export, the partial index for the
+profile sitemap and two indexes for the analytics change journal. MongoDB
+creates the built-in `_id` indexes. The definitions
 from the export keep the original key order, names, unique constraints and
 partial predicates.
 
@@ -65,6 +66,65 @@ that generation is marked unavailable and the existing refresh paths can
 rebuild it. A failed operation with uncertain publication may leave
 unreferenced payloads for later maintenance.
 
+## Incremental refresh foundation
+
+`analytics_match_changes` records match acquisition and corrections on MongoDB
+replica sets and sharded clusters. Match data, timeline writes, the sequence and
+the change commit together. Entries route to the player IDs and patch/queue
+pairs from both sides of a correction. The supported writers include normal
+match ingestion, tracker updates, timeline repair and rank backfills. An
+unchanged write leaves the sequence alone. Changes applied outside the app's
+match writers require a FULL rebuild of the affected scopes.
+
+`AnalyticsRefresh` captures a fixed upper sequence and the manifest generation
+at the start. It reads changes in bounded pages and selects FULL for a missing
+checkpoint, missing state, a forced rebuild or a correction in range. The
+publication primitive saves the projected output and state parts together with
+the checkpoint and compares the generation read at the start. Match and timeline
+reads use the same snapshot as the upper sequence. Acquisitions committed while
+the refresh runs belong to the next window.
+
+Summoner statistics, activity, matchups and match records keep independent
+checkpoints for each profile and filter. The canonical refresh reads the
+selected matches and timelines once and shares that input across all four
+sections. Freshness and checkpoints for unchanged sections are updated in
+one manifest write. Statistics and activity on their own skip timeline reads.
+
+Activity restores its heatmap and latest session. A late match that changes
+chronological order rebuilds the affected sections. A correction or missing
+state can use one shared FULL scan. Owner rebuilds force a FULL.
+
+Match records resume from the current winners and write only the improved or
+new rows in a DELTA. FULL can replace or remove obsolete winners. On a
+transaction-capable topology, the indexed rows, record checkpoint and
+affected Mongo count caches are updated atomically. Mastery records continue
+to use the mastery source.
+
+The nightly champion stats job resumes one additive matrix per patch and
+queue. The global `champion_manifest` document holds the matrix checkpoint
+and points to compressed parts in `champion_stats`, each containing at most
+1 MiB of compressed data. Region and rank views reference the matrix
+generation that produced them. An interrupted publication can fill in
+missing or outdated views from the saved matrix. An empty delta can advance
+the checkpoint without rewriting fresh views or the raw state.
+
+Standard and Arena builds keep a checkpoint per build filter. The published
+variants and the compressed accumulator parts live in `champion_builds`.
+Each state part holds at most 1 MiB of compressed data. State includes every
+observed core, including rare cores that can qualify after a later delta.
+FULL and DELTA use the same build ranking and naming rules.
+
+The nightly job uses the journal to discover new build filters. It processes
+builds in batches of at most 12 filters and shares match and timeline reads
+with stats for the first batch of each queue where applicable. A delta with
+no eligible matches advances build checkpoints without rewriting payloads.
+
+The first FULL establishes the baseline from the existing matches.
+Corrections and missing or unreadable state trigger FULL using the affected
+patch and queue or build filter. `!test regenerate champions [patch]` forces
+FULL for stats and builds on the selected patch. Incremental checkpoints
+require a transaction-capable topology. A standalone MongoDB runs FULL.
+
 ## Candidates to measure after the FULL cutover
 
 - Measure the global exact Riot ID lookup and the sitemap query on their
@@ -75,12 +135,9 @@ unreferenced payloads for later maintenance.
   manifest and `_id`.
 - Compare bytes returned for a tier-list-specific projection against loading
   every detailed champion document. Include matchup counters in the comparison.
-- Measure whether the nightly champion job can feed additional build filters
-  from its existing coalesced match/event scan without increasing peak heap.
+- Measure peak heap and repeated input reads across nightly build batches on
+  the same patch. Use these measurements to tune the filter batch size.
 - Check ordinary record duplicates by `{puuid, filterKey, metric}` and
   separately verify the mastery identity that includes champion ID. The
   supplied four-field unique index allows two ordinary records with different
   champion IDs.
-- The progressive engine requires an acquisition checkpoint and restorable
-  build accumulators. The FULL layout stores the existing public build
-  variants and leaves the application API independent of future raw state.

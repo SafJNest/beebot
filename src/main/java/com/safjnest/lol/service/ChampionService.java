@@ -22,14 +22,14 @@ import com.mongodb.MongoException;
 import com.safjnest.exception.Exception;
 import com.safjnest.lol.queue.scheduler.ComputeScheduler.ChampionWork;
 
+import com.safjnest.database.nosql.AnalyticsRefresh;
+import com.safjnest.database.nosql.MongoAnalytics;
 import com.safjnest.database.nosql.MongoDB;
 import com.safjnest.database.redis.RedisClient;
 import com.safjnest.database.redis.RedisKey;
 import com.safjnest.lol.arena.ArenaItemCatalog;
-import com.safjnest.lol.champion.ChampionBuildProvider;
 import com.safjnest.lol.model.ApiResult;
 import com.safjnest.lol.model.Build;
-import com.safjnest.lol.model.ArenaBuildData;
 import com.safjnest.lol.model.ChampionBuildSnapshot;
 import com.safjnest.lol.model.ChampionStatistics;
 import com.safjnest.lol.model.ChampionTierList;
@@ -65,6 +65,8 @@ public class ChampionService {
     private static final Cache<String, List<ChampionIndexable>> INDEXABLES = Caffeine.newBuilder()
         .maximumSize(2).expireAfterWrite(Duration.ofMinutes(5)).build();
 
+    public enum RefreshMode { ALL, STATS, BUILDS }
+
     public record MatrixRefreshResult(int combinations, int skipped, int generated, int empty, int persistedChampions) {}
     public record StoredStatistics(Map<Integer, ChampionStatistics> champions, long updatedAt) {}
     public record StoredBuilds(ChampionBuildSnapshot snapshot, Build arenaBuild, long updatedAt) {}
@@ -78,6 +80,8 @@ public class ChampionService {
             return snapshot != null || arenaBuild != null;
         }
     }
+
+    private record BuildDiscovery(ChampionStatsScope scope, AnalyticsRefresh.Run run, List<Filter> filters) {}
 
     private record Availability(long statsUpdatedAt, long buildUpdatedAt) {
         boolean missingStats() { return statsUpdatedAt == 0; }
@@ -103,14 +107,10 @@ public class ChampionService {
             .setRank(filter.rank()).setRankBehavior(filter.rankBehavior()).setRegion(filter.region());
     }
 
-    static ArenaChampionAnalyzer.Accumulator arenaAccumulator(Filter filter) {
-        Filter snapshot = arenaFilterSnapshot(filter);
-        ArenaItemCatalog catalog = ArenaItemCatalog.fromItems(StaticDataService.getItems(snapshot.patch()));
-        return ArenaChampionAnalyzer.accumulator(snapshot.champion(), snapshot.patch(), catalog);
-    }
-
     public boolean refreshArena(Filter filter, ArenaItemCatalog catalog, Job<?> job) {
-        return refreshArenaInternal(filter, catalog, Objects.requireNonNull(job, "Arena job required"));
+        Filter snapshot = arenaFilterSnapshot(filter);
+        Objects.requireNonNull(job, "Arena job required");
+        return refreshBuilds(List.of(snapshot), true, Objects.requireNonNull(catalog, "Patch catalog required"), job, false);
     }
 
     public Filter resolveFilter(int champion, String patch, TierType rank, LeagueShard region,
@@ -243,35 +243,25 @@ public class ChampionService {
     }
 
     public boolean refreshBuild(Filter filter, Job<?> job) {
-        if (filter == null || filter.champion() == 0) {
+        return refreshBuild(filter, false, job);
+    }
+
+    private boolean refreshBuild(Filter filter, boolean forceFull, Job<?> job) {
+        if (filter == null || filter.champion() <= 0 || filter.queue() == null
+                || filter.patch() == null || filter.patch().isBlank())
             return false;
-        }
+        return refreshBuilds(List.of(dataFilter(filter)), forceFull, null, job, false);
+    }
 
-        Filter snapshot = dataFilter(filter);
-        if (snapshot.queue() == GameQueueType.CHERRY) {
-            ArenaItemCatalog catalog = ArenaItemCatalog.fromItems(StaticDataService.getItems(snapshot.patch()));
-            return refreshArenaInternal(snapshot, catalog, job);
+    private static boolean refreshBuilds(List<Filter> filters, boolean forceFull, ArenaItemCatalog catalog,
+            Job<?> job, boolean trackFilters) {
+        Filter first = filters.getFirst();
+        Filter source = Filter.championBuild(0, first.patch(), first.queue());
+        try (AnalyticsRefresh.Source input = AnalyticsRefresh.open();
+             ChampionBuildRefresh refresh = new ChampionBuildRefresh(input, source, filters, forceFull, catalog)) {
+            refresh.scan(null, null, null, job);
+            return refresh.publish(job, trackFilters);
         }
-
-        ChampionBuildEngine engine = new ChampionBuildEngine(snapshot);
-        ChampionBuildProvider provider = new ChampionBuildProvider(snapshot);
-        boolean refreshed;
-        try {
-            provider.forEachGame(job, engine::accept);
-            if (job != null) {
-                job.phase("PUBLISH_BUILD");
-            }
-
-            ChampionBuildSnapshot buildSnapshot = engine.finish();
-            BuildNaming naming = new BuildNaming(provider.loadedItems(), StaticDataService::getRuneName);
-            refreshed = MongoDB.upsertChampionBuild(naming.label(buildSnapshot));
-        } finally {
-            engine.clear();
-        }
-        if (refreshed) {
-            invalidate(snapshot);
-        }
-        return refreshed;
     }
 
     public ApiResult<ChampionTierList> getTierList(
@@ -369,68 +359,213 @@ public class ChampionService {
     }
 
     public MatrixRefreshResult refreshStatisticsMatrix(String patch, GameQueueType queue, List<Filter> buildFilters,
-            boolean force, Job<?> job) {
+            boolean forceFull, Job<?> job) {
         List<Filter> combinations = matrixFilters(patch, queue);
         if (job != null)
             job.phase("CHECK_AVAILABILITY");
-        Set<String> readyKeys = force ? Set.of()
-            : MongoDB.findFreshChampionStatsKeys(combinations, System.currentTimeMillis() - TimeConstant.WEEK);
-        List<Filter> missing = missingMatrixFilters(combinations, readyKeys);
         List<Filter> pendingBuilds = new ArrayList<>();
         for (Filter filter : buildFilters) {
             Filter snapshot = dataFilter(filter);
-            if (force || !buildFresh(snapshot)) {
+            if (forceFull || !buildFresh(snapshot))
                 pendingBuilds.add(snapshot);
-            }
         }
-        ChampionAnalyzer.MatrixResult result = ChampionAnalyzer.recomputeMatrixCoalesced(missing, pendingBuilds, job);
-        invalidateTierLists(missing);
-        for (Filter filter : pendingBuilds) {
-            if (missing.isEmpty()) refreshBuild(filter, job);
-            else invalidate(filter);
-        }
-        return new MatrixRefreshResult(combinations.size(), combinations.size() - missing.size(),
+        ChampionAnalyzer.MatrixResult result = refreshStatisticsMatrix(combinations, pendingBuilds, forceFull, false, job);
+        return new MatrixRefreshResult(combinations.size(), combinations.size() - result.filters(),
             result.filters() - result.emptyFilters(), result.emptyFilters(), result.persistedChampions());
     }
 
-    public void refresh(String patch, Job<?> job) {
+    private ChampionAnalyzer.MatrixResult refreshStatisticsMatrix(List<Filter> combinations, List<Filter> builds,
+            boolean forceFull, boolean nightly, Job<?> job) {
+        return ChampionAnalyzer.recomputeMatrixCoalesced(combinations, builds,
+            System.currentTimeMillis() - TimeConstant.WEEK, forceFull, nightly, job);
+    }
+
+    public void refresh(String patch, boolean forceFull, Job<?> job) {
         job.phase("PLAN_SCOPES");
-        List<GameQueueType> queues = new ArrayList<>(getStatQueues(patch));
-        List<Filter> builds = getBuildFilters(patch);
-        builds.removeIf(filter -> !queues.contains(filter.queue()));
+        Set<GameQueueType> sources = sourceQueues(patch);
+        if (sources.isEmpty()) {
+            job.missing("matches:" + patch);
+            return;
+        }
+        List<Filter> stored = MongoDB.findStoredChampionBuildFilters(patch);
+        List<GameQueueType> queues = forceFull ? new ArrayList<>(sources) : refreshQueues(patch, sources, stored);
         for (GameQueueType queue : queues)
             job.trackItem(ComputeScheduler.championStatsMatrixKey(patch, queue));
-        for (Filter filter : builds) job.trackItem(filter.toKey());
         LOG.info("[refresh build]: starting patch=" + patch);
-        job.phase("STATISTICS");
         int queueIndex = 0;
         for (GameQueueType queue : queues) {
             String key = ComputeScheduler.championStatsMatrixKey(patch, queue);
             job.currentItem(key);
             LOG.info("[refresh build]: generating stats | queue " + (++queueIndex) + "/" + queues.size()
                 + " (" + GameQueueTypeUtils.prettyName(queue) + ")");
-            refreshStatisticsMatrix(patch, queue, List.of(), true, job);
-            job.done(key);
-        }
-        job.phase("BUILDS");
-        int buildIndex = 0;
-        for (Filter filter : builds) {
-            job.currentItem(filter.toKey());
-            LOG.info("[refresh build]: generating build champion " + filter.champion()
-                + " | queue " + (queues.indexOf(filter.queue()) + 1) + "/" + queues.size()
-                + " (" + GameQueueTypeUtils.prettyName(filter.queue()) + ")"
-                + " | filter " + (++buildIndex) + "/" + builds.size());
-            try {
-                if (refreshBuild(filter, job))
-                    job.done(filter.toKey());
-                else job.missing(filter.toKey());
-            } catch (RuntimeException exception) {
-                job.failed(filter.toKey());
-                LOG.warn("[ChampionRefresh] pid={} filter={} phase={} outcome=FAILED",
-                    job.pid(), filter.toKey(), job.phase(), exception);
-            }
+            job.phase("DISCOVER_BUILDS");
+            BuildDiscovery discovery = discoverBuilds(patch, queue, stored, forceFull);
+            boolean complete = refreshQueue(patch, queue, discovery.filters(), true, forceFull, job);
+            AnalyticsRefresh.Run run = discovery.run();
+            if (complete && !Objects.equals(run.previous(), run.through()))
+                MongoAnalytics.saveChampionBuildDiscovery(discovery.scope(), run);
         }
         LOG.info("[refresh build]: finished patch=" + patch);
+    }
+
+    public void rebuild(Filter scope, RefreshMode mode, Job<?> job) {
+        String patch = scope.patch();
+        boolean restrictBuilds = scope.champion() != 0 || scope.region() != null || scope.rank() != null || scope.lane() != null;
+        if (mode == RefreshMode.ALL && scope.queue() == null && !restrictBuilds) {
+            refresh(patch, true, job);
+            return;
+        }
+
+        job.phase("PLAN_SCOPES");
+        List<Filter> stored = mode == RefreshMode.STATS || scope.champion() > 0
+            ? List.of() : MongoDB.findStoredChampionBuildFilters(patch);
+        Set<GameQueueType> sources = sourceQueues(patch);
+        if (sources.isEmpty() || (scope.queue() != null && !sources.contains(scope.queue()))) {
+            job.missing("matches:" + patch + (scope.queue() == null ? "" : ":" + scope.queue().name()));
+            return;
+        }
+        List<GameQueueType> queues = scope.queue() == null ? new ArrayList<>(sources) : List.of(scope.queue());
+        for (GameQueueType queue : queues) {
+            List<Filter> builds = List.of();
+            if (mode != RefreshMode.STATS && (scope.lane() == null || GameQueueTypeUtils.hasLane(queue))) {
+                job.phase("DISCOVER_BUILDS");
+                if (scope.champion() > 0) {
+                    Filter filter = Filter.championBuild(scope.champion(), patch, queue).setRegion(scope.region())
+                        .setRank(scope.rank()).setRankBehavior(scope.rankBehavior()).setLane(scope.lane());
+                    builds = List.of(dataFilter(filter));
+                } else {
+                    BuildDiscovery discovery = discoverBuilds(patch, queue, stored, true);
+                    builds = discovery.filters().stream()
+                        .filter(filter -> scope.region() == null || scope.region() == filter.region())
+                        .filter(filter -> scope.rank() == null || scope.rank() == filter.rank())
+                        .filter(filter -> scope.lane() == null || scope.lane() == filter.lane())
+                        .toList();
+                }
+            }
+            if (mode == RefreshMode.BUILDS && builds.isEmpty()) {
+                job.missing("builds:" + patch + ":" + queue.name());
+                continue;
+            }
+            refreshQueue(patch, queue, builds, mode != RefreshMode.BUILDS, true, job);
+        }
+    }
+
+    private boolean refreshQueue(String patch, GameQueueType queue, List<Filter> builds,
+            boolean stats, boolean forceFull, Job<?> job) {
+        for (Filter filter : builds)
+            job.trackItem(filter.toKey());
+        int firstBatch = 0;
+        boolean complete = true;
+        if (stats) {
+            String key = ComputeScheduler.championStatsMatrixKey(patch, queue);
+            job.trackItem(key);
+            job.currentItem(key);
+            List<Filter> combinations = matrixFilters(patch, queue);
+            firstBatch = Math.min(ChampionBuildRefresh.FILTER_BATCH_SIZE, builds.size());
+            try {
+                complete = refreshStatisticsMatrix(combinations, builds.subList(0, firstBatch), forceFull, true, job)
+                    .buildsSucceeded();
+            } catch (RuntimeException failure) {
+                if (firstBatch == 0) {
+                    job.failed(key);
+                    throw failure;
+                }
+                // Retry the matrix independently when a shared input cannot be processed.
+                LOG.warn("[ChampionRefresh] pid={} queue={} outcome=RETRY_STATS", job.pid(), queue, failure);
+                try {
+                    refreshStatisticsMatrix(combinations, List.of(), forceFull, true, job);
+                    firstBatch = 0;
+                } catch (RuntimeException retryFailure) {
+                    job.failed(key);
+                    throw retryFailure;
+                }
+            }
+            job.done(key);
+        }
+        for (int start = firstBatch; start < builds.size(); start += ChampionBuildRefresh.FILTER_BATCH_SIZE) {
+            int end = Math.min(builds.size(), start + ChampionBuildRefresh.FILTER_BATCH_SIZE);
+            complete = refreshBuildBatch(builds.subList(start, end), forceFull, job) && complete;
+        }
+        return complete;
+    }
+
+    private List<GameQueueType> refreshQueues(String patch, Set<GameQueueType> sources, List<Filter> stored) {
+        Set<GameQueueType> active = new LinkedHashSet<>(sources);
+        List<ChampionStatsScope> previouslyPublished = new ArrayList<>();
+        for (GameQueueType queue : GameQueueTypeUtils.championBuildQueues()) {
+            if (!active.contains(queue))
+                previouslyPublished.add(ChampionStatsScope.from(Filter.championBuild(0, patch, queue)));
+        }
+        for (ChampionStatsScope scope : MongoDB.findChampionStatisticsCoverage(previouslyPublished).keySet())
+            active.add(scope.queue());
+        for (Filter filter : stored)
+            if (filter.queue() != null && GameQueueTypeUtils.championBuildQueues().contains(filter.queue()))
+                active.add(filter.queue());
+        return new ArrayList<>(active);
+    }
+
+    private boolean refreshBuildBatch(List<Filter> filters, boolean forceFull, Job<?> job) {
+        try {
+            return refreshBuilds(filters, forceFull, null, job, true);
+        } catch (RuntimeException failure) {
+            LOG.warn("[ChampionRefresh] pid={} phase={} outcome=RETRY_BUILDS", job.pid(), job.phase(), failure);
+        }
+        // Isolate a failing source so other filters can still publish.
+        boolean complete = true;
+        for (Filter filter : filters) {
+            String key = filter.toKey();
+            job.currentItem(key);
+            try {
+                if (refreshBuild(filter, forceFull, job)) {
+                    job.done(key);
+                } else {
+                    job.missing(key);
+                    complete = false;
+                }
+            } catch (RuntimeException failure) {
+                job.failed(key);
+                LOG.warn("[ChampionRefresh] pid={} filter={} phase={} outcome=FAILED", job.pid(), key, job.phase(), failure);
+                complete = false;
+            }
+        }
+        return complete;
+    }
+
+    private static BuildDiscovery discoverBuilds(String patch, GameQueueType queue, List<Filter> stored, boolean forceFull) {
+        Filter source = Filter.championBuild(0, patch, queue);
+        ChampionStatsScope scope = ChampionStatsScope.from(source);
+        Map<String, Filter> filters = new LinkedHashMap<>();
+        for (Filter filter : stored)
+            if (filter.queue() == queue && patch.equals(filter.patch()))
+                addBuildFilter(filters, filter);
+
+        try (AnalyticsRefresh.Source input = AnalyticsRefresh.open()) {
+            AnalyticsRefresh.Run run = MongoAnalytics.beginChampionBuildDiscovery(scope, input.position());
+            if (forceFull || !run.resumable()) {
+                for (Filter filter : input.discoverChampionBuilds(source, null))
+                    addBuildFilter(filters, filter);
+            } else {
+                // A correction can introduce a filter, while previously published filters remain in the plan.
+                AnalyticsRefresh.Window window = new AnalyticsRefresh.Window(run.previous().sequence(), run.through());
+                while (window.after() < window.through().sequence()) {
+                    List<AnalyticsRefresh.MatchChange> changes = run.changes(window, ChampionBuildRefresh.DELTA_PAGE_SIZE);
+                    if (changes.isEmpty())
+                        break;
+                    List<String> ids = changes.stream().map(AnalyticsRefresh.MatchChange::matchId).distinct().toList();
+                    for (Filter filter : input.discoverChampionBuilds(source, ids))
+                        addBuildFilter(filters, filter);
+                    if (changes.size() < ChampionBuildRefresh.DELTA_PAGE_SIZE)
+                        break;
+                    window = new AnalyticsRefresh.Window(changes.getLast().sequence(), window.through());
+                }
+            }
+            return new BuildDiscovery(scope, run, new ArrayList<>(filters.values()));
+        }
+    }
+
+    private static void addBuildFilter(Map<String, Filter> filters, Filter filter) {
+        Filter snapshot = dataFilter(filter);
+        filters.putIfAbsent(snapshot.toKey(), snapshot);
     }
 
     public static List<Filter> matrixFilters(String patch, GameQueueType queue) {
@@ -480,29 +615,6 @@ public class ChampionService {
             }
         }
         return null;
-    }
-
-    private boolean refreshArenaInternal(Filter filter, ArenaItemCatalog catalog, Job<?> job) {
-        Filter snapshot = arenaFilterSnapshot(filter);
-        ArenaChampionAnalyzer.Accumulator accumulator = ArenaChampionAnalyzer.accumulator(
-            snapshot.champion(), snapshot.patch(), Objects.requireNonNull(catalog, "Patch catalog required"));
-        try {
-            MongoDB.forEachChampionRawMatchEventBatch(snapshot, true, job, input -> {
-                if (!accumulator.accept(input)) {
-                    throw new IllegalArgumentException("Arena match does not match the requested scope");
-                }
-            });
-            if (job != null)
-                job.phase("PUBLISH_BUILD");
-            ArenaBuildData arena = accumulator.finish();
-            if (!MongoDB.upsertChampionArena(snapshot, BuildNaming.labelArena(arena, catalog))) {
-                throw new IllegalStateException("Arena write was not completed");
-            }
-            invalidate(snapshot);
-            return true;
-        } finally {
-            accumulator.clear();
-        }
     }
 
     private static ChampionWork schedule(Filter filter, boolean stats, boolean build) {
@@ -581,24 +693,14 @@ public class ChampionService {
             "Unable to read champion data for " + filter.toKey(), failure, null);
     }
 
-    private List<Filter> getBuildFilters(String patch) {
-        Map<String, Filter> filters = new LinkedHashMap<>();
-        for (Filter filter : MongoDB.findChampionBuildRefreshFilters(patch)) addBuildFilter(filters, filter, patch);
-        for (Filter filter : MongoDB.findStoredChampionBuildFilters(patch)) addBuildFilter(filters, filter, patch);
-        return new ArrayList<>(filters.values());
-    }
-
-    private Set<GameQueueType> getStatQueues(String patch) {
+    private static Set<GameQueueType> sourceQueues(String patch) {
         Set<GameQueueType> queues = new LinkedHashSet<>();
-        for (GameQueueType queue : MongoDB.findChampionQueues(patch))
-            if (GameQueueTypeUtils.championBuildQueues().contains(queue)) queues.add(queue);
+        List<GameQueueType> supported = GameQueueTypeUtils.championBuildQueues();
+        for (GameQueueType queue : MongoDB.findChampionQueues(patch)) {
+            if (supported.contains(queue))
+                queues.add(queue);
+        }
         return queues;
-    }
-
-    private void addBuildFilter(Map<String, Filter> filters, Filter filter, String patch) {
-        if (filter == null || filter.champion() == 0 || !patch.equals(filter.patch())) return;
-        Filter snapshot = dataFilter(filter);
-        filters.put(snapshot.toKey(), snapshot);
     }
 
     private static List<Filter> tierFilters(Filter base) {
@@ -621,7 +723,7 @@ public class ChampionService {
         return RedisKey.CHAMPION_TIER_LIST.of(tierFilter(filter, null).genericKey());
     }
 
-    private static void invalidateTierLists(List<Filter> filters) {
+    static void invalidateTierLists(List<Filter> filters) {
         if (filters == null || filters.isEmpty()) return;
         Set<String> keys = new HashSet<>();
         for (Filter filter : filters) if (filter != null) keys.add(tierListKey(filter));

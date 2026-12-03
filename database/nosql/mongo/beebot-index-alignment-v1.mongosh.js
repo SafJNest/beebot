@@ -1,4 +1,4 @@
-// Beebot's secondary indexes from the December 2 MongoDB export and the profile sitemap index.
+// Beebot's secondary indexes from the December 2 MongoDB export and the new read paths.
 {
     const collections = new Set(db.getCollectionNames());
     if (!collections.has("summoner") || !collections.has("match")) {
@@ -6,6 +6,10 @@
     }
 
     const indexes = [
+        ["analytics_match_changes", [
+            [{players: 1, _id: 1}, {name: "analytics_changes_player_sequence"}],
+            [{championScopes: 1, _id: 1}, {name: "analytics_changes_champion_scope_sequence"}]
+        ]],
         ["champion_stats", [
             [{filterKey: 1, championId: 1}, {name: "champion_stats_filter_champion"}],
             [{previousPatch: 1}, {name: "previousPatch_1"}]
@@ -65,7 +69,7 @@
     ];
 
     for (const [collection, definitions] of indexes) {
-        if (!collections.has(collection)) {
+        if (!collections.has(collection) && collection !== "analytics_match_changes") {
             continue;
         }
         for (const [key, options] of definitions) {

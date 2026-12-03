@@ -2,6 +2,7 @@ package com.safjnest.database.nosql;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -22,30 +23,36 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.mongodb.MongoClientSettings;
+import com.mongodb.client.ClientSession;
 import com.mongodb.client.MongoCollection;
 import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.Projections;
 import com.mongodb.client.model.UpdateOptions;
 import com.mongodb.client.model.Updates;
 import com.mongodb.client.result.UpdateResult;
+import com.safjnest.database.nosql.AnalyticsRefresh.ProfileSection;
 import com.safjnest.lol.model.ArenaBuildData;
 import com.safjnest.lol.model.Build;
 import com.safjnest.lol.model.ChampionBuildSnapshot;
 import com.safjnest.lol.model.ChampionIndexable;
 import com.safjnest.lol.model.Filter;
+import com.safjnest.lol.model.record.ProfileRecord;
+import com.safjnest.lol.model.statistics.ProfileActivity;
+import com.safjnest.lol.model.statistics.ProfileMatchups;
 import com.safjnest.lol.model.statistics.ChampionStatsDocument;
 import com.safjnest.lol.model.statistics.ProfileStatistics;
 import com.safjnest.lol.model.statistics.shared.ChampionLeafStats;
 import com.safjnest.lol.model.statistics.shared.ChampionNode;
 import com.safjnest.lol.model.statistics.shared.ChampionStatsScope;
 import com.safjnest.lol.utils.LaneTypeUtils;
+import com.safjnest.lol.utils.PatchUtils;
 import com.safjnest.utils.JsonCodec;
 
 import no.stelar7.api.r4j.basic.constants.api.regions.LeagueShard;
 import no.stelar7.api.r4j.basic.constants.types.lol.GameQueueType;
 import no.stelar7.api.r4j.basic.constants.types.lol.LaneType;
 
-final class MongoAnalytics {
+public final class MongoAnalytics {
 
     static final String CHAMPION_MANIFEST = "champion_manifest";
     static final String CHAMPION_STATS = "champion_stats";
@@ -53,22 +60,230 @@ final class MongoAnalytics {
     static final String PROFILE_MANIFEST = "profile_manifest";
     static final String PROFILE_ANALYTICS = "profile_analytics";
 
-    private static final String STATISTICS = "statistics";
+    static final String STATISTICS = "statistics";
+    static final String MATRIX = "matrix";
+    static final String BUILD_DISCOVERY = "buildDiscovery";
     private static final int BATCH_SIZE = 500;
     private static final int MAX_BSON_BYTES = 16 * 1024 * 1024 - 256 * 1024;
     private static final Logger LOG = LoggerFactory.getLogger(MongoAnalytics.class);
-
-    enum ProfileType {
-        STATISTICS("statistics"), ACTIVITY("activity"), MATCHUPS("matchups");
-
-        final String field;
-
-        ProfileType(String field) {
-            this.field = field;
-        }
-    }
+    private static final Object STANDALONE_RECORD_PUBLICATION = new Object();
 
     private MongoAnalytics() {}
+
+    public static AnalyticsRefresh.Run beginChampionMatrix(ChampionStatsScope scope, AnalyticsRefresh.Position through) {
+        return beginChampion(scope, MATRIX, through);
+    }
+
+    public static AnalyticsRefresh.Run beginChampionBuildDiscovery(ChampionStatsScope scope, AnalyticsRefresh.Position through) {
+        return beginChampion(scope, BUILD_DISCOVERY, through);
+    }
+
+    private static AnalyticsRefresh.Run beginChampion(ChampionStatsScope scope, String path, AnalyticsRefresh.Position through) {
+        String id = scope.toKey();
+        Document stored = collection(CHAMPION_MANIFEST).find(Filters.eq("_id", id)).projection(Projections.include(path)).first();
+        return begin(CHAMPION_MANIFEST, id, path, "championScopes", championSource(scope.patch(), scope.queue()), null,
+            through, atPath(stored, path));
+    }
+
+    public static Map<String, AnalyticsRefresh.Run> beginChampionStats(Collection<ChampionStatsScope> scopes, AnalyticsRefresh.Position through) {
+        Map<String, Document> sections = new HashMap<>();
+        List<String> keys = scopes.stream().map(ChampionStatsScope::toKey).toList();
+        for (Document manifest : collection(CHAMPION_MANIFEST).find(Filters.in("_id", keys))
+                .projection(Projections.include(STATISTICS + ".generation", STATISTICS + ".updatedAt", STATISTICS + ".invalid",
+                    STATISTICS + ".statePartCount", STATISTICS + ".checkpoint", STATISTICS + ".matrixGeneration"))) {
+            sections.put(manifest.getString("_id"), section(manifest, STATISTICS));
+        }
+        Map<String, AnalyticsRefresh.Run> result = new LinkedHashMap<>();
+        for (ChampionStatsScope scope : scopes) {
+            String key = scope.toKey();
+            String sourceKey = championSource(scope.patch(), scope.queue());
+            result.put(key, begin(CHAMPION_MANIFEST, key, STATISTICS, "championScopes", sourceKey, null, through, sections.get(key)));
+        }
+        return result;
+    }
+
+    public static Map<String, AnalyticsRefresh.Run> beginChampionBuilds(List<Filter> filters, AnalyticsRefresh.Position through) {
+        if (filters.isEmpty())
+            return Map.of();
+        Map<String, Document> sections = new HashMap<>();
+        Set<String> ids = new HashSet<>();
+        List<String> paths = new ArrayList<>();
+        for (Filter filter : filters) {
+            ids.add(ChampionStatsScope.from(filter).toKey());
+            String path = buildPath(filter);
+            paths.add(path + ".generation");
+            paths.add(path + ".updatedAt");
+            paths.add(path + ".invalid");
+            paths.add(path + ".checkpoint");
+            paths.add(path + ".statePartCount");
+            paths.add(path + ".partCount");
+        }
+        for (Document manifest : collection(CHAMPION_MANIFEST).find(Filters.in("_id", ids))
+                .projection(Projections.include(paths))) {
+            sections.put(manifest.getString("_id"), manifest);
+        }
+        Map<String, AnalyticsRefresh.Run> result = new LinkedHashMap<>();
+        for (Filter filter : filters) {
+            String id = ChampionStatsScope.from(filter).toKey();
+            String path = buildPath(filter);
+            String sourceKey = championSource(filter.patch(), filter.queue());
+            result.put(filter.toKey(), begin(CHAMPION_MANIFEST, id, path, "championScopes", sourceKey, null,
+                through, atPath(sections.get(id), path)));
+        }
+        return result;
+    }
+
+    public static Map<ProfileSection, AnalyticsRefresh.Run> beginProfile(String puuid, LeagueShard shard, Filter filter,
+            Set<ProfileSection> sections, AnalyticsRefresh.Position through) {
+        String id = profileId(puuid, filter.toSummonerKey());
+        String region = sourceShard(shard, filter).name();
+        List<String> paths = sections.stream().map(section -> section.path).toList();
+        Document stored = collection(PROFILE_MANIFEST).find(Filters.eq("_id", id)).projection(Projections.include(paths)).first();
+        Map<ProfileSection, AnalyticsRefresh.Run> result = new EnumMap<>(ProfileSection.class);
+        for (ProfileSection section : sections) {
+            result.put(section, begin(PROFILE_MANIFEST, id, section.path, "players", puuid, region,
+                through, atPath(stored, section.path)));
+        }
+        return result;
+    }
+
+    private static String championSource(String patch, GameQueueType queue) {
+        return PatchUtils.patchMajor(patch) + ":" + queue.name();
+    }
+
+    private static AnalyticsRefresh.Run begin(String manifest, String id, String path, String sourceField, String sourceKey,
+            String region, AnalyticsRefresh.Position through, Document current) {
+        int stateParts = current != null && current.get("statePartCount") instanceof Integer count ? count : -1;
+        long updatedAt = updatedAt(current);
+        Document checkpoint = updatedAt > 0 && stateParts >= 0
+                && (region == null || region.equals(current.getString("region"))) ? section(current, "checkpoint") : null;
+        AnalyticsRefresh.Position previous = position(checkpoint);
+        if (previous != null && through != null && previous.source().equals(through.source()) && previous.sequence() > through.sequence())
+            throw new IllegalStateException("Analytics input snapshot precedes the published checkpoint for " + id);
+        return new AnalyticsRefresh.Run(manifest, id, path, current == null ? null : current.getString("generation"),
+            previous, through, Math.max(stateParts, 0), sourceField, sourceKey,
+            updatedAt == 0 ? null : current.getString("matrixGeneration"), updatedAt,
+            current != null && current.get("count") instanceof Integer count ? count : -1,
+            current != null && current.get("partCount") instanceof Integer count ? count : -1);
+    }
+
+    public static List<Document> restoreChampionMatrix(AnalyticsRefresh.Run run) {
+        if (!CHAMPION_MANIFEST.equals(run.manifest()) || !MATRIX.equals(run.path()))
+            throw new IllegalArgumentException("Expected a champion matrix refresh");
+        if (!run.resumable())
+            return null;
+        List<String> ids = statePartIds(run.generation(), run.stateParts());
+        return readState(ids, readParts(CHAMPION_STATS, ids));
+    }
+
+    private static List<Document> readState(List<String> ids, Map<String, Document> parts) {
+        List<Document> state = new ArrayList<>(ids.size());
+        for (String id : ids) {
+            Document data = section(parts.get(id), "state");
+            if (data == null)
+                return null;
+            state.add(data);
+        }
+        return state;
+    }
+
+    public static Map<AnalyticsRefresh.Run, List<Document>> restoreChampionBuilds(List<AnalyticsRefresh.Run> runs) {
+        Map<AnalyticsRefresh.Run, List<String>> idsByRun = new LinkedHashMap<>();
+        List<String> ids = new ArrayList<>();
+        for (AnalyticsRefresh.Run run : runs) {
+            if (!run.resumable() || run.stateParts() <= 0 || run.partCount() < 0)
+                continue;
+            List<String> parts = statePartIds(run.generation(), run.stateParts());
+            for (int index = 0; index < run.partCount(); index++)
+                parts.add(run.generation() + ":" + index);
+            idsByRun.put(run, parts);
+            ids.addAll(parts);
+        }
+        if (ids.isEmpty())
+            return Map.of();
+
+        Map<String, Document> documents = new HashMap<>();
+        MongoCollection<Document> builds = collection(CHAMPION_BUILDS);
+        for (int start = 0; start < ids.size(); start += BATCH_SIZE) {
+            int end = Math.min(start + BATCH_SIZE, ids.size());
+            for (Document document : builds.find(Filters.in("_id", ids.subList(start, end))).projection(Projections.include("state")))
+                documents.put(document.getString("_id"), document);
+        }
+        Map<AnalyticsRefresh.Run, List<Document>> result = new HashMap<>();
+        for (Map.Entry<AnalyticsRefresh.Run, List<String>> entry : idsByRun.entrySet()) {
+            List<String> parts = entry.getValue();
+            if (!documents.keySet().containsAll(parts))
+                continue;
+            List<Document> state = readState(parts.subList(0, entry.getKey().stateParts()), documents);
+            if (state != null)
+                result.put(entry.getKey(), state);
+        }
+        return result;
+    }
+
+    public static void checkChampionBuilds(List<AnalyticsRefresh.Run> runs, long checkedAt) {
+        for (AnalyticsRefresh.Run run : runs) {
+            if (!CHAMPION_MANIFEST.equals(run.manifest()) || !run.path().startsWith("builds."))
+                throw new IllegalArgumentException("Expected a champion build refresh");
+        }
+        advanceCheckpoints(runs, checkedAt);
+    }
+
+    public static <T> T restoreProfile(AnalyticsRefresh.Run run, ProfileSection type, Class<T> target) {
+        requireProfileRun(run, type.path);
+        if (!run.resumable())
+            return null;
+        Document payload = collection(PROFILE_ANALYTICS).find(Filters.eq("_id", run.generation() + ":0")).first();
+        if (type == ProfileSection.ACTIVITY && (payload == null || !ProfileActivity.zone().equals(payload.get("zone"))))
+            return null;
+        return decodeProfilePayload(payload, type, target);
+    }
+
+    public static void checkProfiles(List<AnalyticsRefresh.Run> runs, long checkedAt) {
+        for (AnalyticsRefresh.Run run : runs)
+            requireProfileRun(run, run.path());
+        advanceCheckpoints(runs, checkedAt);
+    }
+
+    public static void advanceChampionMatrix(AnalyticsRefresh.Run run) {
+        if (!CHAMPION_MANIFEST.equals(run.manifest()) || !MATRIX.equals(run.path()))
+            throw new IllegalArgumentException("Expected a champion matrix refresh");
+        advanceCheckpoints(List.of(run), 0L);
+    }
+
+    private static void advanceCheckpoints(List<AnalyticsRefresh.Run> runs, long checkedAt) {
+        if (runs.isEmpty())
+            return;
+
+        AnalyticsRefresh.Run first = runs.getFirst();
+        AnalyticsRefresh.Position through = first.through();
+        List<Bson> expected = new ArrayList<>();
+        List<Bson> updates = new ArrayList<>();
+        expected.add(Filters.eq("_id", first.id()));
+        for (AnalyticsRefresh.Run run : runs) {
+            if (!run.resumable() || !through.equals(run.through()) || !first.manifest().equals(run.manifest())
+                    || !first.id().equals(run.id()))
+                throw new IllegalArgumentException("Expected analytics delta checkpoints on the same manifest");
+
+            String path = run.path();
+            expected.add(Filters.eq(path + ".generation", run.generation()));
+            expected.add(Filters.eq(path + ".checkpoint", checkpoint(run.previous())));
+            expected.add(Filters.ne(path + ".invalid", true));
+            if (checkedAt > 0)
+                updates.add(Updates.max(path + ".checkedAt", checkedAt));
+            updates.add(Updates.set(path + ".checkpoint", checkpoint(through)));
+        }
+        MongoDB.matchChanges().checkSource(through);
+        UpdateResult result = collection(first.manifest()).updateOne(Filters.and(expected), Updates.combine(updates));
+        requireAcknowledged(result);
+        if (result.getMatchedCount() != 1)
+            throw new IllegalStateException("Analytics publication was superseded for " + first.id());
+    }
+
+    private static void requireProfileRun(AnalyticsRefresh.Run run, String path) {
+        if (!PROFILE_MANIFEST.equals(run.manifest()) || !path.equals(run.path()))
+            throw new IllegalArgumentException("Expected a profile refresh for " + path);
+    }
 
     static Document championManifest(ChampionStatsScope scope) {
         return collection(CHAMPION_MANIFEST).find(Filters.eq("_id", scope.toKey()))
@@ -119,26 +334,16 @@ final class MongoAnalytics {
     }
 
     static long buildUpdatedAt(Filter filter, Document manifest) {
-        return updatedAt(buildSection(manifest, filter));
+        Document build = buildSection(manifest, filter);
+        long updatedAt = updatedAt(build);
+        return updatedAt == 0 ? 0 : Math.max(updatedAt, number(build, "checkedAt"));
     }
 
     static long findChampionBuildLastUpdate(Filter filter) {
         String path = buildPath(filter);
         Document manifest = collection(CHAMPION_MANIFEST).find(Filters.eq("_id", ChampionStatsScope.from(filter).toKey()))
-            .projection(Projections.include(path + ".generation", path + ".updatedAt", path + ".invalid")).first();
+            .projection(Projections.include(path + ".generation", path + ".updatedAt", path + ".invalid", path + ".checkedAt")).first();
         return buildUpdatedAt(filter, manifest);
-    }
-
-    static Set<String> findFreshChampionStatsKeys(Collection<String> keys, long cutoff) {
-        Set<String> result = new HashSet<>();
-        for (Document manifest : collection(CHAMPION_MANIFEST).find(Filters.and(Filters.in("_id", keys),
-                Filters.gt(STATISTICS + ".updatedAt", cutoff),
-                Filters.exists(STATISTICS + ".generation"),
-                Filters.ne(STATISTICS + ".invalid", true)))
-                .projection(Projections.include("_id"))) {
-            result.add(manifest.getString("_id"));
-        }
-        return result;
     }
 
     static Map<ChampionStatsScope, MongoDB.ChampionCoverage> findChampionStatisticsCoverage(List<ChampionStatsScope> scopes) {
@@ -203,7 +408,7 @@ final class MongoAnalytics {
         return result;
     }
 
-    static boolean saveChampionStats(ChampionStatsDocument stats) {
+    public static boolean saveChampionStats(ChampionStatsDocument stats, AnalyticsRefresh.Publication publication) {
         if (stats == null || stats.scope == null)
             return false;
 
@@ -222,21 +427,30 @@ final class MongoAnalytics {
 
         Document header = new Document("games", stats.games).append("banGames", stats.banGames)
             .append("previousPatch", stats.previousPatch).append("champions", champions);
+        if (publication != null && publication.matrixGeneration() != null)
+            header.append("matrixGeneration", publication.matrixGeneration());
         long updatedAt = publish(CHAMPION_MANIFEST, scopeDocument(stats.scope), STATISTICS, CHAMPION_STATS,
             generation, (previous, time) -> {
                 if (stats.scope.includesIndexables())
                     populateChampionIndexables(stats, champions, previous, time);
                 return header;
-            }, parts);
+            }, parts, publication);
         stats._id = key;
         stats.updatedAt = updatedAt;
         stats.ready = true;
         return true;
     }
 
+    public static String saveChampionMatrix(ChampionStatsScope scope, AnalyticsRefresh.Publication publication) {
+        String generation = new ObjectId().toHexString();
+        publish(CHAMPION_MANIFEST, scopeDocument(scope), MATRIX, CHAMPION_STATS, generation,
+            (previous, time) -> new Document(), List.of(), publication);
+        return generation;
+    }
+
     static MongoDB.StoredChampionBuilds readChampionBuilds(Filter filter, Document manifest) {
         Document build = buildSection(manifest, filter);
-        long updatedAt = updatedAt(build);
+        long updatedAt = buildUpdatedAt(filter, manifest);
         if (updatedAt == 0)
             return null;
 
@@ -253,7 +467,13 @@ final class MongoAnalytics {
         return null;
     }
 
-    static boolean saveChampionBuild(ChampionBuildSnapshot snapshot) {
+    public static void saveChampionBuildDiscovery(ChampionStatsScope scope, AnalyticsRefresh.Run run) {
+        publish(CHAMPION_MANIFEST, scopeDocument(scope), BUILD_DISCOVERY, CHAMPION_BUILDS,
+            new ObjectId().toHexString(), (previous, time) -> new Document(), List.of(),
+            new AnalyticsRefresh.Publication(run, List.of()));
+    }
+
+    public static boolean saveChampionBuild(ChampionBuildSnapshot snapshot, AnalyticsRefresh.Publication publication) {
         if (snapshot == null)
             return false;
 
@@ -270,11 +490,11 @@ final class MongoAnalytics {
             .append("defaultBuildId", snapshot.defaultBuildId())
             .append("bestAdjustedWinrateBuildId", snapshot.bestAdjustedWinrateBuildId());
         publish(CHAMPION_MANIFEST, scopeDocument(ChampionStatsScope.from(filter)), buildPath(filter),
-            CHAMPION_BUILDS, generation, header, parts);
+            CHAMPION_BUILDS, generation, (previous, time) -> header, parts, publication);
         return true;
     }
 
-    static boolean saveChampionArena(Filter filter, ArenaBuildData arena) {
+    public static boolean saveChampionArena(Filter filter, ArenaBuildData arena, AnalyticsRefresh.Publication publication) {
         String generation = new ObjectId().toHexString();
         List<Document> parts = new ArrayList<>(arena.coreBuilds().size() + 1);
         parts.add(part(generation, "0").append("data", JsonCodec.toDocument(arena.withCoreBuilds(List.of()))));
@@ -282,7 +502,7 @@ final class MongoAnalytics {
             parts.add(part(generation, Integer.toString(parts.size())).append("data", JsonCodec.toDocument(core)));
         }
         publish(CHAMPION_MANIFEST, scopeDocument(ChampionStatsScope.from(filter)), buildPath(filter),
-            CHAMPION_BUILDS, generation, new Document("filterKey", filter.toKey()), parts);
+            CHAMPION_BUILDS, generation, (previous, time) -> new Document("filterKey", filter.toKey()), parts, publication);
         return true;
     }
 
@@ -298,13 +518,13 @@ final class MongoAnalytics {
         return result;
     }
 
-    static <T> T readProfile(String puuid, LeagueShard shard, Filter filter, ProfileType type, Class<T> target) {
+    static <T> T readProfile(String puuid, LeagueShard shard, Filter filter, ProfileSection type, Class<T> target) {
         if (puuid == null || puuid.isBlank() || filter == null)
             return null;
         String id = profileId(puuid, filter.toSummonerKey());
         Document manifest = collection(PROFILE_MANIFEST).find(Filters.eq("_id", id))
-            .projection(Projections.include(type.field)).first();
-        Document section = section(manifest, type.field);
+            .projection(Projections.include(type.path)).first();
+        Document section = section(manifest, type.path);
         if (!availableForShard(section, sourceShard(shard, filter)))
             return null;
 
@@ -340,7 +560,7 @@ final class MongoAnalytics {
                 Document stats = section(manifest, STATISTICS);
                 Document payload = payloads.get(stats.getString("generation") + ":0");
                 ProfileStatistics value = readProfilePayload(manifest.getString("_id"), stats, payload,
-                    ProfileType.STATISTICS, ProfileStatistics.class);
+                    ProfileSection.STATISTICS, ProfileStatistics.class);
                 if (value != null) {
                     result.put(manifest.getString("puuid"), value);
                 }
@@ -349,7 +569,10 @@ final class MongoAnalytics {
         return result;
     }
 
-    static boolean saveProfile(String puuid, LeagueShard shard, Filter filter, ProfileType type, Object value) {
+    public static boolean saveProfile(String puuid, LeagueShard shard, Filter filter, ProfileSection type, Object value,
+            AnalyticsRefresh.Publication publication) {
+        if (type == ProfileSection.RECORDS)
+            throw new IllegalArgumentException("Records require the indexed record writer");
         if (puuid == null || puuid.isBlank() || shard == null || filter == null || value == null)
             return false;
 
@@ -359,28 +582,79 @@ final class MongoAnalytics {
         String generation = new ObjectId().toHexString();
         Document payload = part(generation, "0").append("puuid", puuid).append("filterKey", filterKey)
             .append("type", type.name()).append("data", data);
-        publish(PROFILE_MANIFEST, profileDocument(puuid, filterKey), type.field, PROFILE_ANALYTICS,
-            generation, new Document("region", sourceShard(shard, filter).name()), List.of(payload));
+        if (type == ProfileSection.ACTIVITY)
+            payload.append("zone", ProfileActivity.zone());
+        publish(PROFILE_MANIFEST, profileDocument(puuid, filterKey), type.path, PROFILE_ANALYTICS,
+            generation, (previous, time) -> new Document("region", sourceShard(shard, filter).name()), List.of(payload), publication);
         return true;
     }
 
-    static long profileEmptyRecordsUpdatedAt(String puuid, LeagueShard shard, Filter filter) {
+    static long profileRecordsUpdatedAt(String puuid, LeagueShard shard, Filter filter, int count) {
         Document manifest = collection(PROFILE_MANIFEST).find(Filters.eq("_id", profileId(puuid, filter.toSummonerKey())))
             .projection(Projections.include("records")).first();
         Document records = section(manifest, "records");
-        return availableForShard(records, sourceShard(shard, filter)) && Integer.valueOf(0).equals(records.get("count"))
-            ? updatedAt(records) : 0;
+        return availableForShard(records, sourceShard(shard, filter)) && Integer.valueOf(count).equals(records.get("count"))
+            ? Math.max(updatedAt(records), number(records, "checkedAt")) : 0;
     }
 
-    static void publishProfileRecords(String puuid, LeagueShard shard, Filter filter, int count) {
-        Document root = profileDocument(puuid, filter.toSummonerKey());
+    public static void publishProfileRecords(String puuid, LeagueShard shard, Filter filter, AnalyticsRefresh.Run run,
+            List<ProfileRecord> winners, List<ProfileRecord> changes, boolean full, List<String> counts) {
+        requireProfileRun(run, "records");
+        String filterKey = filter.toSummonerKey();
+        Document root = profileDocument(puuid, filterKey);
+        if (!run.id().equals(root.getString("_id")))
+            throw new IllegalArgumentException("Profile record publication scope changed");
+
         Document records = new Document("generation", new ObjectId().toHexString())
             .append("region", sourceShard(shard, filter).name())
-            .append("count", count).append("updatedAt", System.currentTimeMillis());
-        UpdateResult result = collection(PROFILE_MANIFEST).updateOne(Filters.eq("_id", root.get("_id")),
-            Updates.combine(Updates.setOnInsert("puuid", puuid), Updates.setOnInsert("filterKey", root.get("filterKey")),
-                Updates.set("records", records)), new UpdateOptions().upsert(true));
+            .append("count", winners.size()).append("updatedAt", Math.max(System.currentTimeMillis(), run.updatedAt() + 1));
+        Set<String> keep = full ? new HashSet<>() : null;
+        if (keep != null) {
+            for (ProfileRecord winner : winners)
+                keep.add(winner.metric.name());
+        }
+        if (run.through() == null) {
+            synchronized (STANDALONE_RECORD_PUBLICATION) {
+                writeProfileRecords(null, root, run, puuid, filterKey, records, changes, keep);
+            }
+            return;
+        }
+        MongoMatchChanges journal = MongoDB.matchChanges();
+        journal.checkSource(run.through());
+        records.append("statePartCount", 0).append("checkpoint", checkpoint(run.through()));
+        journal.inTransaction(session -> {
+            writeProfileRecords(session, root, run, puuid, filterKey, records, changes, keep);
+            MongoDB.deleteAggregates(session, counts);
+            return null;
+        });
+    }
+
+    private static void writeProfileRecords(ClientSession session, Document root, AnalyticsRefresh.Run run,
+            String puuid, String filterKey, Document records, List<ProfileRecord> changes, Set<String> keep) {
+        MongoCollection<Document> manifests = collection(PROFILE_MANIFEST);
+        Bson identity = Filters.eq("_id", run.id());
+        Bson expected = Filters.and(identity, Filters.eq("records.generation", run.generation()));
+        if (run.previous() != null)
+            expected = Filters.and(expected, Filters.eq("records.checkpoint", checkpoint(run.previous())));
+        Bson initialize = new Document("$setOnInsert", root);
+        UpdateOptions upsert = new UpdateOptions().upsert(true);
+        Bson update = Updates.set("records", records);
+        UpdateResult result;
+        if (session == null) {
+            requireAcknowledged(manifests.updateOne(identity, initialize, upsert));
+            if (manifests.find(expected).projection(Projections.include("_id")).first() == null)
+                throw new IllegalStateException("Profile records publication was superseded for " + run.id());
+            MongoDB.writeProfileRecords(null, puuid, filterKey, changes, keep);
+            result = manifests.updateOne(expected, update);
+        } else {
+            requireAcknowledged(manifests.updateOne(session, identity, initialize, upsert));
+            result = manifests.updateOne(session, expected, update);
+            if (result.wasAcknowledged() && result.getMatchedCount() == 1)
+                MongoDB.writeProfileRecords(session, puuid, filterKey, changes, keep);
+        }
         requireAcknowledged(result);
+        if (result.getMatchedCount() != 1)
+            throw new IllegalStateException("Profile records publication was superseded for " + run.id());
     }
 
     // ============================================================================
@@ -421,14 +695,24 @@ final class MongoAnalytics {
         return new MongoDB.StoredChampionBuilds(null, Build.fromArena(filter, arena.withCoreBuilds(cores)), updatedAt);
     }
 
-    private static <T> T readProfilePayload(String id, Document current, Document payload, ProfileType type, Class<T> target) {
-        T result = payload != null && type.name().equals(payload.get("type"))
-            ? JsonCodec.fromDocument(payload.get("data"), target)
-            : null;
+    private static <T> T readProfilePayload(String id, Document current, Document payload, ProfileSection type, Class<T> target) {
+        T result = decodeProfilePayload(payload, type, target);
         if (result == null) {
-            invalidate(PROFILE_MANIFEST, id, type.field, current);
+            invalidate(PROFILE_MANIFEST, id, type.path, current);
         }
+        long checkedAt = number(current, "checkedAt");
+        if (result instanceof ProfileStatistics statistics)
+            statistics.lastUpdate = Math.max(statistics.lastUpdate, checkedAt);
+        if (result instanceof ProfileActivity activity && activity.coverage() != null && checkedAt > activity.coverage().calculatedAt())
+            return target.cast(activity.withCalculatedAt(checkedAt));
+        if (result instanceof ProfileMatchups matchups && checkedAt > matchups.lastUpdate())
+            return target.cast(matchups.withLastUpdate(checkedAt));
         return result;
+    }
+
+    private static <T> T decodeProfilePayload(Document payload, ProfileSection type, Class<T> target) {
+        return payload != null && type.name().equals(payload.get("type"))
+            ? JsonCodec.fromDocument(payload.get("data"), target) : null;
     }
 
     private static void populateChampionIndexables(ChampionStatsDocument stats, Document champions,
@@ -477,39 +761,55 @@ final class MongoAnalytics {
     }
 
     private static long publish(String manifestCollection, Document root, String path, String payloadCollection,
-            String generation, Document header, List<Document> parts) {
-        return publish(manifestCollection, root, path, payloadCollection, generation, (previous, time) -> header, parts);
-    }
-
-    private static long publish(String manifestCollection, Document root, String path, String payloadCollection,
-            String generation, BiFunction<Document, Long, Document> prepareHeader, List<Document> parts) {
+            String generation, BiFunction<Document, Long, Document> prepareHeader, List<Document> parts,
+            AnalyticsRefresh.Publication publication) {
         MongoCollection<Document> manifests = collection(manifestCollection);
         String id = root.getString("_id");
         Bson identity = Filters.eq("_id", id);
         Document oldRoot = manifests.find(identity).projection(Projections.include(path)).first();
         Document previous = atPath(oldRoot, path);
         String previousGeneration = previous == null ? null : previous.getString("generation");
+        Document previousCheckpoint = section(previous, "checkpoint");
+        if (publication != null) {
+            AnalyticsRefresh.Run run = publication.run();
+            if (!manifestCollection.equals(run.manifest()) || !id.equals(run.id()) || !path.equals(run.path()))
+                throw new IllegalArgumentException("Analytics refresh scope does not match publication");
+            if (!Objects.equals(previousGeneration, run.generation()) || (run.previous() != null
+                    && !run.previous().equals(position(previousCheckpoint))))
+                throw new IllegalStateException("Analytics publication was superseded for " + id + " section=" + path);
+        }
 
-        List<String> ids = parts.stream().map(part -> part.getString("_id")).toList();
         long updatedAt = previous == null ? System.currentTimeMillis()
-            : Math.max(System.currentTimeMillis(), number(previous, "updatedAt") + 1);
+            : Math.max(System.currentTimeMillis(), Math.max(number(previous, "updatedAt"), number(previous, "checkedAt")) + 1);
         Document next = prepareHeader.apply(previous, updatedAt).append("generation", generation)
-            .append("updatedAt", updatedAt).append("partCount", ids.size());
+            .append("updatedAt", updatedAt).append("partCount", parts.size());
+        List<Document> documents = parts;
+        if (publication != null && publication.run().through() != null) {
+            AnalyticsRefresh.Position through = publication.run().through();
+            MongoDB.matchChanges().checkSource(through);
+            List<Document> state = publication.state();
+            next.append("statePartCount", state.size()).append("checkpoint", checkpoint(through));
+            documents = new ArrayList<>(parts);
+            for (int index = 0; index < state.size(); index++)
+                documents.add(part(generation, "state:" + index).append("state", state.get(index)));
+        }
+        List<String> ids = documents.stream().map(part -> part.getString("_id")).toList();
         if (previousGeneration != null) {
             Document reference = new Document("generation", previousGeneration)
-                .append("partCount", number(previous, "partCount"));
+                .append("partCount", number(previous, "partCount"))
+                .append("statePartCount", number(previous, "statePartCount"));
             if (previous.get("champions") instanceof Document champions)
                 reference.append("championIds", new ArrayList<>(champions.keySet()));
             next.append("previous", reference);
         }
         requireBsonSize(next);
-        for (Document part : parts) {
+        for (Document part : documents) {
             requireBsonSize(part);
         }
 
         MongoCollection<Document> payloads = collection(payloadCollection);
         try {
-            if (!parts.isEmpty() && !payloads.insertMany(parts).wasAcknowledged()) {
+            if (!documents.isEmpty() && !payloads.insertMany(documents).wasAcknowledged()) {
                 throw new IllegalStateException("Analytics payload insert was not acknowledged");
             }
         } catch (RuntimeException failure) {
@@ -521,6 +821,8 @@ final class MongoAnalytics {
         if (oldRoot == null)
             requireAcknowledged(manifests.updateOne(identity, new Document("$setOnInsert", root), new UpdateOptions().upsert(true)));
         Bson expected = Filters.eq(path + ".generation", previousGeneration);
+        if (publication != null)
+            expected = Filters.and(expected, Filters.eq(path + ".checkpoint", previousCheckpoint));
         UpdateResult result = manifests.updateOne(Filters.and(identity, expected), Updates.set(path, next));
         requireAcknowledged(result);
         if (result.getMatchedCount() != 1) {
@@ -529,7 +831,12 @@ final class MongoAnalytics {
         }
 
         // The immediately previous generation remains available to concurrent readers.
-        retire(payloads, partIds(section(previous, "previous")));
+        Document retired = section(previous, "previous");
+        if (retired != null) {
+            List<String> retiredIds = new ArrayList<>(partIds(retired));
+            retiredIds.addAll(statePartIds(retired.getString("generation"), Math.toIntExact(number(retired, "statePartCount"))));
+            retire(payloads, retiredIds);
+        }
         return updatedAt;
     }
 
@@ -570,11 +877,11 @@ final class MongoAnalytics {
         return new Document("_id", profileId(puuid, filterKey)).append("puuid", puuid).append("filterKey", filterKey);
     }
 
-    private static String profileId(String puuid, String filterKey) {
+    static String profileId(String puuid, String filterKey) {
         return puuid + ":" + filterKey;
     }
 
-    private static String buildPath(Filter filter) {
+    static String buildPath(Filter filter) {
         return "builds." + filter.toKey();
     }
 
@@ -605,6 +912,23 @@ final class MongoAnalytics {
             ids.add(generation + ":" + index);
         }
         return ids;
+    }
+
+    private static List<String> statePartIds(String generation, int count) {
+        List<String> ids = new ArrayList<>(count);
+        for (int index = 0; index < count; index++)
+            ids.add(generation + ":state:" + index);
+        return ids;
+    }
+
+    private static Document checkpoint(AnalyticsRefresh.Position position) {
+        return new Document("source", position.source()).append("sequence", position.sequence());
+    }
+
+    private static AnalyticsRefresh.Position position(Document checkpoint) {
+        return checkpoint != null && checkpoint.get("source") instanceof ObjectId source
+                && checkpoint.get("sequence") instanceof Number sequence && sequence.longValue() >= 0
+            ? new AnalyticsRefresh.Position(source, sequence.longValue()) : null;
     }
 
     private static LeagueShard sourceShard(LeagueShard shard, Filter filter) {

@@ -6,6 +6,10 @@ runtime:
   host: production
   # Select a profile from the bot section below.
   bot: beebot
+  # When omitted, runs at 23:00 JVM time outside testing.
+  championRefresh:
+    time: "23:00"
+    zone: Europe/Rome
 
 api:
   # Port used by embedded Tomcat. Match the port in the reverse proxy.

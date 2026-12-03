@@ -1,6 +1,7 @@
 package com.safjnest.lol.service;
 
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -8,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 
+import com.safjnest.database.nosql.AnalyticsRefresh.ProfileSection;
 import com.safjnest.database.nosql.MongoDB;
 import com.safjnest.database.redis.RedisKey;
 import com.safjnest.lol.model.ApiResult;
@@ -30,7 +32,8 @@ public final class ProfileRecordService {
     public ApiResult<ProfileRecordPage> get(String puuid, LeagueShard shard, Filter filter) {
         if (puuid == null || puuid.isBlank() || shard == null || filter == null) return ApiResult.notFound();
         List<ProfileRecord> records = MongoDB.findProfileRecords(puuid, filter);
-        long lastUpdate = records.isEmpty() ? MongoDB.findProfileEmptyRecordsUpdatedAt(puuid, shard, filter) : lastUpdate(records);
+        long checkedAt = MongoDB.findProfileRecordsUpdatedAt(puuid, shard, filter, records.size());
+        long lastUpdate = Math.max(lastUpdate(records), checkedAt);
         if (!records.isEmpty() || lastUpdate > 0) {
             ProfileRecordPage page = ProfileRecordPage.of(records, lastUpdate, ResponseMetadata.ready(lastUpdate, filter));
             return ApiResult.ready(page, page.metadata());
@@ -88,20 +91,11 @@ public final class ProfileRecordService {
     }
 
     public boolean generate(String puuid, LeagueShard shard, Filter filter) {
-        if (puuid == null || puuid.isBlank() || shard == null || filter == null) return false;
-        ProfileRecordAnalyzer.Accumulator accumulator = ProfileRecordAnalyzer.accumulator(puuid, filter);
-        MongoDB.forEachProfileStatisticsMatchWithEvents(puuid, shard, filter, 0, 0, accumulator::accept);
-        return publish(puuid, shard, filter, accumulator.finish());
+        return generate(puuid, shard, filter, false);
     }
 
-    boolean publish(String puuid, LeagueShard shard, Filter filter, List<ProfileRecord> records) {
-        List<ProfileRecord> previous = MongoDB.findProfileRecords(puuid, filter);
-        boolean saved = MongoDB.upsertProfileRecords(puuid, filter, records);
-        if (saved) {
-            invalidateCounts(previous, records);
-            MongoDB.publishProfileRecords(puuid, shard, filter, records.size());
-        }
-        return saved;
+    public boolean generate(String puuid, LeagueShard shard, Filter filter, boolean forceFull) {
+        return ProfileAnalyticsRefresh.run(puuid, shard, filter, EnumSet.of(ProfileSection.RECORDS), forceFull);
     }
 
     public boolean updateMasteries(String puuid, LeagueShard shard, List<Mastery> masteries) {
@@ -178,6 +172,10 @@ public final class ProfileRecordService {
     }
 
     private static void invalidateCounts(List<ProfileRecord> previous, List<ProfileRecord> next) {
+        AggregateService.invalidate(changedCountKeys(previous, next));
+    }
+
+    static List<String> changedCountKeys(List<ProfileRecord> previous, List<ProfileRecord> next) {
         Map<String, Integer> changes = new HashMap<>();
         for (int index = 0; index < 2; index++) {
             List<ProfileRecord> records = index == 0 ? previous : next;
@@ -194,7 +192,10 @@ public final class ProfileRecordService {
             }
         }
         List<String> keys = new ArrayList<>();
-        for (var entry : changes.entrySet()) if (entry.getValue() != 0) keys.add(entry.getKey());
-        AggregateService.invalidate(keys);
+        for (Map.Entry<String, Integer> entry : changes.entrySet()) {
+            if (entry.getValue() != 0)
+                keys.add(entry.getKey());
+        }
+        return keys;
     }
 }

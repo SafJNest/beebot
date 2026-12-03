@@ -1,5 +1,8 @@
 package com.safjnest.lol.service;
 
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -9,8 +12,10 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 
@@ -38,6 +43,14 @@ public final class ArenaChampionAnalyzer {
 
     public static Accumulator accumulator(int championId, String patch, ArenaItemCatalog catalog) {
         return new Accumulator(championId, patch, catalog);
+    }
+
+    static Accumulator restore(int championId, String patch, ArenaItemCatalog catalog, List<Document> parts) {
+        return ChampionAccumulatorState.read(parts, input -> {
+            Accumulator accumulator = accumulator(championId, patch, catalog);
+            accumulator.read(input);
+            return accumulator;
+        });
     }
 
     public static final class Accumulator {
@@ -69,6 +82,23 @@ public final class ArenaChampionAnalyzer {
         }
 
         public boolean accept(ChampionRawMatch raw) {
+            if (!inScope(raw))
+                return false;
+            String id = raw.document().getString("_id");
+            MatchIdentity matchId = matchIdentity(id);
+            if (containsMatch(matchId))
+                throw new IllegalArgumentException("Duplicate match: " + id);
+            if (!accept(parse(raw)))
+                return false;
+            rememberMatch(matchId);
+            return true;
+        }
+
+        List<ParsedArenaGame> parseUnique(ChampionRawMatch raw) {
+            return inScope(raw) ? parse(raw) : List.of();
+        }
+
+        private boolean inScope(ChampionRawMatch raw) {
             Document match = raw.document();
             String id = match.getString("_id");
             if (id == null || !MATCH_ID_PATTERN.matcher(id).matches()) {
@@ -76,30 +106,28 @@ public final class ArenaChampionAnalyzer {
             }
             String matchPatch = match.getString("patch");
             boolean patchMatches = patch.equals(majorPatch ? PatchUtils.patchMajor(matchPatch) : matchPatch);
-            if (!GameQueueType.CHERRY.name().equals(match.getString("queue")) || !patchMatches) {
-                return false;
-            }
+            return GameQueueType.CHERRY.name().equals(match.getString("queue")) && patchMatches;
+        }
 
-            MatchIdentity matchId = matchIdentity(id);
-            if (containsMatch(matchId)) {
-                throw new IllegalArgumentException("Duplicate match: " + id);
-            }
+        private List<ParsedArenaGame> parse(ChampionRawMatch raw) {
             List<Document> participants = ChampionBuildProvider.participants(raw);
             validateParticipants(participants);
-            boolean found = false;
+            List<ParsedArenaGame> games = new ArrayList<>();
+            String matchPatch = raw.document().getString("patch");
             for (Document participant : participants) {
-                if (participant.getInteger("champion", 0) != championId) {
-                    continue;
-                }
-                ParsedArenaGame game = ArenaGameParser.parse(matchPatch, raw.timeline(), participant, catalog);
+                if (participant.getInteger("champion", 0) == championId)
+                    games.add(ArenaGameParser.parse(matchPatch, raw.timeline(), participant, catalog));
+            }
+            return games;
+        }
+
+        boolean accept(List<ParsedArenaGame> games) {
+            if (games.isEmpty())
+                return false;
+            for (ParsedArenaGame game : games)
                 add(game);
-                found = true;
-            }
-            if (found) {
-                rememberMatch(matchId);
-                matches++;
-            }
-            return found;
+            matches++;
+            return true;
         }
 
         public ArenaBuildData finish() {
@@ -122,6 +150,57 @@ public final class ArenaChampionAnalyzer {
 
         ArenaItemCatalog catalog() {
             return catalog;
+        }
+
+        List<Document> state() {
+            return ChampionAccumulatorState.write(this::write);
+        }
+
+        private void write(DataOutputStream output) throws IOException {
+            output.writeLong(matches);
+            output.writeLong(missingCoreGames);
+            output.writeLong(firstPrismaticFallbackGames);
+            output.writeLong(buildTimelineGames);
+            output.writeLong(orderedItemGames);
+            output.writeLong(coreGamesWithOrderedItems);
+            output.writeLong(coreGamesWithInventoryOnlyItems);
+            overall.write(output);
+            options.write(output);
+            writeIntRows(output, boots);
+            output.writeInt(cores.size());
+            for (Long2ObjectMap.Entry<CoreCounter> entry : cores.long2ObjectEntrySet()) {
+                output.writeLong(entry.getLongKey());
+                entry.getValue().write(output);
+            }
+        }
+
+        private void read(DataInputStream input) throws IOException {
+            matches = input.readLong();
+            missingCoreGames = input.readLong();
+            firstPrismaticFallbackGames = input.readLong();
+            buildTimelineGames = input.readLong();
+            orderedItemGames = input.readLong();
+            coreGamesWithOrderedItems = input.readLong();
+            coreGamesWithInventoryOnlyItems = input.readLong();
+            overall.read(input);
+            options.read(input);
+            readIntRows(input, boots);
+            long coreGames = 0;
+            for (int remaining = ChampionAccumulatorState.count(input); remaining > 0; remaining--) {
+                long key = input.readLong();
+                CoreCounter core = new CoreCounter();
+                core.read(input);
+                if (cores.put(key, core) != null)
+                    throw new IOException("Duplicate Arena core");
+                coreGames += core.stats.games;
+            }
+            if (matches < 0 || matches > overall.games || missingCoreGames < 0 || coreGames != overall.games - missingCoreGames
+                    || firstPrismaticFallbackGames < 0 || firstPrismaticFallbackGames > overall.games
+                    || buildTimelineGames < 0 || buildTimelineGames > overall.games
+                    || orderedItemGames < 0 || orderedItemGames > overall.games
+                    || coreGamesWithOrderedItems < 0 || coreGamesWithInventoryOnlyItems < 0
+                    || coreGamesWithOrderedItems + coreGamesWithInventoryOnlyItems > coreGames)
+                throw new IOException("Invalid Arena coverage");
         }
 
         public void clear() {
@@ -229,6 +308,38 @@ public final class ArenaChampionAnalyzer {
         private final Long2ObjectOpenHashMap<StatsCounter> slots = new Long2ObjectOpenHashMap<>(4);
         private int slotCount;
 
+        private void write(DataOutputStream output) throws IOException {
+            stats.write(output);
+            boots.write(output);
+            options.write(output);
+            output.writeInt(slotCount);
+            writeLongRows(output, slots);
+            output.writeInt(builds.size());
+            for (Map.Entry<FullBuildKey, StatsCounter> entry : builds.entrySet()) {
+                ChampionAccumulatorState.writeInts(output, entry.getKey().items());
+                output.writeBoolean(entry.getKey().inventoryFallback());
+                entry.getValue().write(output);
+            }
+        }
+
+        private void read(DataInputStream input) throws IOException {
+            stats.read(input);
+            boots.read(input);
+            options.read(input);
+            slotCount = ChampionAccumulatorState.count(input);
+            readLongRows(input, slots);
+            if (slotCount > slots.size())
+                throw new IOException("Invalid Arena slot count");
+            for (long key : slots.keySet())
+                if (highInt(key) < 0 || highInt(key) >= slotCount)
+                    throw new IOException("Invalid Arena build slot");
+            for (int remaining = ChampionAccumulatorState.count(input); remaining > 0; remaining--) {
+                FullBuildKey key = new FullBuildKey(ChampionAccumulatorState.readInts(input), input.readBoolean());
+                if (builds.put(key, StatsCounter.restore(input)) != null)
+                    throw new IOException("Duplicate Arena full build");
+            }
+        }
+
         private void add(ParsedArenaGame game) {
             stats.add(game);
             boots.add(game);
@@ -302,6 +413,36 @@ public final class ArenaChampionAnalyzer {
         private SkillOrder skills;
         private SkillOrder evolutions;
 
+        private void write(DataOutputStream output) throws IOException {
+            writeIntRows(output, items);
+            writeIntRows(output, prismatics);
+            writeLongRows(output, augments);
+            writeSkill(output, skills);
+            writeSkill(output, evolutions);
+        }
+
+        private void read(DataInputStream input) throws IOException {
+            readIntRows(input, items);
+            readIntRows(input, prismatics);
+            readLongRows(input, augments);
+            skills = readSkill(input);
+            evolutions = readSkill(input);
+        }
+
+        private static void writeSkill(DataOutputStream output, SkillOrder order) throws IOException {
+            output.writeBoolean(order != null);
+            if (order != null)
+                order.write(output);
+        }
+
+        private static SkillOrder readSkill(DataInputStream input) throws IOException {
+            if (!input.readBoolean())
+                return null;
+            SkillOrder order = SkillOrder.arena();
+            order.read(input);
+            return order;
+        }
+
         private void add(ParsedArenaGame game) {
             for (ItemEvent item : game.items()) {
                 recordItem(items, item, game);
@@ -343,6 +484,34 @@ public final class ArenaChampionAnalyzer {
             skills = null;
             evolutions = null;
         }
+    }
+
+    private static void writeIntRows(DataOutputStream output, Int2ObjectOpenHashMap<StatsCounter> rows) throws IOException {
+        output.writeInt(rows.size());
+        for (Int2ObjectMap.Entry<StatsCounter> entry : rows.int2ObjectEntrySet()) {
+            output.writeInt(entry.getIntKey());
+            entry.getValue().write(output);
+        }
+    }
+
+    private static void readIntRows(DataInputStream input, Int2ObjectOpenHashMap<StatsCounter> rows) throws IOException {
+        for (int remaining = ChampionAccumulatorState.count(input); remaining > 0; remaining--)
+            if (rows.put(input.readInt(), StatsCounter.restore(input)) != null)
+                throw new IOException("Duplicate Arena item row");
+    }
+
+    private static void writeLongRows(DataOutputStream output, Long2ObjectOpenHashMap<StatsCounter> rows) throws IOException {
+        output.writeInt(rows.size());
+        for (Long2ObjectMap.Entry<StatsCounter> entry : rows.long2ObjectEntrySet()) {
+            output.writeLong(entry.getLongKey());
+            entry.getValue().write(output);
+        }
+    }
+
+    private static void readLongRows(DataInputStream input, Long2ObjectOpenHashMap<StatsCounter> rows) throws IOException {
+        for (int remaining = ChampionAccumulatorState.count(input); remaining > 0; remaining--)
+            if (rows.put(input.readLong(), StatsCounter.restore(input)) != null)
+                throw new IOException("Duplicate Arena option row");
     }
 
     private static void recordItem(Int2ObjectOpenHashMap<StatsCounter> options, ItemEvent item, ParsedArenaGame game) {
@@ -390,6 +559,35 @@ public final class ArenaChampionAnalyzer {
         private long firsts;
         private long timed;
         private long timeMillis;
+
+        private static StatsCounter restore(DataInputStream input) throws IOException {
+            StatsCounter result = new StatsCounter();
+            result.read(input);
+            return result;
+        }
+
+        private void write(DataOutputStream output) throws IOException {
+            output.writeLong(games);
+            output.writeLong(wins);
+            output.writeLong(placed);
+            output.writeLong(placementTotal);
+            output.writeLong(firsts);
+            output.writeLong(timed);
+            output.writeLong(timeMillis);
+        }
+
+        private void read(DataInputStream input) throws IOException {
+            games = input.readLong();
+            wins = input.readLong();
+            placed = input.readLong();
+            placementTotal = input.readLong();
+            firsts = input.readLong();
+            timed = input.readLong();
+            timeMillis = input.readLong();
+            if (games < 0 || wins < 0 || wins > games || placed < 0 || placed > games
+                    || placementTotal < placed || firsts < 0 || firsts > placed || timed < 0 || timed > games || timeMillis < 0)
+                throw new IOException("Invalid Arena counts");
+        }
 
         private void add(ParsedArenaGame game) {
             games++;

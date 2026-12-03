@@ -17,6 +17,9 @@ import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import no.stelar7.api.r4j.basic.constants.types.lol.GameQueueType;
 
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -51,6 +54,66 @@ final class BuildCoreStats {
     private final List<List<Integer>> spellPairs = new ArrayList<>();
     private int games;
     private int wins;
+
+    void write(DataOutputStream output) throws IOException {
+        output.writeInt(games);
+        output.writeInt(wins);
+        output.writeInt(runePages.size());
+        for (RuneSignature page : runePages) {
+            output.writeInt(page.primaryTree());
+            output.writeInt(page.keystone());
+            ChampionAccumulatorState.writeInts(output, page.primaryRunes());
+            output.writeInt(page.secondaryTree());
+            ChampionAccumulatorState.writeInts(output, page.secondaryRunes());
+            ChampionAccumulatorState.writeInts(output, page.statShards());
+        }
+        output.writeInt(spellPairs.size());
+        for (List<Integer> spells : spellPairs)
+            ChampionAccumulatorState.writeInts(output, spells);
+        output.writeInt(cores.size());
+        for (int index = 0; index < cores.size(); index++) {
+            output.writeLong(coreKeys.getLong(index));
+            cores.get(index).write(output);
+        }
+    }
+
+    void read(DataInputStream input) throws IOException {
+        games = ChampionAccumulatorState.count(input);
+        wins = ChampionAccumulatorState.count(input);
+        for (int remaining = ChampionAccumulatorState.count(input); remaining > 0; remaining--) {
+            RuneSignature page = new RuneSignature(input.readInt(), input.readInt(), ChampionAccumulatorState.readInts(input),
+                input.readInt(), ChampionAccumulatorState.readInts(input), ChampionAccumulatorState.readInts(input));
+            if (runeIndices.containsKey(page))
+                throw new IOException("Duplicate rune page");
+            runeIndices.put(page, runePages.size());
+            runePages.add(page);
+        }
+        for (int remaining = ChampionAccumulatorState.count(input); remaining > 0; remaining--) {
+            List<Integer> spells = ChampionAccumulatorState.readInts(input);
+            if (spellIndices.containsKey(spells))
+                throw new IOException("Duplicate summoner spells");
+            spellIndices.put(spells, spellPairs.size());
+            spellPairs.add(spells);
+        }
+        long restoredGames = 0;
+        long restoredWins = 0;
+        for (int remaining = ChampionAccumulatorState.count(input); remaining > 0; remaining--) {
+            long key = input.readLong();
+            if (coreIndices.containsKey(key))
+                throw new IOException("Duplicate build core");
+            Options core = Options.read(input, runePages.size(), spellPairs.size());
+            int row = core.firstRow[COMPLETION];
+            if (row < 0)
+                throw new IOException("Missing core totals");
+            restoredGames += core.matches.getInt(row);
+            restoredWins += core.wins.getInt(row);
+            coreIndices.put(key, cores.size());
+            coreKeys.add(key);
+            cores.add(core);
+        }
+        if (restoredGames != games || restoredWins != wins)
+            throw new IOException("Invalid build totals");
+    }
 
     void accept(ChampionBuildData.Game game) {
         BuildSignature signature = game.signature();
@@ -272,6 +335,46 @@ final class BuildCoreStats {
             Arrays.fill(firstRow, -1);
         }
 
+        void write(DataOutputStream output) throws IOException {
+            output.writeInt(keys.size());
+            for (int row = 0; row < keys.size(); row++) {
+                output.writeLong(keys.getLong(row));
+                output.writeInt(matches.getInt(row));
+                output.writeInt(wins.getInt(row));
+                output.writeLong(elapsed.getLong(row));
+                output.writeInt(timed.getInt(row));
+            }
+            skills.write(output);
+            output.writeBoolean(evolutions != null);
+            if (evolutions != null)
+                evolutions.write(output);
+        }
+
+        static Options read(DataInputStream input, int runeCount, int spellCount) throws IOException {
+            Options options = new Options();
+            for (int remaining = ChampionAccumulatorState.count(input); remaining > 0; remaining--) {
+                long key = input.readLong();
+                int column = (int) (key >>> Integer.SIZE);
+                int id = (int) key;
+                int matches = ChampionAccumulatorState.count(input);
+                int wins = ChampionAccumulatorState.count(input);
+                long elapsed = input.readLong();
+                int timed = ChampionAccumulatorState.count(input);
+                if (column < 0 || column >= options.firstRow.length || options.indices.containsKey(key)
+                        || (column == RUNE_PAGE && (id < 0 || id >= runeCount))
+                        || (column == SPELLS && (id < 0 || id >= spellCount))
+                        || matches == 0 || wins > matches || timed > matches || elapsed < 0)
+                    throw new IOException("Invalid build option");
+                options.append(column, key, matches, wins, elapsed, timed);
+            }
+            options.skills.read(input);
+            if (input.readBoolean()) {
+                options.evolutions = new SkillOrder();
+                options.evolutions.read(input);
+            }
+            return options;
+        }
+
         void recordItem(int column, int item, int win, Map<Integer, Long> purchaseTimes) {
             if (item > 0) {
                 record(column, item, win, purchaseTimes.getOrDefault(item, NO_TIMESTAMP));
@@ -284,21 +387,25 @@ final class BuildCoreStats {
             long millis = Math.max(0, time);
             int timedCount = time < 0 ? 0 : 1;
             if (index < 0) {
-                index = keys.size();
-                indices.put(key, index);
-                nextRow.add(firstRow[column]);
-                firstRow[column] = index;
-                keys.add(key);
-                matches.add(1);
-                wins.add(win);
-                elapsed.add(millis);
-                timed.add(timedCount);
+                append(column, key, 1, win, millis, timedCount);
                 return;
             }
             matches.set(index, matches.getInt(index) + 1);
             wins.set(index, wins.getInt(index) + win);
             elapsed.set(index, elapsed.getLong(index) + millis);
             timed.set(index, timed.getInt(index) + timedCount);
+        }
+
+        private void append(int column, long key, int games, int won, long millis, int timingCount) {
+            int index = keys.size();
+            indices.put(key, index);
+            nextRow.add(firstRow[column]);
+            firstRow[column] = index;
+            keys.add(key);
+            matches.add(games);
+            wins.add(won);
+            elapsed.add(millis);
+            timed.add(timingCount);
         }
 
         List<List<Build.Option>> slots(int first, int count, int total, boolean withTiming) {

@@ -1,12 +1,11 @@
 package com.safjnest.lol.service;
 
+import com.safjnest.database.nosql.AnalyticsRefresh;
+import com.safjnest.database.nosql.MongoAnalytics;
 import com.safjnest.database.nosql.MongoDB;
 import com.safjnest.lol.champion.ChampionStatsData;
 import com.safjnest.lol.champion.ChampionStatsProvider;
-import com.safjnest.lol.champion.ChampionBuildData;
-import com.safjnest.lol.champion.ChampionBuildProvider;
 import com.safjnest.lol.queue.job.Job;
-import com.safjnest.lol.model.ChampionBuildSnapshot;
 import com.safjnest.lol.model.ChampionStatistics;
 import com.safjnest.lol.model.ChampionStatistics.ArenaAllySynergy;
 import com.safjnest.lol.model.ChampionStatistics.LaneSynergy;
@@ -14,7 +13,6 @@ import com.safjnest.lol.model.ChampionStatistics.Overview;
 import com.safjnest.lol.model.ChampionStatistics.PowerCurvePoint;
 import com.safjnest.lol.model.ChampionStatistics.Trend;
 import com.safjnest.lol.model.Filter;
-import com.safjnest.lol.model.ArenaBuildData;
 import no.stelar7.api.r4j.basic.constants.types.lol.GameQueueType;
 import com.safjnest.lol.model.statistics.ChampionStatsDocument;
 import com.safjnest.lol.model.statistics.shared.ChampionLeafStats;
@@ -30,28 +28,40 @@ import com.safjnest.lol.utils.GameQueueTypeUtils;
 import com.safjnest.lol.utils.PatchUtils;
 import com.safjnest.lol.utils.MatchMemoryUtils;
 
+import no.stelar7.api.r4j.basic.constants.api.regions.LeagueShard;
 import no.stelar7.api.r4j.basic.constants.types.lol.LaneType;
 import no.stelar7.api.r4j.basic.constants.types.lol.TeamType;
+import no.stelar7.api.r4j.basic.constants.types.lol.TierType;
 
 import org.bson.Document;
 import org.json.JSONArray;
 import org.json.JSONObject;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
+import it.unimi.dsi.fastutil.ints.Int2IntMap;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.longs.Long2IntMap;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 public final class ChampionAnalyzer {
 
+    private static final Logger LOG = LoggerFactory.getLogger(ChampionAnalyzer.class);
     private static final long AT_15_MS = 15 * 60 * 1000L;
     private static final List<String> POWER_BUCKETS = List.of("0-15", "15-25", "25-35", "35-45", "45+");
 
@@ -260,95 +270,82 @@ public final class ChampionAnalyzer {
         return values;
     }
 
-    static MatrixResult recomputeMatrixCoalesced(List<Filter> filters, List<Filter> buildFilters, Job<?> job) {
-        if (filters == null || filters.isEmpty()) return new MatrixResult(0, 0, 0);
-        // Deduplicate to scopes (without lane)
+    static MatrixResult recomputeMatrixCoalesced(List<Filter> filters, List<Filter> buildFilters,
+            long freshnessCutoff, boolean forceFull, boolean nightly, Job<?> job) {
         Map<String, ChampionStatsScope> scopes = new LinkedHashMap<>();
-        for (Filter f : filters) if (f != null && f.patch() != null && f.queue() != null) {
-            ChampionStatsScope s = ChampionStatsScope.from(f);
-            // scope key without lane: queue|rank|patch|region
-            String key = s.toKey();
-            scopes.putIfAbsent(key, s);
+        for (Filter filter : filters) {
+            ChampionStatsScope scope = ChampionStatsScope.from(filter);
+            scopes.putIfAbsent(scope.toKey(), scope);
         }
-        if (scopes.isEmpty()) return new MatrixResult(0, 0, 0);
-        // Keep RawMatrix logic intact, then coalesce per scope
-        Map<String, ChampionBuildEngine> buildEngines = new LinkedHashMap<>();
-        Map<String, ArenaChampionAnalyzer.Accumulator> arenas = new LinkedHashMap<>();
-        Map<String, Filter> arenaFilters = new LinkedHashMap<>();
-        if (buildFilters != null) for (Filter f : buildFilters) {
-            if (f == null || f.champion() == 0 || f.patch() == null || f.queue() == null) continue;
-            if (f.queue() == GameQueueType.CHERRY) {
-                Filter snapshot = ChampionService.arenaFilterSnapshot(f);
-                if (!arenas.containsKey(snapshot.toKey())) {
-                    arenas.put(snapshot.toKey(), ChampionService.arenaAccumulator(snapshot));
-                    arenaFilters.put(snapshot.toKey(), snapshot);
-                }
-            } else {
-                buildEngines.computeIfAbsent(f.toKey(), ignored -> new ChampionBuildEngine(f));
-            }
-        }
+        if (scopes.isEmpty())
+            return new MatrixResult(0, 0, 0, true);
+
         ChampionStatsScope first = scopes.values().iterator().next();
         Filter source = Filter.championBuild(0, first.patch(), first.queue());
-        ChampionBuildProvider buildProvider = new ChampionBuildProvider(source);
-        Map<Integer, List<ChampionBuildEngine>> byChampion = new HashMap<>();
-        for (ChampionBuildEngine engine : buildEngines.values()) {
-            int champion = engine.filter().champion();
-            List<ChampionBuildEngine> engines = byChampion.computeIfAbsent(champion, ignored -> new ArrayList<>());
-            engines.add(engine);
+        ChampionStatsScope matrixScope = ChampionStatsScope.from(source);
+        try (AnalyticsRefresh.Source input = AnalyticsRefresh.open();
+             ChampionBuildRefresh builds = new ChampionBuildRefresh(input, source, buildFilters, forceFull, null)) {
+            AnalyticsRefresh.Run matrix = MongoAnalytics.beginChampionMatrix(matrixScope, input.position());
+            Map<String, AnalyticsRefresh.Run> views = MongoAnalytics.beginChampionStats(scopes.values(), input.position());
+            if (matrix.through() == null && !forceFull && !nightly) {
+                scopes.keySet().removeIf(key -> views.get(key).updatedAt() > freshnessCutoff);
+                if (scopes.isEmpty()) {
+                    builds.scan(null, null, null, job);
+                    builds.publish(job, false);
+                    return new MatrixResult(0, 0, 0, true);
+                }
+            }
+
+            AnalyticsRefresh.Window window = matrix.delta(matrix.stateParts() > 0, forceFull);
+            RawMatrix restored = window == null ? null : RawMatrix.restore(MongoAnalytics.restoreChampionMatrix(matrix));
+            boolean full = restored == null;
+            RawMatrix raw = full ? new RawMatrix() : restored;
+            MatrixResult result = recomputeMatrix(builds, matrixScope, matrix, full ? null : window,
+                raw, full, scopes, views, freshnessCutoff, job);
+            return new MatrixResult(result.filters(), result.emptyFilters(), result.persistedChampions(),
+                builds.publish(job, nightly));
         }
-        RawMatrix raw = new RawMatrix();
+    }
+
+    private static MatrixResult recomputeMatrix(ChampionBuildRefresh builds,
+            ChampionStatsScope matrixScope, AnalyticsRefresh.Run matrix, AnalyticsRefresh.Window window, RawMatrix raw,
+            boolean full, Map<String, ChampionStatsScope> scopes, Map<String, AnalyticsRefresh.Run> views,
+            long freshnessCutoff, Job<?> job) {
         int persistedChampions = 0;
         int emptyScopes = 0;
+        List<Filter> refreshed = new ArrayList<>();
         try {
-            MongoDB.forEachChampionRawMatchEventBatch(source, !buildEngines.isEmpty() || !arenas.isEmpty(), job, input -> {
-                ChampionStatsData.RawMatch matchData = ChampionStatsProvider.read(input);
-                if (input.usableTimeline() && !byChampion.isEmpty()) {
+            long baselineGames = raw.totalGames();
+            String matrixGeneration = matrix.through() == null ? null : matrix.generation();
+            builds.scan(matrix, window,
+                match -> accumulateMatrix(raw, ChampionStatsProvider.read(match), job), job);
+            long games = raw.totalGames();
+            if (matrix.through() != null) {
+                if (full || games != baselineGames) {
                     if (job != null)
-                        job.phase("PROCESS_BUILD");
-                    for (Document participant : ChampionBuildProvider.participants(input)) {
-                        int champion = participant.getInteger("champion", 0);
-                        List<ChampionBuildEngine> candidates = byChampion.get(champion);
-                        if (candidates == null) {
-                            continue;
-                        }
+                        job.phase("PUBLISH_MATRIX");
+                    matrixGeneration = MongoAnalytics.saveChampionMatrix(matrixScope,
+                        new AnalyticsRefresh.Publication(matrix, raw.snapshot()));
+                } else if (!matrix.through().equals(matrix.previous())) {
+                    MongoAnalytics.advanceChampionMatrix(matrix);
+                }
+            } else if (matrix.previous() != null) {
+                MongoAnalytics.saveChampionMatrix(matrixScope, new AnalyticsRefresh.Publication(matrix, List.of()));
+            }
+            LOG.info("[ChampionMatrix] patch={} queue={} mode={} games={} added={}",
+                matrixScope.patch(), matrixScope.queue(), full ? "FULL" : "DELTA", games, games - baselineGames);
 
-                        ChampionBuildData.Game game = null;
-                        for (ChampionBuildEngine engine : candidates) {
-                            if (!ChampionBuildProvider.matches(engine.filter(), input, participant)) {
-                                continue;
-                            }
-                            if (game == null) {
-                                game = buildProvider.parse(input, participant);
-                                if (game == null) {
-                                    break;
-                                }
-                            }
-                            engine.accept(game);
-                        }
-                    }
-                }
-                if (!arenas.isEmpty()) {
-                    if (job != null)
-                        job.phase("PROCESS_BUILD");
-                    for (var entry : arenas.entrySet()) {
-                        if (matchesMatrixFilter(arenaFilters.get(entry.getKey()), matchData)) {
-                            entry.getValue().accept(input);
-                        }
-                    }
-                }
-                if (job != null)
-                    job.phase("PROCESS_STATS");
-                ChampionStatsData.Game game = parse(matchData);
-                if (game != null) {
-                    raw.addBase(game, matchData.metadata());
-                    raw.addEvents(game, matchData.metadata());
-                }
-            });
+            if (!full) {
+                String generation = matrixGeneration;
+                scopes.keySet().removeIf(key -> views.get(key).updatedAt() > freshnessCutoff
+                    && Objects.equals(views.get(key).matrixGeneration(), generation));
+            }
+            if (scopes.isEmpty())
+                return new MatrixResult(0, 0, 0, true);
+
             if (job != null)
                 job.phase("PUBLISH_STATS");
-            // previousPatch at root
-            String previousPatch = null;
-            try { java.util.List<String> patches = PatchUtils.getPatches(); int idx = patches.indexOf(first.patch()); if (idx >=0 && idx+1 < patches.size()) previousPatch = patches.get(idx+1); } catch (Exception ignored) {}
+            String previousPatch = previousPatch(matrixScope.patch());
             for (ChampionStatsScope scope : scopes.values()) {
                 ChampionStatsDocument doc = new ChampionStatsDocument(scope, 0, 0, previousPatch);
                 try {
@@ -439,8 +436,13 @@ public final class ChampionAnalyzer {
                         }
                     }
                     addPreviousTrend(doc);
-                    if (MongoDB.upsertChampionStatsDocument(doc) && scope.includesIndexables())
-                        ChampionService.invalidateIndexables(scope.patch());
+                    AnalyticsRefresh.Publication publication = new AnalyticsRefresh.Publication(
+                        views.get(scope.toKey()), List.of(), matrixGeneration);
+                    if (MongoAnalytics.saveChampionStats(doc, publication)) {
+                        refreshed.add(scope.toFilter());
+                        if (scope.includesIndexables())
+                            ChampionService.invalidateIndexables(scope.patch());
+                    }
                     if (doc.games == 0)
                         emptyScopes++;
                     persistedChampions += doc.champions.size();
@@ -448,41 +450,31 @@ public final class ChampionAnalyzer {
                     MatchMemoryUtils.release(doc.champions);
                 }
             }
-            if (job != null && (!buildEngines.isEmpty() || !arenas.isEmpty())) {
-                job.phase("PUBLISH_BUILD");
-            }
-            BuildNaming naming = new BuildNaming(buildProvider.loadedItems(), StaticDataService::getRuneName);
-            for (ChampionBuildEngine engine : buildEngines.values()) {
-                ChampionBuildSnapshot snapshot = engine.finish();
-                MongoDB.upsertChampionBuild(naming.label(snapshot));
-            }
-            for (var entry : arenas.entrySet()) {
-                ArenaChampionAnalyzer.Accumulator accumulator = entry.getValue();
-                ArenaBuildData arena = accumulator.finish();
-                MongoDB.upsertChampionArena(arenaFilters.get(entry.getKey()), BuildNaming.labelArena(arena, accumulator.catalog()));
-            }
-            return new MatrixResult(scopes.size(), emptyScopes, persistedChampions);
+            return new MatrixResult(refreshed.size(), emptyScopes, persistedChampions, true);
         } finally {
             raw.clear();
-            for (ChampionBuildEngine engine : buildEngines.values()) {
-                engine.clear();
-            }
-            buildEngines.clear();
-            for (ArenaChampionAnalyzer.Accumulator accumulator : arenas.values()) accumulator.clear();
-            arenas.clear();
-            arenaFilters.clear();
+            ChampionService.invalidateTierLists(refreshed);
         }
     }
 
-    static boolean matchesMatrixFilter(Filter filter, ChampionStatsData.RawMatch rawMatch) {
-        if (filter == null || rawMatch == null || rawMatch.metadata() == null) return false;
-        ChampionStatsData.MatchMeta metadata = rawMatch.metadata();
-        if (filter.region() != null && filter.region() != metadata.region()) return false;
-        if (filter.rank() == null) return true;
-        if (metadata.rank() == null) return false;
-        return filter.rankBehavior() == Filter.RankBehavior.EXACT
-            ? metadata.rank() == filter.rank()
-            : metadata.rank().ordinal() <= filter.rank().ordinal();
+    private static String previousPatch(String patch) {
+        try {
+            List<String> patches = PatchUtils.getPatches();
+            int index = patches.indexOf(patch);
+            if (index >= 0 && index + 1 < patches.size())
+                return patches.get(index + 1);
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    private static void accumulateMatrix(RawMatrix raw, ChampionStatsData.RawMatch match, Job<?> job) {
+        if (job != null)
+            job.phase("PROCESS_STATS");
+        ChampionStatsData.Game game = parse(match);
+        if (game != null) {
+            raw.addBase(game, match.metadata());
+            raw.addEvents(game, match.metadata());
+        }
     }
 
     private static List<LaneType> persistedLanes(ChampionStatsScope scope) {
@@ -708,11 +700,49 @@ public final class ChampionAnalyzer {
         private final Int2IntOpenHashMap championIndexes = new Int2IntOpenHashMap();
         private final IntArrayList championIds = new IntArrayList();
         private int sequence;
-        private int peakBucketValues;
 
         RawMatrix() {
             championIndexes.defaultReturnValue(0);
             championIds.add(0);
+        }
+
+        long totalGames() {
+            long total = 0L;
+            for (RawBucket bucket : buckets.values())
+                total += bucket.totalGames;
+            return total;
+        }
+
+        List<Document> snapshot() {
+            return ChampionAccumulatorState.write(output -> {
+                output.writeInt(sequence);
+                output.writeInt(championIds.size() - 1);
+                for (int index = 1; index < championIds.size(); index++)
+                    output.writeInt(championIds.getInt(index));
+                output.writeInt(buckets.size());
+                for (RawBucket bucket : buckets.values())
+                    bucket.write(output);
+            });
+        }
+
+        static RawMatrix restore(List<Document> parts) {
+            return ChampionAccumulatorState.read(parts, input -> {
+                RawMatrix matrix = new RawMatrix();
+                matrix.sequence = ChampionAccumulatorState.count(input);
+                int champions = ChampionAccumulatorState.count(input);
+                for (int index = 1; index <= champions; index++) {
+                    if (matrix.index(input.readInt()) != index)
+                        throw new IOException("Duplicate champion in matrix state");
+                }
+                int buckets = ChampionAccumulatorState.count(input);
+                for (int index = 0; index < buckets; index++) {
+                    RawBucket bucket = RawBucket.read(input);
+                    int key = regionCode(bucket.region) << 8 | rankCode(bucket.rank);
+                    if (matrix.buckets.put(key, bucket) != null)
+                        throw new IOException("Duplicate bucket in champion matrix state");
+                }
+                return matrix;
+            });
         }
 
         void addBase(ChampionStatsData.Game game, ChampionStatsData.MatchMeta metadata) {
@@ -735,7 +765,6 @@ public final class ChampionAnalyzer {
 
             if (metadata.queue() == GameQueueType.CHERRY) {
                 addArenaRelations(bucket, game.players());
-                recordBucketPeak(bucket);
                 return;
             }
             Map<TeamType, List<ChampionStatsData.Player>> teams = byTeam(game.players());
@@ -745,7 +774,6 @@ public final class ChampionAnalyzer {
                 addMatchups(bucket, sides.get(1), sides.get(0), game.data(), false);
             }
             addSynergies(bucket, game.players(), teams, game.data(), false);
-            recordBucketPeak(bucket);
         }
 
         void addEvents(ChampionStatsData.Game game, ChampionStatsData.MatchMeta metadata) {
@@ -754,10 +782,8 @@ public final class ChampionAnalyzer {
                 long key = playerKey(index(player.champion()), laneCode(player.lane()));
                 addMetrics(bucket, key, player, true, game.data());
             }
-            if (metadata.queue() == GameQueueType.CHERRY) {
-                recordBucketPeak(bucket);
+            if (metadata.queue() == GameQueueType.CHERRY)
                 return;
-            }
             Map<TeamType, List<ChampionStatsData.Player>> teams = byTeam(game.players());
             List<List<ChampionStatsData.Player>> sides = new ArrayList<>(teams.values());
             if (sides.size() == 2) {
@@ -765,7 +791,6 @@ public final class ChampionAnalyzer {
                 addMatchups(bucket, sides.get(1), sides.get(0), game.data(), true);
             }
             addSynergies(bucket, game.players(), teams, game.data(), true);
-            recordBucketPeak(bucket);
         }
 
         RawProjection project(Filter filter) {
@@ -1045,10 +1070,6 @@ public final class ChampionAnalyzer {
             return result;
         }
 
-        private void recordBucketPeak(RawBucket bucket) {
-            peakBucketValues = Math.max(peakBucketValues, bucket.valueCount());
-        }
-
         private boolean matches(Filter filter, RawBucket bucket) {
             if (filter.region() != null && filter.region() != bucket.region) return false;
             if (filter.rank() == null) return true;
@@ -1173,13 +1194,12 @@ public final class ChampionAnalyzer {
             for (RawBucket bucket : buckets.values()) bucket.clear();
             buckets.clear(); championIndexes.clear(); championIds.clear();
             sequence = 0;
-            peakBucketValues = 0;
         }
     }
 
     private static final class RawBucket {
-        private final no.stelar7.api.r4j.basic.constants.api.regions.LeagueShard region;
-        private final no.stelar7.api.r4j.basic.constants.types.lol.TierType rank;
+        private final LeagueShard region;
+        private final TierType rank;
         private int totalGames;
         private int banGames;
         private final Int2IntOpenHashMap banCount = new Int2IntOpenHashMap();
@@ -1195,12 +1215,130 @@ public final class ChampionAnalyzer {
         private final Map<Integer, Map<String, int[]>> arenaSubteamIds = new HashMap<>();
         private final Map<Integer, Map<String, Integer>> arenaPlacements = new HashMap<>();
 
-        private RawBucket(no.stelar7.api.r4j.basic.constants.api.regions.LeagueShard region,
-                          no.stelar7.api.r4j.basic.constants.types.lol.TierType rank) {
+        private RawBucket(LeagueShard region, TierType rank) {
             this.region = region;
             this.rank = rank;
             playerOrder.defaultReturnValue(Integer.MAX_VALUE);
             matchupOrder.defaultReturnValue(Integer.MAX_VALUE);
+        }
+
+        private void write(DataOutputStream output) throws IOException {
+            output.writeUTF(region == null ? "" : region.name());
+            output.writeUTF(rank == null ? "" : rank.name());
+            output.writeInt(totalGames);
+            output.writeInt(banGames);
+            output.writeInt(banCount.size());
+            for (Int2IntMap.Entry entry : banCount.int2IntEntrySet()) {
+                output.writeInt(entry.getIntKey());
+                output.writeInt(entry.getIntValue());
+            }
+            writeOrder(output, playerOrder);
+            writeOrder(output, matchupOrder);
+            writeRows(output, pickWin, RawBucket::writeInts);
+            writeRows(output, metrics, RawBucket::writeDoubles);
+            writeRows(output, powerCurve, RawBucket::writeInts);
+            writeRows(output, matchups, RawBucket::writeDoubles);
+            writeRows(output, synergies, RawBucket::writeDoubles);
+            writeArena(output, arenaSynergies, RawBucket::writeInts);
+            writeArena(output, arenaSubteams, RawBucket::writeInts);
+            writeArena(output, arenaSubteamIds, RawBucket::writeInts);
+            writeArena(output, arenaPlacements, DataOutputStream::writeInt);
+        }
+
+        private static RawBucket read(DataInputStream input) throws IOException {
+            String region = input.readUTF();
+            String rank = input.readUTF();
+            RawBucket bucket = new RawBucket(region.isEmpty() ? null : LeagueShard.valueOf(region),
+                rank.isEmpty() ? null : TierType.valueOf(rank));
+            bucket.totalGames = ChampionAccumulatorState.count(input);
+            bucket.banGames = ChampionAccumulatorState.count(input);
+            for (int remaining = ChampionAccumulatorState.count(input); remaining > 0; remaining--)
+                bucket.banCount.put(input.readInt(), input.readInt());
+            readOrder(input, bucket.playerOrder);
+            readOrder(input, bucket.matchupOrder);
+            readRows(input, bucket.pickWin, RawBucket::readPair);
+            readRows(input, bucket.metrics, data -> readDoubles(data, METRIC_VALUE_SIZE));
+            readRows(input, bucket.powerCurve, RawBucket::readPair);
+            readRows(input, bucket.matchups, data -> readDoubles(data, MATCHUP_VALUE_SIZE));
+            readRows(input, bucket.synergies, data -> readDoubles(data, MATCHUP_VALUE_SIZE));
+            readArena(input, bucket.arenaSynergies, RawBucket::readPair);
+            readArena(input, bucket.arenaSubteams, RawBucket::readPair);
+            readArena(input, bucket.arenaSubteamIds, RawBucket::readPair);
+            readArena(input, bucket.arenaPlacements, DataInputStream::readInt);
+            return bucket;
+        }
+
+        private static void writeOrder(DataOutputStream output, Long2IntOpenHashMap order) throws IOException {
+            output.writeInt(order.size());
+            for (Long2IntMap.Entry entry : order.long2IntEntrySet()) {
+                output.writeLong(entry.getLongKey());
+                output.writeInt(entry.getIntValue());
+            }
+        }
+
+        private static void readOrder(DataInputStream input, Long2IntOpenHashMap order) throws IOException {
+            for (int remaining = ChampionAccumulatorState.count(input); remaining > 0; remaining--)
+                order.put(input.readLong(), input.readInt());
+        }
+
+        private static <T> void writeRows(DataOutputStream output, Long2ObjectOpenHashMap<T> rows,
+                ChampionAccumulatorState.ValueWriter<T> writer) throws IOException {
+            output.writeInt(rows.size());
+            for (Long2ObjectMap.Entry<T> entry : rows.long2ObjectEntrySet()) {
+                output.writeLong(entry.getLongKey());
+                writer.write(output, entry.getValue());
+            }
+        }
+
+        private static <T> void readRows(DataInputStream input, Long2ObjectOpenHashMap<T> rows,
+                ChampionAccumulatorState.Reader<T> reader) throws IOException {
+            for (int remaining = ChampionAccumulatorState.count(input); remaining > 0; remaining--)
+                rows.put(input.readLong(), reader.read(input));
+        }
+
+        private static <T> void writeArena(DataOutputStream output, Map<Integer, Map<String, T>> rows,
+                ChampionAccumulatorState.ValueWriter<T> writer) throws IOException {
+            output.writeInt(rows.size());
+            for (Map.Entry<Integer, Map<String, T>> champion : rows.entrySet()) {
+                output.writeInt(champion.getKey());
+                output.writeInt(champion.getValue().size());
+                for (Map.Entry<String, T> row : champion.getValue().entrySet()) {
+                    output.writeUTF(row.getKey());
+                    writer.write(output, row.getValue());
+                }
+            }
+        }
+
+        private static <T> void readArena(DataInputStream input, Map<Integer, Map<String, T>> rows,
+                ChampionAccumulatorState.Reader<T> reader) throws IOException {
+            for (int champions = ChampionAccumulatorState.count(input); champions > 0; champions--) {
+                int champion = input.readInt();
+                Map<String, T> values = new HashMap<>();
+                for (int count = ChampionAccumulatorState.count(input); count > 0; count--)
+                    values.put(input.readUTF(), reader.read(input));
+                rows.put(champion, values);
+            }
+        }
+
+        private static void writeInts(DataOutputStream output, int[] values) throws IOException {
+            for (int value : values)
+                output.writeInt(value);
+        }
+
+        private static int[] readPair(DataInputStream input) throws IOException {
+            return new int[]{input.readInt(), input.readInt()};
+        }
+
+        private static void writeDoubles(DataOutputStream output, double[] values) throws IOException {
+            for (double value : values)
+                output.writeDouble(value);
+        }
+
+        private static double[] readDoubles(DataInputStream input, int size) throws IOException {
+            double[] values = new double[size];
+            for (int index = 0; index < size; index++)
+                values[index] = input.readDouble();
+            return values;
         }
 
         private void merge(RawBucket source) {
@@ -1278,18 +1416,9 @@ public final class ChampionAnalyzer {
             banGames = 0;
         }
 
-        private int valueCount() {
-            int values = banCount.size() + pickWin.size() + metrics.size() + powerCurve.size()
-                + matchups.size() + synergies.size();
-            for (Map<String, int[]> counts : arenaSynergies.values()) values += counts.size();
-            for (Map<String, int[]> counts : arenaSubteams.values()) values += counts.size();
-            for (Map<String, int[]> counts : arenaSubteamIds.values()) values += counts.size();
-            for (Map<String, Integer> counts : arenaPlacements.values()) values += counts.size();
-            return values;
-        }
     }
 
-    public record MatrixResult(int filters, int emptyFilters, int persistedChampions) {}
+    public record MatrixResult(int filters, int emptyFilters, int persistedChampions, boolean buildsSucceeded) {}
 
     private static final class EventCounter {
         int kills;

@@ -2,6 +2,7 @@ package com.safjnest.lol.service;
 
 import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 
@@ -20,21 +21,31 @@ public final class ProfileRecordAnalyzer {
     private ProfileRecordAnalyzer() {}
 
     public static Accumulator accumulator(String puuid, Filter filter) {
-        return new Accumulator(puuid, filter);
+        return accumulator(puuid, filter, List.of());
+    }
+
+    static Accumulator accumulator(String puuid, Filter filter, List<ProfileRecord> previous) {
+        return new Accumulator(puuid, filter, previous);
     }
 
     public static final class Accumulator {
         private final String puuid;
         private final String filterKey;
         private final EnumMap<RecordMetric, ProfileRecord> records = new EnumMap<>(RecordMetric.class);
+        private final EnumSet<RecordMetric> changed = EnumSet.noneOf(RecordMetric.class);
 
-        private Accumulator(String puuid, Filter filter) {
+        private Accumulator(String puuid, Filter filter, List<ProfileRecord> previous) {
             this.puuid = puuid;
             filterKey = filter.toSummonerKey();
+            for (ProfileRecord record : previous)
+                records.put(record.metric, record);
         }
 
         public void accept(Match match) {
-            Participant player = participant(match, puuid);
+            accept(match, participant(match, puuid));
+        }
+
+        void accept(Match match, Participant player) {
             if (player == null) return;
 
             add(match, player, RecordMetric.KILLS, player.kills, null, null);
@@ -56,8 +67,15 @@ public final class ProfileRecordAnalyzer {
 
         public List<ProfileRecord> finish() {
             long now = System.currentTimeMillis();
-            List<ProfileRecord> result = new ArrayList<>(records.values());
-            for (ProfileRecord record : result) record.lastUpdate = now;
+            for (RecordMetric metric : changed)
+                records.get(metric).lastUpdate = now;
+            return new ArrayList<>(records.values());
+        }
+
+        List<ProfileRecord> changedRecords() {
+            List<ProfileRecord> result = new ArrayList<>(changed.size());
+            for (RecordMetric metric : changed)
+                result.add(records.get(metric));
             return result;
         }
 
@@ -131,7 +149,10 @@ public final class ProfileRecordAnalyzer {
                 actorPuuid
             );
             ProfileRecord current = records.get(metric);
-            if (current == null || before(candidate, current)) records.put(metric, candidate);
+            if (current == null || before(candidate, current)) {
+                records.put(metric, candidate);
+                changed.add(metric);
+            }
         }
 
         private static boolean before(ProfileRecord candidate, ProfileRecord current) {

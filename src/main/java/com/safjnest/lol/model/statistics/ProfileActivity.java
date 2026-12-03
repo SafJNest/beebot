@@ -68,6 +68,47 @@ public record ProfileActivity(
         return new Accumulator(puuid, filter);
     }
 
+    public static String zone() {
+        return ACTIVITY_ZONE.getId();
+    }
+
+    public static Accumulator restore(String puuid, Filter filter, ProfileActivity state) {
+        if (state == null || state.coverage == null || state.heatmap == null || state.heatmap.cells == null
+                || state.heatmap.cells.size() != DAYS.size() * HOURS.size()
+                || state.queueActivity == null || state.recentSessions == null)
+            return null;
+
+        Accumulator accumulator = accumulator(puuid, filter);
+        for (int index = 0; index < state.heatmap.cells.size(); index++) {
+            HeatmapCell cell = state.heatmap.cells.get(index);
+            int day = index / HOURS.size();
+            int hour = index % HOURS.size();
+            if (cell == null || cell.day != day || cell.hour != hour)
+                return null;
+            accumulator.cells[day][hour].add(cell.games, cell.wins);
+            accumulator.days[day] = add(accumulator.days[day], cell.games, cell.wins);
+            accumulator.hours[hour] = add(accumulator.hours[hour], cell.games, cell.wins);
+        }
+        for (QueueActivity queue : state.queueActivity) {
+            if (queue == null || queue.queue == null)
+                return null;
+            accumulator.queues.put(queue.queue, add(null, queue.games, queue.wins));
+        }
+        if (!state.recentSessions.isEmpty()) {
+            Session latest = state.recentSessions.getFirst();
+            if (latest == null || latest.queues == null || latest.championIds == null)
+                return null;
+            accumulator.sessions.addAll(state.recentSessions.subList(1, state.recentSessions.size()).reversed());
+            accumulator.currentSession = new SessionAccumulator(latest);
+            accumulator.previousMatchEnd = latest.end;
+        } else if (state.coverage.games > 0) {
+            return null;
+        }
+        accumulator.oldestMatchAt = state.coverage.oldestMatchAt;
+        accumulator.newestMatchAt = state.coverage.newestMatchAt;
+        return accumulator;
+    }
+
     public static final class Accumulator {
         private final String puuid;
         private final Filter filter;
@@ -75,7 +116,7 @@ public record ProfileActivity(
         private final Bucket[] days = new Bucket[DAYS.size()];
         private final Bucket[] hours = new Bucket[HOURS.size()];
         private final Map<GameQueueType, Bucket> queues = new HashMap<>();
-        private final List<SessionAccumulator> sessions = new ArrayList<>();
+        private final List<Session> sessions = new ArrayList<>();
         private long oldestMatchAt;
         private long newestMatchAt;
         private long previousMatchEnd;
@@ -101,13 +142,14 @@ public record ProfileActivity(
             boolean win = player.win;
 
             cells[day][hour].add(win);
-            days[day] = add(days[day], win);
-            hours[hour] = add(hours[hour], win);
+            days[day] = add(days[day], 1, win ? 1 : 0);
+            hours[hour] = add(hours[hour], 1, win ? 1 : 0);
             if (match.queue != null) queues.computeIfAbsent(match.queue, ignored -> new Bucket()).add(win);
 
             if (currentSession == null || timeStart - previousMatchEnd > SESSION_GAP_MILLIS) {
+                if (currentSession != null)
+                    sessions.add(currentSession.toSession());
                 currentSession = new SessionAccumulator(timeStart);
-                sessions.add(currentSession);
             }
             currentSession.add(timeEnd, win, match.queue, player.champion);
             previousMatchEnd = Math.max(previousMatchEnd, timeEnd);
@@ -126,58 +168,61 @@ public record ProfileActivity(
                 totalWins += cell.wins;
             }
             for (int day = 0; day < DAYS.size(); day++) {
-            Bucket dayBucket = value(days[day]);
-            dailyActivity.add(new DayActivity(day, dayBucket.games, dayBucket.wins, dayBucket.losses(),
-                share(dayBucket.games, totalGames), dayBucket.winrate()));
-            for (int hour = 0; hour < HOURS.size(); hour++) {
-                Bucket cell = cells[day][hour];
-                heatmapCells.add(new HeatmapCell(day, hour, cell.games, cell.wins, cell.losses(), cell.winrate()));
+                Bucket dayBucket = value(days[day]);
+                dailyActivity.add(new DayActivity(day, dayBucket.games, dayBucket.wins, dayBucket.losses(),
+                    share(dayBucket.games, totalGames), dayBucket.winrate()));
+                for (int hour = 0; hour < HOURS.size(); hour++) {
+                    Bucket cell = cells[day][hour];
+                    heatmapCells.add(new HeatmapCell(day, hour, cell.games, cell.wins, cell.losses(), cell.winrate()));
+                }
             }
-        }
-        for (int hour = 0; hour < HOURS.size(); hour++) {
-            Bucket hourBucket = value(hours[hour]);
-            hourlyTrend.add(new HourActivity(hour, hourBucket.games, hourBucket.wins, hourBucket.losses(),
-                share(hourBucket.games, totalGames), hourBucket.winrate()));
-        }
+            for (int hour = 0; hour < HOURS.size(); hour++) {
+                Bucket hourBucket = value(hours[hour]);
+                hourlyTrend.add(new HourActivity(hour, hourBucket.games, hourBucket.wins, hourBucket.losses(),
+                    share(hourBucket.games, totalGames), hourBucket.winrate()));
+            }
 
-        List<TimeWindow> bestTimeWindows = bestTimeWindows(cells);
-        List<QueueActivity> queueActivity = queueActivity(queues, totalGames);
-        List<Session> recentSessions = sessions(sessions);
-        DayActivity mostActiveDay = mostActiveDay(dailyActivity);
-        QueueActivity favoriteQueue = queueActivity.isEmpty() ? null : queueActivity.get(0);
-        TimeWindow bestWinrateSlot = bestTimeWindows.isEmpty() ? null : bestTimeWindows.get(0);
-        long rangeStart = filter != null && filter.timeStart() != 0 ? filter.timeStart() : oldestMatchAt;
-        long rangeEnd = filter != null && filter.timeEnd() != 0 ? filter.timeEnd() : newestMatchAt;
-        double rangeDays = rangeEnd > rangeStart ? (double) (rangeEnd - rangeStart) / DAY_MILLIS : 1;
-        double gamesPerDay = round(totalGames / Math.max(1, rangeDays));
-        long averageSessionDuration = averageSessionDuration(recentSessions);
-        long sessionDurationStdDev = sessionDurationStdDev(recentSessions, averageSessionDuration);
-        Summary summary = new Summary(
-            totalGames,
-            totalWins,
-            totalGames - totalWins,
-            winrate(totalWins, totalGames),
-            gamesPerDay,
-            mostActiveDay,
-            bestWinrateSlot,
-            favoriteQueue,
-            recentSessions.size(),
-            averageSessionDuration,
-            sessionDurationStdDev
-        );
+            List<TimeWindow> bestTimeWindows = bestTimeWindows(cells);
+            List<QueueActivity> queueActivity = queueActivity(queues, totalGames);
+            List<Session> recentSessions = new ArrayList<>(sessions.size() + 1);
+            if (currentSession != null)
+                recentSessions.add(currentSession.toSession());
+            recentSessions.addAll(sessions.reversed());
+            DayActivity mostActiveDay = mostActiveDay(dailyActivity);
+            QueueActivity favoriteQueue = queueActivity.isEmpty() ? null : queueActivity.getFirst();
+            TimeWindow bestWinrateSlot = bestTimeWindows.isEmpty() ? null : bestTimeWindows.getFirst();
+            long rangeStart = filter != null && filter.timeStart() != 0 ? filter.timeStart() : oldestMatchAt;
+            long rangeEnd = filter != null && filter.timeEnd() != 0 ? filter.timeEnd() : newestMatchAt;
+            double rangeDays = rangeEnd > rangeStart ? (double) (rangeEnd - rangeStart) / DAY_MILLIS : 1;
+            double gamesPerDay = round(totalGames / Math.max(1, rangeDays));
+            long averageSessionDuration = averageSessionDuration(recentSessions);
+            long sessionDurationStdDev = sessionDurationStdDev(recentSessions, averageSessionDuration);
+            Summary summary = new Summary(
+                totalGames,
+                totalWins,
+                totalGames - totalWins,
+                winrate(totalWins, totalGames),
+                gamesPerDay,
+                mostActiveDay,
+                bestWinrateSlot,
+                favoriteQueue,
+                recentSessions.size(),
+                averageSessionDuration,
+                sessionDurationStdDev
+            );
 
             return new ProfileActivity(
-            filter,
-            new Coverage(totalGames, oldestMatchAt, newestMatchAt, System.currentTimeMillis()),
-            summary,
-            new Heatmap(DAYS, HOURS, List.copyOf(heatmapCells)),
-            List.copyOf(bestTimeWindows),
-            List.copyOf(dailyActivity),
-            List.copyOf(hourlyTrend),
-            List.copyOf(queueActivity),
-            List.copyOf(recentSessions),
-            insights(mostActiveDay, bestWinrateSlot, favoriteQueue),
-            null
+                filter,
+                new Coverage(totalGames, oldestMatchAt, newestMatchAt, System.currentTimeMillis()),
+                summary,
+                new Heatmap(DAYS, HOURS, List.copyOf(heatmapCells)),
+                List.copyOf(bestTimeWindows),
+                List.copyOf(dailyActivity),
+                List.copyOf(hourlyTrend),
+                List.copyOf(queueActivity),
+                List.copyOf(recentSessions),
+                insights(mostActiveDay, bestWinrateSlot, favoriteQueue),
+                null
             );
         }
     }
@@ -185,6 +230,11 @@ public record ProfileActivity(
     public ProfileActivity withMetadata(ResponseMetadata value) {
         return new ProfileActivity(filter, coverage, summary, heatmap, bestTimeWindows, dailyActivity,
             hourlyTrend, queueActivity, recentSessions, insights, value);
+    }
+
+    public ProfileActivity withCalculatedAt(long calculatedAt) {
+        return new ProfileActivity(filter, new Coverage(coverage.games, coverage.oldestMatchAt, coverage.newestMatchAt, calculatedAt),
+            summary, heatmap, bestTimeWindows, dailyActivity, hourlyTrend, queueActivity, recentSessions, insights, metadata);
     }
 
     public record Coverage(
@@ -316,12 +366,6 @@ public record ProfileActivity(
         return result;
     }
 
-    private static List<Session> sessions(List<SessionAccumulator> values) {
-        List<Session> result = new ArrayList<>(values.size());
-        for (int index = values.size() - 1; index >= 0; index--) result.add(values.get(index).toSession());
-        return result;
-    }
-
     private static DayActivity mostActiveDay(List<DayActivity> values) {
         DayActivity result = null;
         for (DayActivity value : values) {
@@ -383,9 +427,9 @@ public record ProfileActivity(
         return result;
     }
 
-    private static Bucket add(Bucket value, boolean win) {
+    private static Bucket add(Bucket value, long games, long wins) {
         Bucket result = value != null ? value : new Bucket();
-        result.add(win);
+        result.add(games, wins);
         return result;
     }
 
@@ -426,8 +470,12 @@ public record ProfileActivity(
         private long wins;
 
         private void add(boolean win) {
-            games++;
-            if (win) wins++;
+            add(1, win ? 1 : 0);
+        }
+
+        private void add(long games, long wins) {
+            this.games += games;
+            this.wins += wins;
         }
 
         private long losses() {
@@ -450,6 +498,15 @@ public record ProfileActivity(
         private SessionAccumulator(long start) {
             this.start = start;
             this.end = start;
+        }
+
+        private SessionAccumulator(Session session) {
+            start = session.start;
+            end = session.end;
+            games = session.games;
+            wins = session.wins;
+            queues.addAll(session.queues);
+            championIds.addAll(session.championIds);
         }
 
         private void add(long matchEnd, boolean win, GameQueueType queue, int championId) {

@@ -1,5 +1,9 @@
 package com.safjnest.lol.queue.scheduler;
 
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -8,12 +12,18 @@ import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.safjnest.exception.Exception.Type;
+import com.safjnest.bot.Chronos;
+import com.safjnest.bot.Chronos.ChronoTask;
+import com.safjnest.config.Settings;
+import com.safjnest.database.nosql.AnalyticsRefresh.ProfileSection;
 import com.safjnest.lol.model.Filter;
 import com.safjnest.lol.arena.ArenaItemCatalog;
 import com.safjnest.lol.model.summoner.Summoner;
@@ -23,6 +33,7 @@ import com.safjnest.lol.queue.Router.Submission;
 import com.safjnest.lol.queue.job.Job;
 import com.safjnest.lol.queue.job.JobPriority;
 import com.safjnest.lol.service.ChampionService;
+import com.safjnest.lol.service.ChampionService.RefreshMode;
 import com.safjnest.lol.service.ProfileService;
 import com.safjnest.lol.service.ProfileRecordService;
 import com.safjnest.lol.utils.PatchUtils;
@@ -45,6 +56,7 @@ public final class ComputeScheduler extends AbstractScheduler<DatabaseWorkerType
 
     private static final CompletableFuture<Void> VOID = CompletableFuture.completedFuture(null);
     private static final CompletableFuture<Boolean> NOT_SCHEDULED = CompletableFuture.completedFuture(false);
+    private static ScheduledFuture<?> championRefreshTimer;
 
     private ComputeScheduler() {
         super("compute", "Compute request cancelled during shutdown");
@@ -95,10 +107,10 @@ public final class ComputeScheduler extends AbstractScheduler<DatabaseWorkerType
     ) {
         if (puuid == null || puuid.isBlank() || shard == null || filter == null) return NOT_SCHEDULED;
         Filter requestFilter = Filter.fromStateKey(filter.toStateKey());
-        String key = "profile-records:" + puuid + ":" + requestFilter.toSummonerKey();
+        String key = "profile-records:" + puuid + ":" + requestFilter.toSummonerKey() + (rebuild ? ":full" : "");
         String name = "profile records " + (rebuild ? "rebuild " : "") + "puuid=" + puuid;
         return submit(DatabaseWorkerType.PROFILE, JobPriority.NORMAL, key, name,
-            ignored -> generateProfileRecords(puuid, shard, requestFilter));
+            ignored -> generateProfileRecords(puuid, shard, requestFilter, rebuild));
     }
 
     public static CompletableFuture<Boolean> startProfileMatchups(
@@ -173,16 +185,78 @@ public final class ComputeScheduler extends AbstractScheduler<DatabaseWorkerType
     }
 
     public static CompletableFuture<Void> enqueueChampionDataRefresh() {
-        return enqueueChampionDataRefresh(new Filter().patch());
+        return enqueueChampionNightly(new Filter().patch()).future();
     }
 
     public static CompletableFuture<Void> enqueueChampionDataRefresh(String patch) {
-        String key = "champion-data-refresh:" + patch;
-        return submit(DatabaseWorkerType.CHAMPION, JobPriority.BACKGROUND, key,
-            "champion data refresh patch=" + patch, job -> {
-                CHAMPION_SERVICE.refresh(patch, job);
+        return rebuildChampions(Filter.championBuild(0, patch, null), RefreshMode.ALL).future();
+    }
+
+    private static Submission<Void> enqueueChampionNightly(String patch) {
+        return submitChampion("champion-data-refresh:" + patch, "champion data refresh patch=" + patch,
+            JobPriority.BACKGROUND, job -> {
+                CHAMPION_SERVICE.refresh(patch, false, job);
                 return null;
             });
+    }
+
+    public static Submission<Void> rebuildChampions(Filter scope, RefreshMode mode) {
+        Filter snapshot = mode == RefreshMode.STATS
+            ? Filter.championBuild(0, scope.patch(), scope.queue()) : ChampionService.dataFilter(scope);
+        String key = "champion-data-refresh:" + snapshot.patch() + ":full:" + mode.name() + ":" + snapshot.toKey();
+        return submitChampion(key, "champion " + mode.name() + " FULL patch=" + snapshot.patch(),
+            JobPriority.BACKGROUND, job -> {
+                CHAMPION_SERVICE.rebuild(snapshot, mode, job);
+                return null;
+            });
+    }
+
+    public static Submission<Boolean> rebuildProfile(String puuid, LeagueShard shard, ProfileSection section) {
+        String selection = section == null ? "all" : section.name();
+        QueueHandler.start();
+        return Router.global().submitTracked(ComputeScheduler.class, DatabaseWorkerType.PROFILE,
+            profileRefreshKey(puuid) + ":full:" + selection, "profile FULL " + selection + " puuid=" + puuid,
+            JobPriority.BACKGROUND, job -> {
+                job.phase("FULL_" + selection);
+                job.currentItem(selection);
+                try {
+                    if (!PROFILE_SERVICE.rebuildProfile(shard, puuid, section)) {
+                        job.missing(selection);
+                        return false;
+                    }
+                    ProfileService.invalidate(puuid, shard);
+                    job.done(selection);
+                    return true;
+                } catch (RuntimeException failure) {
+                    job.failed(selection);
+                    throw failure;
+                }
+            });
+    }
+
+    public static synchronized void startChampionRefresh(Settings.Runtime runtime) {
+        Settings.ChampionRefresh settings = runtime.championRefresh();
+        if (championRefreshTimer == null && settings.enabledIn(runtime.testing()))
+            scheduleChampionRefresh(LocalTime.parse(settings.time()), ZoneId.of(settings.zone()));
+    }
+
+    private static void scheduleChampionRefresh(LocalTime time, ZoneId zone) {
+        Instant now = Instant.now();
+        Instant next = Chronos.nextDailyRun(now, time, zone);
+        ChronoTask task = () -> {
+            synchronized (ComputeScheduler.class) {
+                if (championRefreshTimer == null)
+                    return;
+                scheduleChampionRefresh(time, zone);
+            }
+            try {
+                enqueueChampionDataRefresh();
+            } catch (RuntimeException failure) {
+                CHAMPION_LOG.warn("Could not enqueue nightly champion refresh", failure);
+            }
+        };
+        championRefreshTimer = task.schedule(Duration.between(now, next).toNanos(), TimeUnit.NANOSECONDS);
+        CHAMPION_LOG.info("Next nightly champion refresh at {}", next.atZone(zone));
     }
 
     public static CompletableFuture<ChampionService.MatrixRefreshResult> enqueueChampionStatsMatrix(
@@ -207,6 +281,12 @@ public final class ComputeScheduler extends AbstractScheduler<DatabaseWorkerType
     }
 
     public static void shutdown() {
+        synchronized (ComputeScheduler.class) {
+            if (championRefreshTimer != null) {
+                championRefreshTimer.cancel(false);
+                championRefreshTimer = null;
+            }
+        }
         INSTANCE.shutdownDispatcher();
     }
 
@@ -277,10 +357,10 @@ public final class ComputeScheduler extends AbstractScheduler<DatabaseWorkerType
         Filter requestFilter = Filter.fromStateKey(filter.toStateKey());
         String puuid = summoner.puuid();
         LeagueShard shard = summoner.region();
-        String key = "profile-statistics:" + puuid + ":" + requestFilter.toSummonerKey();
+        String key = "profile-statistics:" + puuid + ":" + requestFilter.toSummonerKey() + (rebuild ? ":full" : "");
         String name = "profile statistics " + (rebuild ? "rebuild " : "") + "puuid=" + puuid;
         return submit(DatabaseWorkerType.PROFILE, priority, key, name,
-            ignored -> generateProfileStatistics(puuid, shard, requestFilter));
+            ignored -> generateProfileStatistics(puuid, shard, requestFilter, rebuild));
     }
 
     private static CompletableFuture<Boolean> startProfileMatchups(
@@ -377,27 +457,35 @@ public final class ComputeScheduler extends AbstractScheduler<DatabaseWorkerType
     }
 
     private static <T> Submission<T> submitChampion(String key, String name, Function<Job<T>, T> work) {
-        synchronized (CHAMPION_FAILURES) {
-            ChampionFailure previous = CHAMPION_FAILURES.get(key);
-            if (previous != null) {
-                long retryIn = CHAMPION_RETRY_MS - (System.currentTimeMillis() - previous.at());
-                if (retryIn > 0)
-                    throw new com.safjnest.exception.Exception(Type.UNAVAILABLE, "champion_job_failed",
-                        "Champion job " + previous.pid() + " failed in " + previous.phase(), retryIn / 1_000D);
+        return submitChampion(key, name, JobPriority.NORMAL, work);
+    }
+
+    private static <T> Submission<T> submitChampion(String key, String name, JobPriority priority, Function<Job<T>, T> work) {
+        if (priority == JobPriority.NORMAL) {
+            synchronized (CHAMPION_FAILURES) {
+                ChampionFailure previous = CHAMPION_FAILURES.get(key);
+                if (previous != null) {
+                    long retryIn = CHAMPION_RETRY_MS - (System.currentTimeMillis() - previous.at());
+                    if (retryIn > 0)
+                        throw new com.safjnest.exception.Exception(Type.UNAVAILABLE, "champion_job_failed",
+                            "Champion job " + previous.pid() + " failed in " + previous.phase(), retryIn / 1_000D);
+                }
+                CHAMPION_FAILURES.remove(key);
             }
-            CHAMPION_FAILURES.remove(key);
         }
         QueueHandler.start();
         return Router.global().submitTracked(ComputeScheduler.class, DatabaseWorkerType.CHAMPION, key, name,
-            JobPriority.NORMAL, job -> {
+            priority, job -> {
                 long started = System.nanoTime();
                 job.phase("CHECK_AVAILABILITY");
                 job.currentItem(key);
                 CHAMPION_LOG.info("pid={} key={} outcome=STARTED", job.pid(), key);
                 try {
                     T result = work.apply(job);
-                    CHAMPION_LOG.info("pid={} key={} outcome=DONE elapsedMs={}",
-                        job.pid(), key, (System.nanoTime() - started) / 1_000_000);
+                    Map<String, String> items = job.items();
+                    String outcome = items.containsValue("FAILED") || items.containsValue("MISSING") ? "PARTIAL" : "DONE";
+                    CHAMPION_LOG.info("pid={} key={} outcome={} elapsedMs={}",
+                        job.pid(), key, outcome, (System.nanoTime() - started) / 1_000_000);
                     return result;
                 } catch (RuntimeException | Error failure) {
                     synchronized (CHAMPION_FAILURES) {
@@ -431,10 +519,11 @@ public final class ComputeScheduler extends AbstractScheduler<DatabaseWorkerType
     private static boolean generateProfileStatistics(
         String puuid,
         LeagueShard shard,
-        Filter filter
+        Filter filter,
+        boolean rebuild
     ) {
         try {
-            if (!PROFILE_SERVICE.generateStatistics(puuid, shard, filter)) {
+            if (!PROFILE_SERVICE.generateStatistics(puuid, shard, filter, rebuild)) {
                 BotLogger.error("Profile statistics refresh failed for summoner=" + puuid);
                 return false;
             }
@@ -448,9 +537,9 @@ public final class ComputeScheduler extends AbstractScheduler<DatabaseWorkerType
         }
     }
 
-    private static boolean generateProfileRecords(String puuid, LeagueShard shard, Filter filter) {
+    private static boolean generateProfileRecords(String puuid, LeagueShard shard, Filter filter, boolean rebuild) {
         try {
-            if (!PROFILE_RECORD_SERVICE.generate(puuid, shard, filter)) {
+            if (!PROFILE_RECORD_SERVICE.generate(puuid, shard, filter, rebuild)) {
                 BotLogger.error("Profile records refresh failed for summoner=" + puuid);
                 return false;
             }

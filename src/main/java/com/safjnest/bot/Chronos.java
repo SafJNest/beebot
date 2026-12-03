@@ -1,5 +1,9 @@
 package com.safjnest.bot;
 
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.ZoneId;
 import java.util.Calendar;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -85,6 +89,11 @@ public class Chronos {
         return executorService.scheduleWithFixedDelay(task, initialDelay, delay, unit);
     }
 
+    public static Instant nextDailyRun(Instant now, LocalTime time, ZoneId zone) {
+        LocalDate today = now.atZone(zone).toLocalDate();
+        Instant next = today.atTime(time).atZone(zone).toInstant();
+        return next.isAfter(now) ? next : today.plusDays(1).atTime(time).atZone(zone).toInstant();
+    }
 
     private static long computeInitialDelay(int hour, int minute, int second) {
         Calendar current = Calendar.getInstance();
