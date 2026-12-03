@@ -109,12 +109,67 @@ the optional fallback for instances without R2. See [R2 credentials](https://dev
 
 ## Champion refresh diagnostics
 
+The nightly champion refresh schedules itself at a local time independently
+of LP tracking. Set `runtime.championRefresh.time` and
+`runtime.championRefresh.zone` to choose the time and IANA zone. Set
+`runtime.championRefresh.enabled` to override the default. Without this block
+the job runs at 23:00 in the JVM time zone outside test mode. The example
+uses `Europe/Rome`. Each execution schedules the next local occurrence.
+
+The nightly job processes the current patch. The first run builds a FULL
+baseline. Later runs use the match journal and stored checkpoints on a
+transaction-capable MongoDB. Standalone MongoDB uses FULL.
+
+### Owner rebuilds
+
+```text
+!test regenerate champions 16.22
+!test regenerate champion 16.22 stats --queue TEAM_BUILDER_RANKED_SOLO
+!test regenerate champion 16.22 builds --queue TEAM_BUILDER_RANKED_SOLO --champion 145 --lane BOT --region EUW1 --rank EMERALD
+!test regenerate profile <puuid> activity
+```
+
+Champion rebuilds accept `stats`, `builds` or `all`. Omit the patch to use the
+current patch and omit the mode to use `all`. Statistics are rebuilt for the
+whole selected patch and queue so the regional and rank views derive from
+the same matrix. Region, rank, champion and lane narrow a build rebuild.
+Match history used in a rebuild must be present in MongoDB. A patch or an
+explicit queue with no source matches is marked `MISSING`.
+
+A profile rebuild takes a stored PUUID and optionally `statistics`,
+`activity`, `matchups`, `records` or `all`. It reads the canonical filter
+for the summoner's stored shard. Profile records from the mastery source
+use `!test regenerate mastery-records`.
+
+The commands return a PID. Use `/api/status` to see the phase and the outcome
+of each item. Champion rebuilds use the same worker as the nightly job.
+Identical pending FULL requests share a PID. A FULL has its own queue entry
+when a scheduled DELTA is already pending.
+
+### Validate a deployment
+
+- Apply the champion journal index with the separate index alignment script on the
+  selected database. It can create the index before the first journal
+  write.
+- Run a FULL for a patch with known coverage on staging. Record elapsed time,
+  heap used, match and timeline reads, and the size of the published documents.
+  Compare the champion page, tier list and profile with their existing output.
+- Run a DELTA over the same source, first without new matches and then after
+  a controlled acquisition. Compare the resulting analytics against a FULL
+  over the same final match set.
+- For a missing payload, follow the returned PID through a rebuild and verify
+  the endpoint becomes ready. Inspect `ChampionJob` and `ChampionInput` logs
+  for mode, phase and input counts.
+
+### API behavior
+
 The champion API and Discord `/champion` default to Ranked Solo/Duo on the
 current patch, across all ranks and regions. `rank` and `region` are `null` in
 the resolved filter for those defaults. In queues with positions, an omitted
-role uses the champion's most played role from the current champion indexables,
-when available. This role is part of the build key. The statistics scope is
-shared across roles. ARAM and Arena have no role filter.
+role uses the champion's most played role from the current patch's global
+Ranked Solo/Duo stats manifest, when available. This role is part of the build
+key. The statistics scope is shared across roles. ARAM and Arena have no role
+filter.
 Discord exposes `champion`, optional `role` and optional `queue`. The queue
 choices are Ranked Solo/Duo, Ranked Flex, Draft Pick, ARAM and Arena.
 Recommendations exclude regular Boots and Slightly Magical Footwear. Discord

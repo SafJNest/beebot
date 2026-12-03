@@ -38,6 +38,7 @@ public final class App {
         TwitchClient.init();
         SystemMetricsSampler.start();
         QueueHandler.start();
+        ComputeScheduler.startChampionRefresh(settings.runtime());
         LeaderboardService.warmupIndexAsync();
 
         bot = new Bot();

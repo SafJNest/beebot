@@ -98,7 +98,7 @@ public class Filter {
     public static Filter fromKey(String key) {
         String raw = FilterCodec.decode(key);
         String[] parts = FilterCodec.split(raw);
-        Filter filter = new Filter()
+        Filter filter = new Filter(false)
             .setChampion(ParseUtils.parseInt(parts[0]))
             .setLane(FilterCodec.decodeEnum(parts[1], LaneType.class))
             .setQueue(FilterCodec.decodeEnum(parts[2], GameQueueType.class))

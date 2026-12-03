@@ -1,8 +1,10 @@
 package com.safjnest.bot.commands.owner;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 
 import com.jagrosh.jdautilities.command.Command;
@@ -14,19 +16,22 @@ import com.safjnest.bot.model.guild.BlacklistData;
 import com.safjnest.bot.model.guild.ChannelData;
 import com.safjnest.bot.model.guild.alert.AlertData;
 import com.safjnest.bot.model.guild.alert.AlertKey;
+import com.safjnest.database.nosql.AnalyticsRefresh.ProfileSection;
 import com.safjnest.database.nosql.MongoDB;
 import com.safjnest.database.nosql.MongoMigration;
 import com.safjnest.lol.model.Filter;
 import com.safjnest.lol.model.match.MatchFacetQuery;
 import com.safjnest.lol.model.statistics.ProfileMatchups;
+import com.safjnest.lol.model.summoner.Summoner;
 import com.safjnest.lol.queue.QueueHandler;
+import com.safjnest.lol.queue.Router.Submission;
 import com.safjnest.lol.queue.job.JobPriority;
 import com.safjnest.lol.queue.scheduler.ComputeScheduler;
 import com.safjnest.lol.queue.scheduler.DatabaseWorkerType;
 import com.safjnest.lol.queue.scheduler.RiotScheduler;
 import com.safjnest.lol.queue.scheduler.SyncScheduler;
-import com.safjnest.lol.service.ChampionService;
 import com.safjnest.lol.service.AggregateService;
+import com.safjnest.lol.service.ChampionService.RefreshMode;
 import com.safjnest.lol.service.CompetitiveService;
 import com.safjnest.lol.service.FacetsService;
 import com.safjnest.lol.service.LeaderboardService;
@@ -35,6 +40,8 @@ import com.safjnest.lol.service.ProfileRecordService;
 import com.safjnest.lol.service.ProfileService;
 import com.safjnest.lol.service.SummonerService;
 import com.safjnest.lol.tracker.TrackerScheduler;
+import com.safjnest.lol.utils.GameQueueTypeUtils;
+import com.safjnest.lol.utils.LaneTypeUtils;
 import com.safjnest.lol.utils.LeagueShardUtils;
 import com.safjnest.lol.utils.MatchMemoryUtils;
 import com.safjnest.sound.SoundService;
@@ -50,6 +57,8 @@ import net.dv8tion.jda.api.entities.Member;
 import net.dv8tion.jda.api.entities.channel.middleman.GuildChannel;
 import no.stelar7.api.r4j.basic.constants.api.regions.LeagueShard;
 import no.stelar7.api.r4j.basic.constants.types.lol.GameQueueType;
+import no.stelar7.api.r4j.basic.constants.types.lol.LaneType;
+import no.stelar7.api.r4j.basic.constants.types.lol.TierType;
 import no.stelar7.api.r4j.pojo.lol.match.v5.LOLTimeline;
 import org.json.JSONObject;
 
@@ -93,7 +102,8 @@ public class Test extends Command {
                 + " | retrieveallgames <summoner> | retrieveallgamesfast <summoner> | getrank | getallrank | highstats"
                 + " | audit <" + String.join("|", AUDIT_OPERATIONS) + "> | migrate [" + String.join(" | ", MIGRATION_OPERATIONS)
                 + "] | regenerate aggregates [all|" + String.join("|", AggregateService.types())
-                + "] | regenerate champion [patch] | export-match-search | fix-timeline <puuid> | fix-timeline-patch <patch> [evolve] | test-matchups <puuid> <shard>"
+                + "] | regenerate champion [patch] [stats|builds|all] | regenerate profile <puuid> [section]"
+                + " | export-match-search | fix-timeline <puuid> | fix-timeline-patch <patch> [evolve] | test-matchups <puuid> <shard>"
                 + " | sound <operation> | generate apikey <name> | revoke apikey <name> | generate personalkey <name> | revoke personalkey <name> | cleanup auth");
             case "gc" -> {
                 System.gc();
@@ -308,19 +318,17 @@ public class Test extends Command {
     }
 
     private static void queueRegeneration(CommandEvent event, String[] arguments) {
-        String[] options = arguments.length < 2 ? new String[0] : arguments[1].trim().toLowerCase(Locale.ROOT).split("\\s+");
-        String operation = options.length == 0 ? "" : options[0];
+        String[] options = arguments.length < 2 ? new String[0] : arguments[1].trim().split("\\s+");
+        String operation = options.length == 0 ? "" : options[0].toLowerCase(Locale.ROOT);
         if ("champion".equals(operation) || "champions".equals(operation)) {
-            if (options.length > 2 || (options.length == 2 && !options[1].matches("\\d+\\.\\d+"))) {
-                event.reply("Usage: !test regenerate champion [patch], for example 16.20.");
-                return;
-            }
-            String patch = options.length == 2 ? options[1] : new Filter().patch();
-            ComputeScheduler.enqueueChampionDataRefresh(patch);
-            event.reply("Regeneration champions queued for patch=" + patch + ".");
+            queueChampionRebuild(event, options);
             return;
         }
-        String aggregateType = options.length < 2 ? "all" : options[1];
+        if ("profile".equals(operation)) {
+            queueProfileRebuild(event, options);
+            return;
+        }
+        String aggregateType = options.length < 2 ? "all" : options[1].toLowerCase(Locale.ROOT);
         if (!REGENERATION_OPERATIONS.contains(operation)) {
             event.reply("Usage: !test regenerate <" + String.join("|", REGENERATION_OPERATIONS) + ">.");
             return;
@@ -338,6 +346,85 @@ public class Test extends Command {
                 return null;
             });
         event.reply("Regeneration " + operation + " queued.");
+    }
+
+    private static void queueChampionRebuild(CommandEvent event, String[] options) {
+        int next = 1;
+        String patch = options.length > next && options[next].matches("\\d+\\.\\d+") ? options[next++] : new Filter().patch();
+        Filter filter = Filter.championBuild(0, patch, null);
+        RefreshMode mode;
+        try {
+            mode = options.length > next && !options[next].startsWith("--")
+                ? RefreshMode.valueOf(options[next++].toUpperCase(Locale.ROOT)) : RefreshMode.ALL;
+            applyChampionRebuildFilters(filter, options, next);
+            if (filter.queue() != null && !GameQueueTypeUtils.championBuildQueues().contains(filter.queue()))
+                throw new IllegalArgumentException("Unsupported champion queue");
+            if (mode != RefreshMode.STATS && filter.queue() != null && filter.lane() != null
+                    && !GameQueueTypeUtils.hasLane(filter.queue()))
+                throw new IllegalArgumentException("This queue has no lanes");
+        } catch (IllegalArgumentException failure) {
+            event.reply("Usage: !test regenerate champion [patch] [stats|builds|all]"
+                + " [--queue QUEUE] [--region SHARD] [--rank RANK] [--champion ID] [--lane LANE].");
+            return;
+        }
+
+        Submission<Void> job = ComputeScheduler.rebuildChampions(filter, mode);
+        event.reply("Regeneration champions queued for patch=" + patch + ". FULL " + mode.name().toLowerCase(Locale.ROOT)
+            + ", PID " + job.pid() + ".");
+    }
+
+    static void applyChampionRebuildFilters(Filter filter, String[] options, int start) {
+        if ((options.length - start) % 2 != 0)
+            throw new IllegalArgumentException("Missing filter value");
+
+        Set<String> used = new HashSet<>();
+        for (int index = start; index < options.length; index += 2) {
+            String name = options[index].toLowerCase(Locale.ROOT);
+            String value = options[index + 1].toUpperCase(Locale.ROOT);
+            if (!used.add(name))
+                throw new IllegalArgumentException("Duplicate champion rebuild filter");
+            switch (name) {
+                case "--queue" -> filter.setQueue(GameQueueType.valueOf(value));
+                case "--region" -> filter.setRegion(LeagueShard.valueOf(value));
+                case "--rank" -> filter.setRank(TierType.valueOf(value));
+                case "--champion" -> {
+                    int champion = Integer.parseInt(value);
+                    if (champion <= 0)
+                        throw new IllegalArgumentException("Champion ID must be positive");
+                    filter.setChampion(champion);
+                }
+                case "--lane" -> {
+                    LaneType lane = LaneType.valueOf(value);
+                    if (!LaneTypeUtils.playables().contains(lane))
+                        throw new IllegalArgumentException("Unsupported lane");
+                    filter.setLane(lane);
+                }
+                default -> throw new IllegalArgumentException("Unknown champion rebuild filter");
+            }
+        }
+    }
+
+    private static void queueProfileRebuild(CommandEvent event, String[] options) {
+        String usage = "Usage: !test regenerate profile <puuid> [statistics|activity|matchups|records|all].";
+        if (options.length < 2 || options.length > 3) {
+            event.reply(usage);
+            return;
+        }
+        ProfileSection section;
+        try {
+            section = options.length == 2 || "all".equalsIgnoreCase(options[2])
+                ? null : ProfileSection.valueOf(options[2].toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException failure) {
+            event.reply(usage);
+            return;
+        }
+        Summoner summoner = MongoDB.findSummoner(options[1], null);
+        if (summoner == null || summoner.region() == null) {
+            event.reply("Summoner not found in MongoDB.");
+            return;
+        }
+        Submission<Boolean> job = ComputeScheduler.rebuildProfile(summoner.puuid(), summoner.region(), section);
+        event.reply("Regeneration profile queued. FULL, PID " + job.pid() + ".");
     }
 
     private static void queueMigration(CommandEvent event, String[] arguments) {
@@ -626,7 +713,7 @@ public class Test extends Command {
                 job.phase("MATCHUPS");
                 if (matchesFound == 0) return "No matches found for this PUUID and shard.";
                 boolean generated = new ProfileService().generateMatchups(puuid, shard, filter);
-                ProfileMatchups matchups = generated ? MongoDB.findProfileMatchups(puuid, filter) : null;
+                ProfileMatchups matchups = generated ? MongoDB.findProfileMatchups(puuid, shard, filter) : null;
                 int championBuckets = matchups == null || matchups.champions() == null
                     ? 0 : matchups.champions().size();
                 return "Read " + matchesFound + " matches; champion buckets=" + championBuckets
@@ -646,7 +733,7 @@ public class Test extends Command {
                 long[] counts = new long[3];
                 event.reply("Match search export started: estimated total=" + total + ".");
                 MongoDB.forEachSearchMatch(match -> {
-                    int rows = MongoDB.insertFacets(match);
+                    int rows = MongoDB.upsertMatchIndex(match);
                     counts[0]++;
                     counts[1] += rows;
                     if (rows == 0) counts[2]++;
@@ -729,7 +816,7 @@ public class Test extends Command {
         ProfileService profileService = new ProfileService();
         int refreshed = 0;
         for (LeagueShard shard : LeagueShardUtils.getActives()) {
-            int result = profileService.refreshAll(shard, true);
+            int result = profileService.refreshAll(shard);
             if (result > 0) refreshed += result;
         }
         System.out.println("[Regenerate profiles] refreshed=" + refreshed);
@@ -757,13 +844,12 @@ public class Test extends Command {
     }
 
     private static void regenerateChampions() {
-        ComputeScheduler.enqueueChampionDataRefresh();
+        ComputeScheduler.enqueueChampionDataRefresh(new Filter().patch());
     }
 
     private static void regenerateIndexables() {
-        int champions = new ChampionService().refreshIndexables().size();
         int profiles = new ProfileService().refreshIndexables().size();
-        System.out.println("[Regenerate indexables] champions=" + champions + " profiles=" + profiles);
+        System.out.println("[Regenerate indexables] profiles=" + profiles);
     }
 
     private static void replyRankingStatus(CommandEvent event) {

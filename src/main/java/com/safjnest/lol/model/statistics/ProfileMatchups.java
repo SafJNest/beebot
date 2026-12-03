@@ -47,6 +47,30 @@ public record ProfileMatchups(
         return new Accumulator(filter);
     }
 
+    public static Accumulator restore(Filter filter, ProfileMatchups state) {
+        if (state == null || state.champions == null)
+            return null;
+
+        Accumulator accumulator = accumulator(filter);
+        for (Map<CanonicalQueue, Map<String, ProfileMatchupLeaf>> queues : state.champions.values()) {
+            if (queues == null)
+                return null;
+            for (Map<String, ProfileMatchupLeaf> positions : queues.values()) {
+                if (positions == null)
+                    return null;
+                for (ProfileMatchupLeaf leaf : positions.values()) {
+                    if (leaf == null || leaf.matchups == null || leaf.synergies == null)
+                        return null;
+                    accumulator.newestMatchStart = Math.max(accumulator.newestMatchStart, leaf.lastPlayedAt);
+                }
+            }
+        }
+        accumulator.champions.putAll(state.champions);
+        accumulator.oldestMatchAt = state.timeStart;
+        accumulator.newestMatchAt = state.timeEnd;
+        return accumulator;
+    }
+
     public boolean hasLeafMatchups() {
         return champions != null;
     }
@@ -94,6 +118,7 @@ public record ProfileMatchups(
         private final Map<Integer, Map<CanonicalQueue, Map<String, ProfileMatchupLeaf>>> champions = new LinkedHashMap<>();
         private long oldestMatchAt;
         private long newestMatchAt;
+        private long newestMatchStart;
 
         private Accumulator(Filter filter) {
             this.filter = filter;
@@ -157,6 +182,11 @@ public record ProfileMatchups(
             }
             oldestMatchAt = oldestMatchAt == 0 ? match.timeStart : Math.min(oldestMatchAt, match.timeStart);
             newestMatchAt = Math.max(newestMatchAt, match.timeEnd);
+            newestMatchStart = Math.max(newestMatchStart, match.timeStart);
+        }
+
+        public long newestMatchStart() {
+            return newestMatchStart;
         }
 
         public ProfileMatchups finish() {

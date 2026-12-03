@@ -8,6 +8,9 @@ import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectIterator;
 
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -42,6 +45,68 @@ final class SkillOrder {
 
     static SkillOrder arena() {
         return new SkillOrder((Long.SIZE - 1 - LEVEL_BITS) / SLOT_BITS);
+    }
+
+    void write(DataOutputStream output) throws IOException {
+        writeCounts(output, matches);
+        writeCounts(output, championLevelVotes);
+        output.writeInt(timingRows.size());
+        for (Long2IntMap.Entry entry : timingRows.long2IntEntrySet()) {
+            long key = entry.getLongKey();
+            output.writeLong(key);
+            int offset = entry.getIntValue();
+            for (int index = 0; index <= points(key); index++)
+                output.writeLong(timingTotals.getLong(offset + index));
+        }
+    }
+
+    void read(DataInputStream input) throws IOException {
+        readCounts(input, matches, false);
+        readCounts(input, championLevelVotes, true);
+        for (int remaining = ChampionAccumulatorState.count(input); remaining > 0; remaining--) {
+            long key = input.readLong();
+            int depth = validateKey(key);
+            if (timingRows.containsKey(key))
+                throw new IOException("Duplicate skill timing row");
+            timingRows.put(key, timingTotals.size());
+            for (int index = 0; index <= depth; index++) {
+                long total = input.readLong();
+                if (total < 0 || (index == 0 && (total == 0 || total > Integer.MAX_VALUE)))
+                    throw new IOException("Invalid skill timing total");
+                timingTotals.add(total);
+            }
+        }
+    }
+
+    private static void writeCounts(DataOutputStream output, Long2IntOpenHashMap counts) throws IOException {
+        output.writeInt(counts.size());
+        for (Long2IntMap.Entry entry : counts.long2IntEntrySet()) {
+            output.writeLong(entry.getLongKey());
+            output.writeInt(entry.getIntValue());
+        }
+    }
+
+    private void readCounts(DataInputStream input, Long2IntOpenHashMap counts, boolean levels) throws IOException {
+        for (int remaining = ChampionAccumulatorState.count(input); remaining > 0; remaining--) {
+            long key = input.readLong();
+            validateKey(levels ? key >>> LEVEL_BITS : key);
+            if (levels) {
+                int level = (int) (key & LEVEL_MASK);
+                if (level == 0)
+                    throw new IOException("Invalid skill level");
+                highestChampionLevel = Math.max(highestChampionLevel, level);
+            }
+            int count = ChampionAccumulatorState.count(input);
+            if (count == 0 || counts.put(key, count) != 0)
+                throw new IOException("Invalid skill count");
+        }
+    }
+
+    private int validateKey(long key) throws IOException {
+        int depth = points(key);
+        if (key <= START || depth > maxPoints || key >>> (depth * SLOT_BITS) != START)
+            throw new IOException("Invalid skill order");
+        return depth;
     }
 
     void accept(List<Integer> fallback, List<SkillUpgrade> upgrades) {

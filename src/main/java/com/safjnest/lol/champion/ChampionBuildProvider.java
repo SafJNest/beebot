@@ -4,14 +4,11 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Consumer;
 
 import org.bson.Document;
 
-import com.safjnest.database.nosql.MongoDB;
 import com.safjnest.database.nosql.MongoDB.ChampionRawMatch;
 import com.safjnest.lol.model.Filter;
-import com.safjnest.lol.queue.job.Job;
 import com.safjnest.lol.service.StaticDataService;
 import com.safjnest.lol.utils.ChampionBuildTimelineUtils;
 import com.safjnest.lol.utils.GameQueueTypeUtils;
@@ -27,19 +24,6 @@ public final class ChampionBuildProvider {
 
     public ChampionBuildProvider(Filter filter) {
         this.filter = filter;
-    }
-
-    public void forEachGame(Job<?> job, Consumer<ChampionBuildData.Game> consumer) {
-        MongoDB.forEachChampionRawMatchEventBatch(filter, true, job, raw -> {
-            if (!raw.usableTimeline())
-                return;
-            for (Document participant : participants(raw)) {
-                if (!matches(filter, raw, participant)) continue;
-                ChampionBuildData.Game game = parse(raw, participant);
-                if (game != null)
-                    consumer.accept(game);
-            }
-        });
     }
 
     public Map<Integer, Item> loadedItems() {

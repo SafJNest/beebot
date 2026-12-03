@@ -42,7 +42,7 @@ public final class FacetsService {
         Long count = RedisClient.get(RedisKey.SUMMONER_MATCH_FACET_COUNT.of(keyArguments), Long.class);
         if (count != null) return count;
 
-        count = MongoDB.countMatchFacets(puuid);
+        count = MongoDB.countMatchIndex(puuid);
         RedisClient.set(RedisKey.SUMMONER_MATCH_FACET_COUNT, count, keyArguments);
         return count;
     }

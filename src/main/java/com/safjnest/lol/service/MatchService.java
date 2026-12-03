@@ -95,13 +95,7 @@ public final class MatchService {
         Match saved = find(gameId, shard);
         return saved != null
             ? CompletableFuture.completedFuture(saved)
-            : QueueHandler.immediate(
-                SyncScheduler.class,
-                shard,
-                "match:" + gameId,
-                "match analysis id=" + gameId,
-                task -> fetchAndInsert(task, shard, gameId)
-            );
+            : queue(shard, gameId, JobPriority.IMMEDIATE);
     }
 
     public static Match get(String gameId, LeagueShard shard) {
@@ -251,11 +245,8 @@ public final class MatchService {
         if (rebuilt == null) {
             return false;
         }
-        if (!MongoDB.updateMatchSkillOrders(gameId, rebuilt.skillOrders())) {
-            return false;
-        }
         try {
-            return MongoDB.updateMatchEvents(gameId, rebuilt.events());
+            return MongoDB.replaceMatchTimeline(gameId, rebuilt.skillOrders(), rebuilt.events());
         } finally {
             invalidate(gameId, shard);
         }
@@ -275,22 +266,25 @@ public final class MatchService {
     public static ApiResult<Match> getDetail(String gameId, LeagueShard shard) {
         Match match = find(gameId, shard);
         if (match != null) return ApiResult.ready(match);
-        queue(shard, gameId);
+        queue(shard, gameId, JobPriority.BACKGROUND);
         return ApiResult.pending();
     }
 
-    public static void queue(LeagueShard shard, String gameId) {
-        if (!valid(gameId, shard)) return;
-        QueueHandler.background(SyncScheduler.class, shard, "match:" + gameId,
-            "match fetch id=" + gameId, task -> fetchAndInsert(task, shard, gameId));
+    public static CompletableFuture<Match> queue(LeagueShard shard, String gameId, JobPriority priority) {
+        if (!valid(gameId, shard))
+            return CompletableFuture.completedFuture(null);
+        return QueueHandler.submit(SyncScheduler.class, shard, "match:" + gameId,
+            "match fetch id=" + gameId, priority, task -> fetchAndInsert(task, shard, gameId));
     }
 
     public static void queueMatchHistory(String puuid, LeagueShard shard, boolean all) {
-        if (!valid(puuid, shard)) return;
+        if (!valid(puuid, shard))
+            return;
         String key = "match-history:" + shard.name() + ':' + puuid + ':' + (all ? "all" : "recent");
         QueueHandler.background(SyncScheduler.class, shard, key, key, task -> {
-            var summoner = SummonerService.getRiotSummoner(puuid, shard, task.priority());
-            if (summoner == null) throw new IllegalStateException("Summoner unavailable: " + puuid);
+            no.stelar7.api.r4j.pojo.lol.summoner.Summoner summoner = SummonerService.getRiotSummoner(puuid, shard, task.priority());
+            if (summoner == null)
+                throw new IllegalStateException("Summoner unavailable: " + puuid);
             importHistory(summoner, null, task.priority(), all);
             return null;
         });
@@ -564,7 +558,10 @@ public final class MatchService {
             ids.addAll(page);
             index += page.size();
         } while (all && page.size() == MATCH_LIST_BATCH_SIZE);
-        for (String id : ids) if (!MongoDB.hasMatch(id)) queue(MatchUtils.matchShard(id, shard), id);
+        for (String id : ids) {
+            if (!MongoDB.hasMatch(id))
+                queue(MatchUtils.matchShard(id, shard), id, JobPriority.BACKGROUND);
+        }
     }
 
     private static List<RankHistoryMatch> rankHistorySource(

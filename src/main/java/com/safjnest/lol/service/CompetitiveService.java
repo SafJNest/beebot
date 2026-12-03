@@ -27,13 +27,13 @@ public final class CompetitiveService {
     private CompetitiveService() {}
 
     static boolean updateFromRanks(String puuid, LeagueShard shard, Map<GameQueueType, Rank> ranks) {
-        return update(puuid, shard, ranks, MongoDB.findProfileStatistics(puuid, Filter.canonical()));
+        return update(puuid, shard, ranks, MongoDB.findProfileStatistics(puuid, shard, Filter.canonical()));
     }
 
     static boolean updateFromRank(String puuid, LeagueShard shard, GameQueueType queue, Rank rank) {
         if (puuid == null || puuid.isBlank() || shard == null || queue == null || rank == null) return false;
         GameQueueType canonicalQueue = GameQueueTypeUtils.canonicalQueue(queue);
-        ProfileStatistics statistics = MongoDB.findProfileStatistics(puuid, Filter.canonical());
+        ProfileStatistics statistics = MongoDB.findProfileStatistics(puuid, shard, Filter.canonical());
         CompetitiveEntry previous = MongoDB.findCompetitive(puuid, canonicalQueue);
         CompetitiveEntry next = entry(puuid, shard, Map.of(canonicalQueue, rank), statistics, canonicalQueue,
             System.currentTimeMillis());
@@ -45,10 +45,9 @@ public final class CompetitiveService {
         long[] counts = new long[3];
         Filter filter = Filter.canonical();
         MongoDB.forEachCompetitiveSummonerBatch(summoners -> {
-            List<String> puuids = new ArrayList<>(summoners.size());
-            for (Summoner summoner : summoners) puuids.add(summoner.puuid());
-            Map<String, ProfileStatistics> statisticsByPuuid = MongoDB.findProfileStatistics(puuids, filter);
-            Map<String, Map<GameQueueType, CompetitiveEntry>> existing = MongoDB.findCompetitive(puuids);
+            Map<String, LeagueShard> shardsByPuuid = summonerShards(summoners);
+            Map<String, ProfileStatistics> statisticsByPuuid = MongoDB.findProfileStatistics(shardsByPuuid, filter);
+            Map<String, Map<GameQueueType, CompetitiveEntry>> existing = MongoDB.findCompetitive(new ArrayList<>(shardsByPuuid.keySet()));
             for (Summoner summoner : summoners) {
                 counts[0]++;
                 ProfileStatistics statistics = statisticsByPuuid.get(summoner.puuid());
@@ -70,9 +69,7 @@ public final class CompetitiveService {
         long[] counts = new long[3];
         Filter filter = Filter.canonical();
         MongoDB.forEachCompetitiveSummonerBatch(summoners -> {
-            List<String> puuids = new ArrayList<>(summoners.size());
-            for (Summoner summoner : summoners) puuids.add(summoner.puuid());
-            Map<String, ProfileStatistics> statisticsByPuuid = MongoDB.findProfileStatistics(puuids, filter);
+            Map<String, ProfileStatistics> statisticsByPuuid = MongoDB.findProfileStatistics(summonerShards(summoners), filter);
             for (Summoner summoner : summoners) {
                 if (!hasRank(summoner.ranks())) continue;
                 counts[0]++;
@@ -90,6 +87,15 @@ public final class CompetitiveService {
     public record StatisticsBuild(long ranked, long scheduled, long completed) {}
 
     // ============================================================================
+
+    private static Map<String, LeagueShard> summonerShards(List<Summoner> summoners) {
+        Map<String, LeagueShard> shardsByPuuid = new LinkedHashMap<>();
+        for (Summoner summoner : summoners) {
+            LeagueShard shard = summoner.region();
+            shardsByPuuid.put(summoner.puuid(), shard == null ? LeagueShard.UNKNOWN : shard);
+        }
+        return shardsByPuuid;
+    }
 
     private static boolean update(
         String puuid,
@@ -189,9 +195,11 @@ public final class CompetitiveService {
     }
 
     static CompetitiveEntry merge(CompetitiveEntry previous, CompetitiveEntry next) {
-        if (next == null) return null;
-        LaneType primary = next.primary() == null && previous != null ? previous.primary() : next.primary();
-        Integer otpChampionId = next.otpChampionId() == null && previous != null ? previous.otpChampionId() : next.otpChampionId();
+        if (next == null || previous == null || previous.region() != next.region())
+            return next;
+
+        LaneType primary = next.primary() == null ? previous.primary() : next.primary();
+        Integer otpChampionId = next.otpChampionId() == null ? previous.otpChampionId() : next.otpChampionId();
         return new CompetitiveEntry(next.puuid(), next.region(), next.queue(), next.mmr(), next.score(), primary, otpChampionId, next.lastUpdate());
     }
 }

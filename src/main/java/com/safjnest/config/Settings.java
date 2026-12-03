@@ -1,6 +1,8 @@
 package com.safjnest.config;
 
 import java.nio.file.Path;
+import java.time.LocalTime;
+import java.time.ZoneId;
 import java.util.Objects;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -27,7 +29,27 @@ public record Settings(Runtime runtime, Api api, BotSettings bot, ServiceSetting
         return database.getDatabaseName();
     }
 
-    public record Runtime(boolean testing, String host, String bot) {}
+    public record Runtime(boolean testing, String host, String bot, ChampionRefresh championRefresh) {
+        public Runtime(boolean testing, String host, String bot) {
+            this(testing, host, bot, null);
+        }
+
+        public Runtime {
+            if (championRefresh == null)
+                championRefresh = new ChampionRefresh(null, null, null);
+        }
+    }
+
+    public record ChampionRefresh(Boolean enabled, String time, String zone) {
+        public ChampionRefresh {
+            time = time == null ? "23:00" : LocalTime.parse(time).toString();
+            zone = zone == null ? ZoneId.systemDefault().getId() : ZoneId.of(zone).getId();
+        }
+
+        public boolean enabledIn(boolean testing) {
+            return enabled == null ? !testing : enabled;
+        }
+    }
 
     public record Api(Integer port, String cdnUrl, Discord discord,
             @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) String lolBearerToken, Mcp mcp, boolean lolCloudflareCache) {
