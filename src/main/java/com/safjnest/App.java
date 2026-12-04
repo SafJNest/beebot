@@ -10,6 +10,7 @@ import com.safjnest.lol.queue.scheduler.ComputeScheduler;
 import com.safjnest.lol.queue.scheduler.RiotScheduler;
 import com.safjnest.lol.queue.scheduler.SyncScheduler;
 import com.safjnest.lol.service.LeaderboardService;
+import com.safjnest.lol.service.MatchService;
 import com.safjnest.spring.SpringServer;
 import com.safjnest.status.SystemMetricsSampler;
 import com.safjnest.status.log.BotLogger;
@@ -71,6 +72,7 @@ public final class App {
 
         if (bot != null) bot.distruzione_demoniaca();
 
+        MatchService.shutdownHistoryImports();
         QueueHandler.shutdown();
         SyncScheduler.shutdown();
         ComputeScheduler.shutdown();

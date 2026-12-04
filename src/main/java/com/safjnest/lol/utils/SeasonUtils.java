@@ -68,6 +68,16 @@ public final class SeasonUtils {
         return null;
     }
 
+    public static SeasonRange getPreviousSeasonRange(SeasonRange current) {
+        if (current == null) return null;
+        SeasonRange previous = null;
+        for (SeasonRange season : getSeasonRanges()) {
+            if (season.end() >= current.start()) continue;
+            if (previous == null || season.end() > previous.end()) previous = season;
+        }
+        return previous;
+    }
+
     public static SeasonRange getSeasonRange(long time) {
         if (time <= 0) return null;
         for (SeasonRange season : getSeasonRanges()) if (time >= season.start() && time <= season.end()) return season;

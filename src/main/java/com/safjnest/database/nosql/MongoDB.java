@@ -494,6 +494,21 @@ public final class MongoDB {
         return database().getCollection(MATCH_INDEX_COLLECTION).countDocuments(Filters.eq("puuid", puuid));
     }
 
+    public static Set<String> findIndexedMatchIds(String puuid, List<String> gameIds) {
+        Set<String> indexed = new HashSet<>();
+        if (gameIds.isEmpty()) return indexed;
+
+        MongoCollection<Document> index = database().getCollection(MATCH_INDEX_COLLECTION);
+        Bson projection = Projections.fields(Projections.include("gameId"), Projections.excludeId());
+        for (int start = 0; start < gameIds.size(); start += EXISTS_QUERY_BATCH_SIZE) {
+            int end = Math.min(gameIds.size(), start + EXISTS_QUERY_BATCH_SIZE);
+            Bson filter = Filters.and(Filters.eq("puuid", puuid), Filters.in("gameId", gameIds.subList(start, end)));
+            for (Document row : index.find(filter).projection(projection))
+                indexed.add(row.getString("gameId"));
+        }
+        return indexed;
+    }
+
     public static long estimatedMatchDocumentCount() {
         return matches().estimatedDocumentCount();
     }

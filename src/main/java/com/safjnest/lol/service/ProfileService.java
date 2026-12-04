@@ -45,7 +45,7 @@ public class ProfileService {
         return get(shard, puuid, Filter.canonical());
     }
 
-    public SummonerView getFresh(LeagueShard shard, String puuid) {
+    static SummonerView getFresh(LeagueShard shard, String puuid) {
         Summoner summoner = MongoDB.findSummoner(puuid, shard);
         if (summoner == null) return null;
 

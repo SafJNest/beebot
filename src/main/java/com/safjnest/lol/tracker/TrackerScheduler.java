@@ -4,6 +4,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.CancellationException;
+import java.util.function.Supplier;
 
 import com.safjnest.App;
 import com.safjnest.bot.Chronos.ChronoTask;
@@ -56,18 +57,22 @@ public final class TrackerScheduler {
     }
 
     public static void awaitTracking(Job<?> job) {
+        submitWhenTrackingIdle(() -> job.phase("WAITING_FOR_TRACKER"), () -> null);
+    }
+
+    public static <T> T submitWhenTrackingIdle(Runnable onPause, Supplier<T> submit) {
         while (true) {
             CompletableFuture<Void> current;
             synchronized (TrackerScheduler.class) {
                 current = tracking;
-                if (current == null || current.isDone()) return;
+                if (current == null || current.isDone()) return submit.get();
             }
-            job.phase("WAITING_FOR_TRACKER");
+            onPause.run();
             try {
                 current.get();
             } catch (InterruptedException exception) {
                 Thread.currentThread().interrupt();
-                throw new IllegalStateException("Rank entry import interrupted", exception);
+                throw new IllegalStateException("Interrupted while waiting for the tracker", exception);
             } catch (ExecutionException | CancellationException ignored) {
             }
         }

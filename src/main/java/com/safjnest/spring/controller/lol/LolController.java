@@ -26,10 +26,12 @@ import com.safjnest.lol.model.match.LiveGame;
 import com.safjnest.lol.model.match.Match;
 import com.safjnest.lol.model.match.MatchFacetQuery;
 import com.safjnest.lol.model.match.MatchFacets;
+import com.safjnest.lol.model.match.MatchHistoryStatus;
 import com.safjnest.lol.model.match.MatchPage;
 import com.safjnest.lol.model.match.MatchOrder;
 import com.safjnest.lol.model.match.RankHistory;
 import com.safjnest.lol.model.match.RankHistoryQuery;
+import com.safjnest.lol.model.summoner.ProfileRefreshResult;
 import com.safjnest.lol.model.summoner.SummonerView;
 import com.safjnest.lol.model.statistics.ProfileActivity;
 import com.safjnest.lol.model.statistics.ProfileMatchups;
@@ -49,7 +51,8 @@ import no.stelar7.api.r4j.basic.constants.types.lol.GameQueueType;
 @RequestMapping("/api/lol/{shard}")
 public class LolController {
 
-    static final int DEFAULT_MATCH_PAGE_SIZE = 20;
+    static final int DEFAULT_MATCH_PAGE_SIZE = MatchService.RECENT_MATCH_COUNT;
+    private static final String REFRESH_RETRY_AFTER = "2";
 
     private final ProfileService profileService;
     private final ProfileRecordService profileRecordService;
@@ -87,28 +90,23 @@ public class LolController {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Profile not found");
         }
 
-        CompletableFuture<Boolean> refresh = SummonerService.refreshProfileAsync(profilePuuid, shard);
+        CompletableFuture<ProfileRefreshResult> refresh = SummonerService.refreshProfileResultAsync(profilePuuid, shard);
         if (!refresh.isDone()) {
             return ResponseEntity.accepted().cacheControl(CacheControl.noStore())
-                .header(HttpHeaders.RETRY_AFTER, "2")
+                .header(HttpHeaders.RETRY_AFTER, REFRESH_RETRY_AFTER)
                 .body(new LolApiError(HttpStatus.ACCEPTED.value(), "profile_refresh_pending",
                     "Profile refresh is in progress", ResponseMetadata.pending(null, null)));
         }
 
         try {
-            if (Boolean.TRUE.equals(refresh.join())) {
-                SummonerView view = profileService.getFresh(shard, profilePuuid);
-                if (view != null) return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(view);
-            }
+            return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(refresh.join());
         } catch (CompletionException failure) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Profile refresh did not complete", failure);
         }
-
-        throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Profile refresh did not complete");
     }
 
     @PostMapping("/profile/{puuid}/history")
-    public ResponseEntity<Void> refreshHistory(
+    public ResponseEntity<MatchHistoryStatus> refreshHistory(
             @PathVariable("shard") String shardValue,
             @PathVariable("puuid") String puuid
     ) {
@@ -117,8 +115,25 @@ public class LolController {
         if (SummonerService.find(profilePuuid, shard) == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Profile not found");
         }
-        MatchService.queueMatchHistory(profilePuuid, shard, true);
-        return ResponseEntity.accepted().build();
+        return ResponseEntity.accepted().cacheControl(CacheControl.noStore())
+            .header(HttpHeaders.RETRY_AFTER, REFRESH_RETRY_AFTER)
+            .body(MatchService.queueMatchHistory(profilePuuid, shard));
+    }
+
+    @GetMapping("/profile/{puuid}/history")
+    public ResponseEntity<MatchHistoryStatus> historyStatus(
+            @PathVariable("shard") String shardValue,
+            @PathVariable("puuid") String puuid
+    ) {
+        LeagueShard shard = LolApiParameters.requiredShard(shardValue);
+        String profilePuuid = LolApiParameters.requiredText(puuid, "puuid");
+        MatchHistoryStatus status = MatchService.historyStatus(profilePuuid, shard);
+        if (status == null)
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Match history import not found");
+        if (status.state() == MatchHistoryStatus.State.DISCOVERING)
+            return ResponseEntity.accepted().cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.RETRY_AFTER, REFRESH_RETRY_AFTER).body(status);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(status);
     }
 
     @GetMapping("/profile/{puuid}/matches")
@@ -168,15 +183,7 @@ public class LolController {
             timeEnd,
             timeBoundsProvided
         );
-        return MatchService.getPage(profilePuuid, filter, pageOffset, pageLimit, order, facetQuery)
-            .thenApply(matchPage -> {
-                ResponseMetadata metadata = new ResponseMetadata(
-                    new ResponseMetadata.Pagination(null, null, matchPage.limit(), matchPage.offset(), matchPage.total(), null,
-                        matchPage.hasMore()),
-                    null, false, filter
-                );
-                return matchPage.withMetadata(metadata);
-            });
+        return MatchService.getPage(profilePuuid, filter, pageOffset, pageLimit, order, facetQuery);
     }
 
     @GetMapping("/profile/{puuid}/facets")

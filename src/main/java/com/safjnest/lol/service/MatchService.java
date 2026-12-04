@@ -2,13 +2,22 @@ package com.safjnest.lol.service;
 
 import static com.safjnest.utils.ValidationUtils.valid;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.safjnest.database.nosql.MongoDB;
@@ -17,9 +26,12 @@ import com.safjnest.database.redis.RedisKey;
 import com.safjnest.database.sql.QueryRecord;
 import com.safjnest.lol.model.ApiResult;
 import com.safjnest.lol.model.Filter;
+import com.safjnest.lol.model.ResponseMetadata;
 import com.safjnest.lol.model.match.Match;
 import com.safjnest.lol.model.match.MatchFacetQuery;
 import com.safjnest.lol.model.match.MatchFacets;
+import com.safjnest.lol.model.match.MatchHistoryStatus;
+import com.safjnest.lol.model.match.MatchHistoryStatus.State;
 import com.safjnest.lol.model.match.MatchOrder;
 import com.safjnest.lol.model.match.MatchPage;
 import com.safjnest.lol.model.match.Participant;
@@ -36,26 +48,37 @@ import com.safjnest.lol.queue.job.JobPriority;
 import com.safjnest.lol.queue.scheduler.RiotScheduler;
 import com.safjnest.lol.queue.scheduler.SyncScheduler;
 import com.safjnest.lol.tracker.Tracker;
+import com.safjnest.lol.tracker.TrackerScheduler;
 import com.safjnest.lol.utils.LeagueShardUtils;
 import com.safjnest.lol.utils.GameQueueTypeUtils;
 import com.safjnest.lol.utils.MatchUtils;
 import com.safjnest.lol.utils.RankProgressUtils;
 import com.safjnest.lol.utils.SeasonUtils;
 import com.safjnest.lol.utils.TierDivisionUtils;
+import com.safjnest.status.log.BotLogger;
 import com.safjnest.utils.JsonCodec;
 
+import no.stelar7.api.r4j.basic.calling.DataCallBuilder;
+import no.stelar7.api.r4j.basic.constants.api.URLEndpoint;
 import no.stelar7.api.r4j.basic.constants.api.regions.LeagueShard;
 import no.stelar7.api.r4j.basic.constants.api.regions.RegionShard;
 import no.stelar7.api.r4j.basic.constants.types.lol.GameQueueType;
 import no.stelar7.api.r4j.basic.constants.types.lol.MatchlistMatchType;
 import no.stelar7.api.r4j.basic.constants.types.lol.TierDivisionType;
-import no.stelar7.api.r4j.impl.lol.builders.matchv5.match.MatchListBuilder;
 import no.stelar7.api.r4j.pojo.lol.match.v5.LOLMatch;
 import no.stelar7.api.r4j.pojo.lol.match.v5.LOLTimeline;
 
 public final class MatchService {
 
     static final int MATCH_LIST_BATCH_SIZE = 100;
+    public static final int RECENT_MATCH_COUNT = 20;
+
+    private static final int HISTORY_RESULT_RETENTION_MINUTES = 10;
+    private static final long HISTORY_MIN_INTERVAL_MILLIS = 2_000;
+    private static final long HISTORY_RATE_LIMIT_MARGIN_MILLIS = 500;
+    private static final ExecutorService HISTORY_IMPORT_EXECUTOR = Executors.newSingleThreadExecutor(
+        Thread.ofVirtual().name("lol-history-import").factory());
+    private static final ConcurrentMap<HistoryKey, HistoryImport> HISTORY_IMPORTS = new ConcurrentHashMap<>();
 
     private static final Executor MATCH_READ_EXECUTOR = command -> Thread.ofVirtual()
         .name("lol-match-read")
@@ -64,6 +87,69 @@ public final class MatchService {
     private static final TypeReference<List<RankHistoryMatch>> RANK_HISTORY_TYPE = new TypeReference<>() {};
 
     private static final no.stelar7.api.r4j.impl.R4J RIOT_API = com.safjnest.lol.LeagueHandler.getRiotApi();
+    // Accessed only by the single history import worker, including across profile changes.
+    private static long lastHistoryRequestFinishedAt;
+
+    private record HistoryKey(String puuid, LeagueShard shard) {}
+
+    private enum ImportOutcome { IMPORTED, SKIPPED, FAILED }
+
+    private record MatchImport(Match match, ImportOutcome outcome) {}
+
+    private static final class HistoryImport {
+        private State state = State.DISCOVERING;
+        private Integer total;
+        private int imported;
+        private int skipped;
+        private int failed;
+        private boolean pausedForTracker;
+        private Long intervalMillis;
+        private double averageMatchMillis;
+
+        synchronized MatchHistoryStatus status() {
+            int processed = imported + skipped + failed;
+            Long etaSeconds = switch (state) {
+                case COMPLETED -> 0L;
+                case RUNNING -> pausedForTracker || intervalMillis == null ? null
+                    : (long) Math.ceil((total - processed) * (intervalMillis + averageMatchMillis) / 1000);
+                default -> null;
+            };
+            return new MatchHistoryStatus(state, total, processed, imported, skipped, failed, pausedForTracker,
+                intervalMillis, etaSeconds);
+        }
+
+        synchronized boolean finished() {
+            return state == State.COMPLETED || state == State.FAILED;
+        }
+
+        synchronized void start(int count) {
+            total = count;
+            state = State.RUNNING;
+        }
+
+        synchronized void record(ImportOutcome outcome, long elapsedMillis) {
+            int processed = imported + skipped + failed;
+            averageMatchMillis = (averageMatchMillis * processed + elapsedMillis) / (processed + 1);
+            switch (outcome) {
+                case IMPORTED -> imported++;
+                case SKIPPED -> skipped++;
+                case FAILED -> failed++;
+            }
+        }
+
+        synchronized void finish(State terminal) {
+            pausedForTracker = false;
+            state = terminal;
+        }
+
+        synchronized void interval(long millis) {
+            intervalMillis = millis;
+        }
+
+        synchronized void pause(boolean paused) {
+            pausedForTracker = paused;
+        }
+    }
 
     private MatchService() {
     }
@@ -163,14 +249,9 @@ public final class MatchService {
     public static CompletableFuture<Match> insertAsync(LOLMatch source, JobPriority priority) {
         if (source == null || source.getPlatform() == null) return CompletableFuture.completedFuture(null);
         String gameId = MatchUtils.fullGameId(source);
-        return switch (priority == null ? JobPriority.NORMAL : priority) {
-            case IMMEDIATE -> QueueHandler.immediate(SyncScheduler.class, source.getPlatform(), "match:" + gameId,
-                "match insert id=" + gameId, task -> insert(source, task.priority()));
-            case NORMAL -> QueueHandler.normal(SyncScheduler.class, source.getPlatform(), "match:" + gameId,
-                "match insert id=" + gameId, task -> insert(source, task.priority()));
-            case BACKGROUND -> QueueHandler.background(SyncScheduler.class, source.getPlatform(), "match:" + gameId,
-                "match insert id=" + gameId, task -> insert(source, task.priority()));
-        };
+        return QueueHandler.<MatchImport>submit(SyncScheduler.class, source.getPlatform(), "match:" + gameId,
+            "match insert id=" + gameId, priority == null ? JobPriority.NORMAL : priority,
+            task -> insertForImport(source, task.priority())).thenApply(MatchImport::match);
     }
 
     public static void upsertRankProgress(List<Match> matches, LeagueShard shard) {
@@ -273,28 +354,50 @@ public final class MatchService {
     public static CompletableFuture<Match> queue(LeagueShard shard, String gameId, JobPriority priority) {
         if (!valid(gameId, shard))
             return CompletableFuture.completedFuture(null);
-        return QueueHandler.submit(SyncScheduler.class, shard, "match:" + gameId,
-            "match fetch id=" + gameId, priority, task -> fetchAndInsert(task, shard, gameId));
+        return queueImport(shard, gameId, priority).thenApply(MatchImport::match);
     }
 
-    public static void queueMatchHistory(String puuid, LeagueShard shard, boolean all) {
-        if (!valid(puuid, shard))
-            return;
-        String key = "match-history:" + shard.name() + ':' + puuid + ':' + (all ? "all" : "recent");
-        QueueHandler.background(SyncScheduler.class, shard, key, key, task -> {
-            no.stelar7.api.r4j.pojo.lol.summoner.Summoner summoner = SummonerService.getRiotSummoner(puuid, shard, task.priority());
-            if (summoner == null)
-                throw new IllegalStateException("Summoner unavailable: " + puuid);
-            importHistory(summoner, null, task.priority(), all);
-            return null;
-        });
+    public static MatchHistoryStatus queueMatchHistory(String puuid, LeagueShard shard) {
+        HistoryKey scope = new HistoryKey(puuid, shard);
+        return HISTORY_IMPORTS.compute(scope, (key, current) ->
+            current == null || current.finished() ? startHistoryImport(key) : current).status();
+    }
+
+    public static MatchHistoryStatus historyStatus(String puuid, LeagueShard shard) {
+        HistoryImport history = HISTORY_IMPORTS.get(new HistoryKey(puuid, shard));
+        return history == null ? null : history.status();
+    }
+
+    public static void shutdownHistoryImports() {
+        HISTORY_IMPORT_EXECUTOR.shutdownNow();
     }
 
     public static void importHistory(
             no.stelar7.api.r4j.pojo.lol.summoner.Summoner summoner,
             GameQueueType queue,
             JobPriority priority) {
-        importHistory(summoner, queue, priority, true);
+        if (summoner == null || summoner.getPlatform() == null)
+            throw new IllegalArgumentException("Summoner unavailable");
+        List<String> ids = historyIds(summoner.getPUUID(), summoner.getPlatform(), queue, priority, null);
+        Set<String> existing = MongoDB.findExistingIds("match", ids);
+        for (String id : ids)
+            if (!existing.contains(id)) queue(MatchUtils.matchShard(id, summoner.getPlatform()), id, JobPriority.BACKGROUND);
+    }
+
+    static CompletableFuture<List<String>> refreshRecentIds(String puuid, LeagueShard shard) {
+        return fetchMatchlist(puuid, shard, null, 0, MATCH_LIST_BATCH_SIZE, 0, 0, null, JobPriority.IMMEDIATE)
+            .thenApply(ids -> List.copyOf(ids.subList(0, Math.min(RECENT_MATCH_COUNT, ids.size()))));
+    }
+
+    static CompletableFuture<Void> importRecentMatches(String puuid, List<String> ids, LeagueShard shard) {
+        List<CompletableFuture<Void>> imports = new ArrayList<>();
+        for (String id : missingMatchIds(puuid, ids)) {
+            imports.add(syncHistoryMatch(shard, id, JobPriority.IMMEDIATE).thenAccept(outcome -> {
+                if (outcome == ImportOutcome.FAILED)
+                    throw new IllegalStateException("Match import failed for " + id);
+            }));
+        }
+        return CompletableFuture.allOf(imports.toArray(CompletableFuture<?>[]::new));
     }
 
     public static CompletableFuture<MatchPage> getPage(
@@ -317,8 +420,18 @@ public final class MatchService {
             () -> FacetsService.get(puuid, facetQuery),
             MATCH_READ_EXECUTOR
         );
-        return page.thenCombine(facets, (stored, matchFacets) -> new MatchPage(
-            stored.matches(), limit, offset, matchFacets.total(), stored.hasMore(), matchFacets.facets(), null));
+        return page.thenCombine(facets, (stored, matchFacets) -> matchPage(stored, matchFacets, filter, limit, offset));
+    }
+
+    static MatchPage getFreshFirstPage(String puuid, LeagueShard shard) {
+        Filter filter = Filter.summoner(0, 0).setRegion(shard);
+        SeasonUtils.SeasonRange current = SeasonUtils.getCurrentSeasonRange();
+        SeasonUtils.SeasonRange previous = SeasonUtils.getPreviousSeasonRange(current);
+        MatchFacetQuery facetQuery = new MatchFacetQuery(shard, List.of(), List.of(), List.of(), List.of(),
+            0, 0, "all", MatchFacetQuery.seasonOptions(current, previous));
+        StoredPage page = findPage(puuid, filter, 0, RECENT_MATCH_COUNT, MatchOrder.DESC);
+        MatchFacets facets = MongoDB.searchFacets(puuid, facetQuery);
+        return matchPage(page, facets, filter, RECENT_MATCH_COUNT, 0);
     }
 
     public static RankHistory getRankHistory(String puuid, LeagueShard shard, RankHistoryQuery query) {
@@ -455,17 +568,8 @@ public final class MatchService {
         List<String> cached = RedisClient.get(cacheKey, MATCH_IDS_TYPE);
         if (cached != null) return CompletableFuture.completedFuture(cached);
 
-        String id = summoner.getPUUID() + ":" + requestKey + ":" + index;
-        return QueueHandler.submit(RiotScheduler.class, summoner.getPlatform(),
-            summoner.getPlatform().name() + ":match-list:" + id, "match list puuid=" + summoner.getPUUID(),
-            priority == null ? JobPriority.IMMEDIATE : priority, ignored -> {
-                MatchListBuilder builder = matchListBuilder(summoner, queue, index, requestedCount, startTime, type);
-                List<String> values = builder.get();
-                if (values == null) return List.of();
-                RedisClient.set(RedisKey.R4J_MATCH_LIST, values,
-                    summoner.getPlatform().name(), summoner.getPUUID(), requestKey, index);
-                return values;
-            });
+        return fetchMatchlist(summoner.getPUUID(), summoner.getPlatform(), queue, index, requestedCount, startTime, 0, type,
+            priority == null ? JobPriority.IMMEDIATE : priority);
     }
 
     public static List<String> getSeasonPuuids(LeagueShard shard, long seasonStart, long seasonEnd) {
@@ -524,44 +628,133 @@ public final class MatchService {
         }
     }
 
-    private static Match fetchAndInsert(Job<?> task, LeagueShard shard, String gameId) {
+    private static CompletableFuture<MatchImport> queueImport(LeagueShard shard, String gameId, JobPriority priority) {
+        return QueueHandler.submit(SyncScheduler.class, shard, "match:" + gameId,
+            "match fetch id=" + gameId, priority, task -> fetchAndInsert(task, shard, gameId));
+    }
+
+    private static MatchImport fetchAndInsert(Job<?> task, LeagueShard shard, String gameId) {
         task.phase("FETCH");
         task.trackItem(gameId);
         Match existing = find(gameId, shard);
         if (existing != null) {
             task.done(gameId);
-            return existing;
+            return new MatchImport(existing, ImportOutcome.SKIPPED);
         }
-        Match match = insert(fetchAsync(gameId, shard, task.priority()).join(), task.priority());
-        if (match != null) task.done(gameId);
-        else task.missing(gameId);
-        return match;
+        MatchImport result = insertForImport(fetchAsync(gameId, shard, task.priority()).join(), task.priority());
+        recordImport(task, gameId, result.outcome());
+        return result;
     }
 
-    private static void importHistory(no.stelar7.api.r4j.pojo.lol.summoner.Summoner summoner,
-            GameQueueType queue, JobPriority priority, boolean all) {
-        if (summoner == null || summoner.getPlatform() == null) throw new IllegalArgumentException("Summoner unavailable");
-        LeagueShard shard = summoner.getPlatform();
-        java.util.Set<String> ids = new java.util.LinkedHashSet<>();
+    private static MatchImport insertForImport(LOLMatch source, JobPriority priority) {
+        Match match = insert(source, priority);
+        if (match != null) return new MatchImport(match, ImportOutcome.IMPORTED);
+        if (source != null && MatchUtils.isRemake(source)) return new MatchImport(null, ImportOutcome.SKIPPED);
+        return new MatchImport(null, ImportOutcome.FAILED);
+    }
+
+    private static HistoryImport startHistoryImport(HistoryKey scope) {
+        HistoryImport history = new HistoryImport();
+        CompletableFuture.runAsync(() -> {
+            List<String> ids = historyIds(scope.puuid(), scope.shard(), null, JobPriority.BACKGROUND, history);
+            List<String> missing = missingMatchIds(scope.puuid(), ids);
+            history.start(missing.size());
+
+            for (String id : missing) {
+                LeagueShard matchShard = MatchUtils.matchShard(id, scope.shard());
+                runHistoryRequest(history, matchShard, () -> {
+                    long started = System.nanoTime();
+                    return syncHistoryMatch(matchShard, id, JobPriority.BACKGROUND).handle((result, failure) -> {
+                        history.record(failure == null ? result : ImportOutcome.FAILED,
+                            TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
+                        return null;
+                    });
+                }, URLEndpoint.V5_MATCH, URLEndpoint.V5_TIMELINE);
+            }
+        }, HISTORY_IMPORT_EXECUTOR).whenComplete((result, failure) -> {
+            if (failure != null)
+                BotLogger.error("Match history import failed for " + scope.shard() + " puuid=" + scope.puuid());
+            history.finish(failure == null ? State.COMPLETED : State.FAILED);
+            CompletableFuture.delayedExecutor(HISTORY_RESULT_RETENTION_MINUTES, TimeUnit.MINUTES)
+                .execute(() -> HISTORY_IMPORTS.remove(scope, history));
+        });
+        return history;
+    }
+
+    private static <T> T runHistoryRequest(HistoryImport history, LeagueShard shard,
+            Supplier<CompletableFuture<T>> submit, URLEndpoint... endpoints) {
+        long interval = Math.max(HISTORY_MIN_INTERVAL_MILLIS,
+            RiotScheduler.minimumRequestSpacing(shard, endpoints) + HISTORY_RATE_LIMIT_MARGIN_MILLIS);
+        history.interval(interval);
+        if (lastHistoryRequestFinishedAt != 0) {
+            long remainingWait = TimeUnit.MILLISECONDS.toNanos(interval) - (System.nanoTime() - lastHistoryRequestFinishedAt);
+            if (remainingWait > 0) {
+                try {
+                    Thread.sleep(Duration.ofNanos(remainingWait));
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("Match history import interrupted", exception);
+                }
+            }
+        }
+
+        CompletableFuture<T> request = TrackerScheduler.submitWhenTrackingIdle(() -> history.pause(true), () -> {
+            history.pause(false);
+            return submit.get();
+        });
+        try {
+            return request.join();
+        } finally {
+            lastHistoryRequestFinishedAt = System.nanoTime();
+        }
+    }
+
+    private static void recordImport(Job<?> task, String id, ImportOutcome outcome) {
+        switch (outcome) {
+            case IMPORTED -> task.done(id);
+            case SKIPPED -> task.missing(id);
+            case FAILED -> task.failed(id);
+        }
+    }
+
+    private static List<String> historyIds(String puuid, LeagueShard shard, GameQueueType queue, JobPriority priority,
+            HistoryImport history) {
+        Set<String> ids = new LinkedHashSet<>();
+        long endTime = TimeUnit.MILLISECONDS.toSeconds(System.currentTimeMillis());
         int index = 0;
         List<String> page;
         do {
             int offset = index;
-            String key = shard.name() + ":match-list:" + summoner.getPUUID() + ':'
-                + matchListRequestKey(queue, MATCH_LIST_BATCH_SIZE, 0, null) + ':' + offset;
-            page = QueueHandler.<List<String>>submit(RiotScheduler.class, shard, key, "match list puuid=" + summoner.getPUUID(),
-                priority, task -> {
-                    List<String> result = matchListBuilder(summoner, queue, offset, MATCH_LIST_BATCH_SIZE, 0, null).get();
-                    if (result == null) throw new IllegalStateException("Riot returned no match list");
-                    return result;
-                }).join();
+            Supplier<CompletableFuture<List<String>>> fetch = () ->
+                fetchMatchlist(puuid, shard, queue, offset, MATCH_LIST_BATCH_SIZE, 0, endTime, null, priority);
+            page = history == null ? fetch.get().join() : runHistoryRequest(history, shard, fetch, URLEndpoint.V5_MATCHLIST);
             ids.addAll(page);
             index += page.size();
-        } while (all && page.size() == MATCH_LIST_BATCH_SIZE);
-        for (String id : ids) {
-            if (!MongoDB.hasMatch(id))
-                queue(MatchUtils.matchShard(id, shard), id, JobPriority.BACKGROUND);
-        }
+        } while (page.size() == MATCH_LIST_BATCH_SIZE);
+        return List.copyOf(ids);
+    }
+
+    private static List<String> missingMatchIds(String puuid, List<String> ids) {
+        Set<String> existing = MongoDB.findExistingIds("match", ids);
+        Set<String> indexed = MongoDB.findIndexedMatchIds(puuid, List.copyOf(existing));
+        return ids.stream().filter(id -> !indexed.contains(id)).toList();
+    }
+
+    private static CompletableFuture<ImportOutcome> syncHistoryMatch(LeagueShard shard, String id, JobPriority priority) {
+        return queueImport(MatchUtils.matchShard(id, shard), id, priority).thenApplyAsync(result -> {
+            if (result.outcome() != ImportOutcome.SKIPPED || result.match() == null) return result.outcome();
+
+            // A previous attempt can have saved the match before its index rows were written.
+            MongoDB.upsertMatchIndex(result.match());
+            return ImportOutcome.IMPORTED;
+        }, MATCH_READ_EXECUTOR);
+    }
+
+    private static MatchPage matchPage(StoredPage stored, MatchFacets facets, Filter filter, int limit, int offset) {
+        ResponseMetadata metadata = new ResponseMetadata(
+            new ResponseMetadata.Pagination(null, null, limit, offset, facets.total(), null, stored.hasMore()),
+            null, false, filter);
+        return new MatchPage(stored.matches(), limit, offset, facets.total(), stored.hasMore(), facets.facets(), metadata);
     }
 
     private static List<RankHistoryMatch> rankHistorySource(
@@ -646,18 +839,36 @@ public final class MatchService {
         long timeEnd
     ) {}
 
-    private static MatchListBuilder matchListBuilder(
-            no.stelar7.api.r4j.pojo.lol.summoner.Summoner summoner,
+    private static CompletableFuture<List<String>> fetchMatchlist(
+            String puuid,
+            LeagueShard shard,
             GameQueueType queue,
             int index,
             int count,
             long startTime,
-            MatchlistMatchType type) {
-        MatchListBuilder builder = summoner.getLeagueGames().withBeginIndex(index);
-        if (count > 0) builder = builder.withCount(count);
-        if (startTime > 0) builder = builder.withStartTime(startTime);
-        if (type != null) builder = builder.withType(type);
-        return queue == null ? builder : builder.withQueue(queue);
+            long endTime,
+            MatchlistMatchType type,
+            JobPriority priority) {
+        String requestKey = matchListRequestKey(queue, count, startTime, type);
+        String key = shard.name() + ":match-list:" + puuid + ':' + requestKey + ':' + index;
+        if (endTime > 0) key += ":endTime=" + endTime;
+        return QueueHandler.submit(RiotScheduler.class, shard, key, "match list puuid=" + puuid, priority, ignored -> {
+            DataCallBuilder request = new DataCallBuilder().withEndpoint(URLEndpoint.V5_MATCHLIST)
+                .withPlatform(shard.toRegionShard()).withURLParameter("{PUUID}", puuid)
+                .withQueryParameter("start", Integer.toString(index)).withQueryParameter("count", Integer.toString(count));
+            if (queue != null) request.withQueryParameter("queue", queue.getValues()[0].toString());
+            if (startTime > 0) request.withQueryParameter("startTime", Long.toString(startTime));
+            if (endTime > 0) request.withQueryParameter("endTime", Long.toString(endTime));
+            if (type != null) request.withQueryParameter("type", type.getValue());
+
+            // MatchListBuilder turns Riot errors into an empty page, which would end an import early.
+            if (!(request.build() instanceof List<?> response))
+                throw new IllegalStateException("Riot returned no match list");
+            List<String> values = new ArrayList<>(response.size());
+            for (Object value : response) values.add((String) value);
+            if (endTime == 0) RedisClient.set(RedisKey.R4J_MATCH_LIST, values, shard.name(), puuid, requestKey, index);
+            return values;
+        });
     }
 
     private static LOLMatch getCachedR4JMatch(String gameId, LeagueShard shard) {

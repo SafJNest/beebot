@@ -2,7 +2,6 @@ package com.safjnest.spring.controller.lol;
 
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -181,7 +180,7 @@ public final class LolApiParameters {
 
         SeasonUtils.SeasonRange selected = switch (season) {
             case "current" -> SeasonUtils.getCurrentSeasonRange();
-            case "previous" -> previousSeason();
+            case "previous" -> SeasonUtils.getPreviousSeasonRange(SeasonUtils.getCurrentSeasonRange());
             default -> throw invalid("season", "must be current, previous or all");
         };
         if (selected == null) throw invalid("season", "is not available in the configured season data");
@@ -245,7 +244,7 @@ public final class LolApiParameters {
         long selectedStart = timeStart;
         long selectedEnd = timeEnd;
         SeasonUtils.SeasonRange current = SeasonUtils.getCurrentSeasonRange();
-        SeasonUtils.SeasonRange previous = previousSeason();
+        SeasonUtils.SeasonRange previous = SeasonUtils.getPreviousSeasonRange(current);
         if (selectedSeason != null) {
             switch (selectedSeason) {
                 case "current" -> {
@@ -266,13 +265,8 @@ public final class LolApiParameters {
             }
         }
 
-        List<MatchFacetQuery.Season> seasons = new ArrayList<>();
-        if (current != null)
-            seasons.add(new MatchFacetQuery.Season("current", current.year(), current.start(), current.end()));
-        if (previous != null)
-            seasons.add(new MatchFacetQuery.Season("previous", previous.year(), previous.start(), previous.end()));
         return new MatchFacetQuery(shard, List.copyOf(queues), List.copyOf(champions), List.copyOf(lanes),
-            List.copyOf(patches), selectedStart, selectedEnd, selectedSeason, seasons);
+            List.copyOf(patches), selectedStart, selectedEnd, selectedSeason, MatchFacetQuery.seasonOptions(current, previous));
     }
 
     public static Filter profileFilter(String queueValue, String patchValue, String seasonValue) {
@@ -435,17 +429,6 @@ public final class LolApiParameters {
     }
 
     // ============================================================================
-
-    private static SeasonUtils.SeasonRange previousSeason() {
-        SeasonUtils.SeasonRange current = SeasonUtils.getCurrentSeasonRange();
-        if (current == null) return null;
-        SeasonUtils.SeasonRange previous = null;
-        for (SeasonUtils.SeasonRange season : SeasonUtils.getSeasonRanges()) {
-            if (season.end() >= current.start()) continue;
-            if (previous == null || season.end() > previous.end()) previous = season;
-        }
-        return previous;
-    }
 
     private static void validateMatchupsPeriod(long start, long end) {
         if (start < 0) throw invalid("start", "must be greater than or equal to 0");
