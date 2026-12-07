@@ -23,8 +23,8 @@ import no.stelar7.api.r4j.pojo.lol.staticdata.champion.StaticChampion;
 public final class ChampionTierAnalyzer {
 
     private static final int MATCHUP_LIMIT = 3;
-    private static final double WINRATE_WEIGHT = 0.50;
-    private static final double PICKRATE_WEIGHT = 0.45;
+    private static final double WINRATE_WEIGHT = 0.90;
+    private static final double PICKRATE_WEIGHT = 0.05;
     private static final double BANRATE_WEIGHT = 0.05;
 
     private ChampionTierAnalyzer() {}
