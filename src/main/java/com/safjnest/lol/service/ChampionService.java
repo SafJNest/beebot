@@ -2,6 +2,8 @@ package com.safjnest.lol.service;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -399,8 +401,9 @@ public class ChampionService {
             LOG.info("[refresh build]: generating stats | queue " + (++queueIndex) + "/" + queues.size()
                 + " (" + GameQueueTypeUtils.prettyName(queue) + ")");
             job.phase("DISCOVER_BUILDS");
-            BuildDiscovery discovery = discoverBuilds(patch, queue, stored, forceFull);
-            boolean complete = refreshQueue(patch, queue, discovery.filters(), true, forceFull, job);
+            BuildDiscovery discovery = discoverBuilds(patch, queue, stored, forceFull, true);
+            boolean complete = refreshQueue(patch, queue, discovery.filters(), true, forceFull, job,
+                nightlyMatrixFilters(patch, queue));
             AnalyticsRefresh.Run run = discovery.run();
             if (complete && !Objects.equals(run.previous(), run.through()))
                 MongoAnalytics.saveChampionBuildDiscovery(discovery.scope(), run);
@@ -434,7 +437,7 @@ public class ChampionService {
                         .setRank(scope.rank()).setRankBehavior(scope.rankBehavior()).setLane(scope.lane());
                     builds = List.of(dataFilter(filter));
                 } else {
-                    BuildDiscovery discovery = discoverBuilds(patch, queue, stored, true);
+                    BuildDiscovery discovery = discoverBuilds(patch, queue, stored, true, false);
                     builds = discovery.filters().stream()
                         .filter(filter -> scope.region() == null || scope.region() == filter.region())
                         .filter(filter -> scope.rank() == null || scope.rank() == filter.rank())
@@ -452,6 +455,12 @@ public class ChampionService {
 
     private boolean refreshQueue(String patch, GameQueueType queue, List<Filter> builds,
             boolean stats, boolean forceFull, Job<?> job) {
+        return refreshQueue(patch, queue, builds, stats, forceFull, job,
+            stats ? matrixFilters(patch, queue) : List.of());
+    }
+
+    private boolean refreshQueue(String patch, GameQueueType queue, List<Filter> builds,
+            boolean stats, boolean forceFull, Job<?> job, List<Filter> combinations) {
         for (Filter filter : builds)
             job.trackItem(filter.toKey());
         int firstBatch = 0;
@@ -460,7 +469,6 @@ public class ChampionService {
             String key = ComputeScheduler.championStatsMatrixKey(patch, queue);
             job.trackItem(key);
             job.currentItem(key);
-            List<Filter> combinations = matrixFilters(patch, queue);
             firstBatch = Math.min(ChampionBuildRefresh.FILTER_BATCH_SIZE, builds.size());
             try {
                 complete = refreshStatisticsMatrix(combinations, builds.subList(0, firstBatch), forceFull, true, job)
@@ -531,19 +539,20 @@ public class ChampionService {
         return complete;
     }
 
-    private static BuildDiscovery discoverBuilds(String patch, GameQueueType queue, List<Filter> stored, boolean forceFull) {
+    private static BuildDiscovery discoverBuilds(String patch, GameQueueType queue, List<Filter> stored,
+            boolean forceFull, boolean globalAndRegionalOnly) {
         Filter source = Filter.championBuild(0, patch, queue);
         ChampionStatsScope scope = ChampionStatsScope.from(source);
         Map<String, Filter> filters = new LinkedHashMap<>();
         for (Filter filter : stored)
             if (filter.queue() == queue && patch.equals(filter.patch()))
-                addBuildFilter(filters, filter);
+                addDiscoveredBuildFilters(filters, filter, globalAndRegionalOnly);
 
         try (AnalyticsRefresh.Source input = AnalyticsRefresh.open()) {
             AnalyticsRefresh.Run run = MongoAnalytics.beginChampionBuildDiscovery(scope, input.position());
             if (forceFull || !run.resumable()) {
                 for (Filter filter : input.discoverChampionBuilds(source, null))
-                    addBuildFilter(filters, filter);
+                    addDiscoveredBuildFilters(filters, filter, globalAndRegionalOnly);
             } else {
                 // A correction can introduce a filter, while previously published filters remain in the plan.
                 AnalyticsRefresh.Window window = new AnalyticsRefresh.Window(run.previous().sequence(), run.through());
@@ -553,14 +562,43 @@ public class ChampionService {
                         break;
                     List<String> ids = changes.stream().map(AnalyticsRefresh.MatchChange::matchId).distinct().toList();
                     for (Filter filter : input.discoverChampionBuilds(source, ids))
-                        addBuildFilter(filters, filter);
+                        addDiscoveredBuildFilters(filters, filter, globalAndRegionalOnly);
                     if (changes.size() < ChampionBuildRefresh.DELTA_PAGE_SIZE)
                         break;
                     window = new AnalyticsRefresh.Window(changes.getLast().sequence(), window.through());
                 }
             }
-            return new BuildDiscovery(scope, run, new ArrayList<>(filters.values()));
+            List<Filter> discovered = globalAndRegionalOnly
+                ? orderGlobalAndRegionalBuilds(filters.values()) : new ArrayList<>(filters.values());
+            return new BuildDiscovery(scope, run, discovered);
         }
+    }
+
+    private static void addDiscoveredBuildFilters(Map<String, Filter> filters, Filter filter,
+            boolean globalAndRegionalOnly) {
+        if (!globalAndRegionalOnly) {
+            addBuildFilter(filters, filter);
+            return;
+        }
+
+        addBuildFilter(filters, nightlyBuildFilter(filter, null));
+        if (filter.region() != null)
+            addBuildFilter(filters, nightlyBuildFilter(filter, filter.region()));
+    }
+
+    private static Filter nightlyBuildFilter(Filter filter, LeagueShard region) {
+        return Filter.championBuild(filter.champion(), filter.patch(), filter.queue())
+            .setRegion(region)
+            .setLane(filter.lane());
+    }
+
+    private static List<Filter> orderGlobalAndRegionalBuilds(Collection<Filter> filters) {
+        return filters.stream()
+            .sorted(Comparator.comparing((Filter filter) -> filter.region() != null)
+                .thenComparing(filter -> filter.region() == null ? "" : filter.region().name())
+                .thenComparingInt(Filter::champion)
+                .thenComparing(filter -> filter.lane() == null ? "" : filter.lane().name()))
+            .toList();
     }
 
     private static void addBuildFilter(Map<String, Filter> filters, Filter filter) {
@@ -579,6 +617,15 @@ public class ChampionService {
         ranks.addAll(TierDivisionUtils.getHigherTiers(TierType.IRON));
         for (LeagueShard region : regions) for (TierType rank : ranks)
             filters.add(Filter.championBuild(0, patch, queue).setRank(rank).setRegion(region));
+        return filters;
+    }
+
+    private static List<Filter> nightlyMatrixFilters(String patch, GameQueueType queue) {
+        if (patch == null || patch.isBlank() || queue == null) return List.of();
+        List<Filter> filters = new ArrayList<>();
+        filters.add(Filter.championBuild(0, patch, queue).setRank(null).setRegion(null));
+        for (LeagueShard region : LeagueShardUtils.getActives())
+            filters.add(Filter.championBuild(0, patch, queue).setRank(null).setRegion(region));
         return filters;
     }
 

@@ -131,10 +131,13 @@ Each state part holds at most 1 MiB of compressed data. State includes every
 observed core, including rare cores that can qualify after a later delta.
 FULL and DELTA use the same build ranking and naming rules.
 
-The nightly job uses the journal to discover new build filters. It processes
-builds in batches of at most 12 filters and shares match and timeline reads
-with stats for the first batch of each queue where applicable. A delta with
-no eligible matches advances build checkpoints without rewriting payloads.
+The nightly job uses the journal to discover new champion/role combinations.
+For each it refreshes the global build (`rank=null`, `region=null`) before the
+per-region builds (`rank=null`). Rank-specific build publications remain stored
+but are not refreshed by this job. It processes builds in batches of at most
+12 filters and shares match and timeline reads with stats for the first batch
+of each queue where applicable. A delta with no eligible matches advances
+build checkpoints without rewriting payloads.
 
 The first FULL establishes the baseline from the existing matches.
 Corrections and missing or unreadable state trigger FULL using the affected

@@ -116,9 +116,13 @@ of LP tracking. Set `runtime.championRefresh.time` and
 the job runs at 23:00 in the JVM time zone outside test mode. The example
 uses `Europe/Rome`. Each execution schedules the next local occurrence.
 
-The nightly job processes the current patch. The first run builds a FULL
-baseline. Later runs use the match journal and stored checkpoints on a
-transaction-capable MongoDB. Standalone MongoDB uses FULL.
+The nightly job processes the current patch. For each queue it refreshes the
+global scope first (`rank=null`, `region=null`), then one scope per active
+region (`rank=null`). It does this for both builds and statistics; it does not
+refresh rank-specific scopes. The statistics refresh also invalidates the
+matching tier-list caches. The first run builds a FULL baseline. Later runs use
+the match journal and stored checkpoints on a transaction-capable MongoDB.
+Standalone MongoDB uses FULL.
 
 ### Owner rebuilds
 
@@ -130,9 +134,11 @@ transaction-capable MongoDB. Standalone MongoDB uses FULL.
 ```
 
 Champion rebuilds accept `stats`, `builds` or `all`. Omit the patch to use the
-current patch and omit the mode to use `all`. Statistics are rebuilt for the
-whole selected patch and queue so the regional and rank views derive from
-the same matrix. Region, rank, champion and lane narrow a build rebuild.
+current patch and omit the mode to use `all`. The unfiltered
+`!test regenerate champions [patch]` command runs the same FULL global and
+per-region, rank-free scopes as the nightly job. Scoped commands retain their
+existing behavior: statistics rebuild the full rank matrix for the selected
+queue, while region, rank, champion and lane can narrow a build rebuild.
 Match history used in a rebuild must be present in MongoDB. A patch or an
 explicit queue with no source matches is marked `MISSING`.
 
