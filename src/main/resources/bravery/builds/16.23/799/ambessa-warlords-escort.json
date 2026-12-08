@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "ambessa-warlords-escort",
+  "championId": 799,
+  "championKey": "Ambessa",
+  "patch": "16.23",
+  "name": "Warlord's Escort",
+  "description": "Support Ambessa who blinks onto the farthest carry with Public Execution while shields punch back.",
+  "synergy": "Public Execution blinks to the farthest champion in a line and suppresses then stuns them, which triggers Aftershock, and Repudiation's shield sets up Shield Bash. Drakehound's Step adds a dash after each ability, Eclipse and Sterak's add more shields, and Bloodsong's Spellblade adds damage after each ability. Energy means she never runs out of resources as a support.",
+  "primaryRole": "UTILITY",
+  "optionalRoles": [],
+  "startingItems": [3865, 2003, 2003],
+  "items": [3877, 3047, 6692, 3053, 3742, 3109],
+  "situationalItems": [6333, 3143, 3075],
+  "runes": {
+    "primaryTree": 8400,
+    "keystone": 8439,
+    "primaryRunes": [8401, 8429, 8451],
+    "secondaryTree": 8000,
+    "secondaryRunes": [9111, 9105],
+    "statShards": [5007, 5001, 5011]
+  },
+  "summonerSpells": [4, 14],
+  "skillOrder": ["Q", "W", "E"],
+  "firstLevels": ["Q", "W", "E"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["role-swap", "engage", "shield", "suppression"],
+  "ratings": {
+    "playability": 3,
+    "originality": 4,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

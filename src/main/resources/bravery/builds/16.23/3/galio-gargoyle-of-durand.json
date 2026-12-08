@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "galio-gargoyle-of-durand",
+  "championId": 3,
+  "championKey": "Galio",
+  "patch": "16.23",
+  "name": "Gargoyle of Durand",
+  "description": "Galio stacking only magic resist until mages simply bounce off him.",
+  "synergy": "Galio's passive Colossal Smash and Shield of Durand both scale with bonus magic resist, so every MR item adds damage and damage reduction at the same time. Kaenic Rookern, Force of Nature and Abyssal Mask pile MR and anti-mage effects, Hollow Radiance adds a burn aura and Spirit Visage boosts every heal. Shield of Durand is maxed first to make the taunt last longer and the passive hit harder.",
+  "primaryRole": "TOP",
+  "optionalRoles": ["MID"],
+  "startingItems": [1054, 2003],
+  "items": [3111, 6664, 2504, 4401, 8020, 3065],
+  "situationalItems": [6665, 3102, 3075, 3110],
+  "runes": {
+    "primaryTree": 8400,
+    "keystone": 8437,
+    "primaryRunes": [8446, 8444, 8242],
+    "secondaryTree": 8200,
+    "secondaryRunes": [8226, 8237],
+    "statShards": [5007, 5001, 5011]
+  },
+  "summonerSpells": [4, 12],
+  "skillOrder": ["W", "Q", "E"],
+  "firstLevels": ["Q", "W", "E"],
+  "evolutionOrder": null,
+  "roleOverrides": {
+    "MID": {
+      "startingItems": [1056, 2003, 2003],
+      "summonerSpells": [4, 14]
+    }
+  },
+  "tags": ["magic-resist", "anti-mage", "tank", "taunt"],
+  "ratings": {
+    "playability": 4,
+    "originality": 3,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "hecarim-cavalry-escort",
+  "championId": 120,
+  "championKey": "Hecarim",
+  "patch": "16.23",
+  "name": "Cavalry Escort",
+  "description": "Support Hecarim who converts the team's move speed items into his own damage and drags everyone along at a gallop.",
+  "synergy": "Warpath converts Hecarim's bonus move speed into AD, so movement items are also damage items, and Devastating Charge hits harder the further he runs. Solstice Sleigh grants speed to him and an ally after Onslaught of Shadows fears near allies, Bandlepipes gives team attack speed for the same crowd control, and Stormraider's Surge, Celerity and Waterwalking stack even more speed.",
+  "primaryRole": "UTILITY",
+  "optionalRoles": [],
+  "startingItems": [3865, 2003, 2003],
+  "items": [3876, 3009, 3742, 2524, 4401, 3109],
+  "situationalItems": [3143, 3075, 3050],
+  "runes": {
+    "primaryTree": 8200,
+    "keystone": 8230,
+    "primaryRunes": [8275, 8234, 8232],
+    "secondaryTree": 8400,
+    "secondaryRunes": [8463, 8242],
+    "statShards": [5007, 5010, 5011]
+  },
+  "summonerSpells": [4, 6],
+  "skillOrder": ["E", "Q", "W"],
+  "firstLevels": ["E", "Q", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["move-speed", "role-swap", "engage", "team-buff"],
+  "ratings": {
+    "playability": 3,
+    "originality": 4,
+    "trollFactor": 4
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

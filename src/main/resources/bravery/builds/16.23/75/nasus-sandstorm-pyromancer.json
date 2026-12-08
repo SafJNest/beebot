@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "id": "nasus-sandstorm-pyromancer",
+  "championId": 75,
+  "championKey": "Nasus",
+  "patch": "16.23",
+  "name": "Sandstorm Pyromancer",
+  "description": "AP Nasus that forgets about Siphoning Strike stacks and lives inside Spirit Fire: a permanent burning, slowing, armor-shredding zone.",
+  "synergy": "Spirit Fire deals magic damage on cast and over time while shredding armor, so every tick re-applies Liandry's burn, Blackfire Torch's Baleful Blaze and Rylai's slow. Fury of the Sands damages nearby enemies on its own, which keeps the burn items active during the ultimate without needing auto attacks. Blackfire Torch's mana fixes Nasus' mana problems when maxing E, and Wither stays as the anti-carry tool.",
+  "primaryRole": "MID",
+  "optionalRoles": ["TOP", "JUNGLE"],
+  "startingItems": [1056, 2003, 2003],
+  "items": [2503, 3020, 6653, 3116, 3089, 3135],
+  "situationalItems": [3157, 3118, 3102, 4629],
+  "runes": {
+    "primaryTree": 8200,
+    "keystone": 8992,
+    "primaryRunes": [8226, 8210, 8237],
+    "secondaryTree": 8300,
+    "secondaryRunes": [8304, 8347],
+    "statShards": [5007, 5008, 5011]
+  },
+  "summonerSpells": [4, 14],
+  "skillOrder": ["E", "W", "Q"],
+  "firstLevels": ["E", "Q", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {
+    "TOP": {
+      "startingItems": [1056, 2003, 2003],
+      "summonerSpells": [4, 12]
+    },
+    "JUNGLE": {
+      "startingItems": [1101, 2003],
+      "items": [1101, 2503, 3020, 6653, 3116, 3089],
+      "summonerSpells": [11, 4],
+      "notes": "Spirit Fire clears camps in an area; Scorchclaw adds burn to the opening of ganks."
+    }
+  },
+  "tags": ["ap", "zone-control", "burn", "slow", "mana-scaling", "anti-armor"],
+  "ratings": {
+    "playability": 3,
+    "originality": 4,
+    "trollFactor": 4
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [
+    {
+      "source": "Owner brief",
+      "note": "Concept requested by the Iodid owner; build reasoned and written internally."
+    }
+  ],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

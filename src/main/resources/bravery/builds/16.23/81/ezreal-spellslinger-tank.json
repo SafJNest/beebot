@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "ezreal-spellslinger-tank",
+  "championId": 81,
+  "championKey": "Ezreal",
+  "patch": "16.23",
+  "name": "Spellslinger Tank",
+  "description": "Tank Ezreal who keeps Rising Spell Force stacked and peppers the enemy with Mystic Shots from behind armor.",
+  "synergy": "Rising Spell Force gives attack speed for every ability hit, and Mystic Shot lowers all of Ezreal's cooldowns on hit, so ability haste and mana items keep him casting non-stop. Winter's Approach charges from the casting and turns his mana into a shield, Iceborn Gauntlet adds a slowing field after each spell and Frozen Heart plus Randuin's make him an annoying frontline marksman.",
+  "primaryRole": "BOT",
+  "optionalRoles": [],
+  "startingItems": [1055, 2003],
+  "items": [3119, 3158, 6662, 3110, 3143, 3161],
+  "situationalItems": [6665, 2504, 3742],
+  "runes": {
+    "primaryTree": 8000,
+    "keystone": 8010,
+    "primaryRunes": [9111, 9105, 8017],
+    "secondaryTree": 8400,
+    "secondaryRunes": [8473, 8242],
+    "statShards": [5007, 5001, 5011]
+  },
+  "summonerSpells": [4, 21],
+  "skillOrder": ["Q", "E", "W"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["tank", "ability-haste", "poke", "mana-scaling"],
+  "ratings": {
+    "playability": 4,
+    "originality": 3,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

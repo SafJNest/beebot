@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "akshan-double-tap",
+  "championId": 166,
+  "championKey": "Akshan",
+  "patch": "16.23",
+  "name": "Double Tap",
+  "description": "On-hit Akshan whose two-shot attacks apply on-hit effects twice.",
+  "synergy": "Dirty Fighting makes Akshan fire a second, weaker shot with each attack, and both shots apply on-hit effects, so Kraken Slayer, Blade of the Ruined King, Wit's End and Terminus proc twice as often. Guinsoo's Rageblade adds attack speed and its own on-hit stacks, Press the Attack lands quickly with the double shots, and Heroic Swing keeps him moving between them.",
+  "primaryRole": "MID",
+  "optionalRoles": [],
+  "startingItems": [1055, 2003],
+  "items": [3006, 6672, 3153, 3124, 3091, 3302],
+  "situationalItems": [3026, 6333, 3053],
+  "runes": {
+    "primaryTree": 8000,
+    "keystone": 8005,
+    "primaryRunes": [9111, 9104, 8017],
+    "secondaryTree": 8100,
+    "secondaryRunes": [8143, 8135],
+    "statShards": [5005, 5008, 5011]
+  },
+  "summonerSpells": [4, 14],
+  "skillOrder": ["Q", "E", "W"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["on-hit", "attack-speed", "duelist"],
+  "ratings": {
+    "playability": 4,
+    "originality": 3,
+    "trollFactor": 2
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

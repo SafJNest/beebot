@@ -23,7 +23,7 @@ public record BraveryBuild(
     @JsonInclude(JsonInclude.Include.NON_NULL) Troll troll
 ) {
 
-    public enum Source { STATISTICAL, RANDOM }
+    public enum Source { STATISTICAL, RANDOM, CURATED }
 
     public record Troll(String strategy, String name) {}
 

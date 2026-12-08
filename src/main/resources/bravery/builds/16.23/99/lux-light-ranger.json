@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "lux-light-ranger",
+  "championId": 99,
+  "championKey": "Lux",
+  "patch": "16.23",
+  "name": "Light Ranger",
+  "description": "Jungle Lux who clears camps with Lucent Singularity and steals objectives with Final Spark plus Smite.",
+  "synergy": "Lucent Singularity damages and slows every monster in a camp, Light Binding roots two targets on ganks and Final Spark's range plus Smite makes objective steals realistic. Electrocute triggers from bind plus singularity, Treasure Hunter rewards the takedowns, and Waterwalking keeps her fast in the river she contests.",
+  "primaryRole": "JUNGLE",
+  "optionalRoles": [],
+  "startingItems": [1101, 2003],
+  "items": [1101, 3020, 6655, 4628, 3089, 3135],
+  "situationalItems": [3157, 3102, 4645],
+  "runes": {
+    "primaryTree": 8100,
+    "keystone": 8112,
+    "primaryRunes": [8126, 8140, 8135],
+    "secondaryTree": 8200,
+    "secondaryRunes": [8234, 8232],
+    "statShards": [5007, 5008, 5011]
+  },
+  "summonerSpells": [11, 4],
+  "skillOrder": ["E", "Q", "W"],
+  "firstLevels": ["E", "Q", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["role-swap", "objective-steal", "ap", "poke"],
+  "ratings": {
+    "playability": 3,
+    "originality": 4,
+    "trollFactor": 4
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

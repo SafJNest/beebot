@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "karma-bulwark-bash",
+  "championId": 43,
+  "championKey": "Karma",
+  "patch": "16.23",
+  "name": "Bulwark Bash",
+  "description": "Karma who shields herself and allies over and over and punches with every new shield.",
+  "synergy": "Inspire and Mantra-Inspire shield Karma and allies frequently, and Shield Bash empowers the next attack after each new shield with damage scaling from bonus health and shield size. Dream Maker, Locket and Echoes of Helia multiply shield value, Warmog's and Hollow Radiance add the health Shield Bash scales with, and Focused Resolve's root triggers Aftershock.",
+  "primaryRole": "UTILITY",
+  "optionalRoles": [],
+  "startingItems": [3865, 2003, 2003],
+  "items": [3870, 3158, 3190, 6620, 3083, 6664],
+  "situationalItems": [3107, 3050, 6617],
+  "runes": {
+    "primaryTree": 8400,
+    "keystone": 8439,
+    "primaryRunes": [8401, 8473, 8453],
+    "secondaryTree": 8200,
+    "secondaryRunes": [8226, 8210],
+    "statShards": [5007, 5001, 5011]
+  },
+  "summonerSpells": [4, 3],
+  "skillOrder": ["E", "Q", "W"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["shield", "tank", "on-attack", "peel"],
+  "ratings": {
+    "playability": 4,
+    "originality": 3,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

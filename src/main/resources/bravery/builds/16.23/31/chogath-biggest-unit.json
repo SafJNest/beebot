@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "chogath-biggest-unit",
+  "championId": 31,
+  "championKey": "Chogath",
+  "patch": "16.23",
+  "name": "Biggest Unit",
+  "description": "Cho'Gath who stacks every health and size effect in the game until he blocks the whole lane.",
+  "synergy": "Feast permanently adds health and size, Heartsteel adds health per proc and grows with max health, and Protoplasm Harness grows him further when it triggers. Warmog's and Overgrowth multiply the health pool, Overlord's Bloodmail converts it into AD for his empowered attacks, and Feast's true damage scales with his own health. Rupture and Feral Scream still give him the crowd control to justify the size.",
+  "primaryRole": "TOP",
+  "optionalRoles": [],
+  "startingItems": [1054, 2003],
+  "items": [3047, 3084, 3083, 2525, 2501, 6665],
+  "situationalItems": [3075, 2504, 3065],
+  "runes": {
+    "primaryTree": 8400,
+    "keystone": 8437,
+    "primaryRunes": [8446, 8444, 8451],
+    "secondaryTree": 8300,
+    "secondaryRunes": [8345, 8347],
+    "statShards": [5007, 5001, 5011]
+  },
+  "summonerSpells": [4, 12],
+  "skillOrder": ["Q", "E", "W"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["health-stacking", "size", "tank", "meme"],
+  "ratings": {
+    "playability": 4,
+    "originality": 3,
+    "trollFactor": 5
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

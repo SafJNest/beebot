@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "taric-gem-knight-brawler",
+  "championId": 44,
+  "championKey": "Taric",
+  "patch": "16.23",
+  "name": "Gem Knight Brawler",
+  "description": "Jungle Taric who weaves spells and double attacks with Spellblade items.",
+  "synergy": "Bravado empowers Taric's next two attacks after every spell, making them fast and dealing bonus magic damage while reducing his cooldowns. Trinity Force adds a Spellblade proc to those same attacks, so every Starlight's Touch or Dazzle is followed by a burst of empowered hits, while Sunfire and Frozen Heart keep him tanky in the brawl. Press the Attack lands quickly from the double attacks, and Cosmic Radiance still saves the ganked lane.",
+  "primaryRole": "JUNGLE",
+  "optionalRoles": [],
+  "startingItems": [1103, 2003],
+  "items": [1103, 3078, 3047, 3068, 3742, 3110],
+  "situationalItems": [6665, 3143, 6664],
+  "runes": {
+    "primaryTree": 8000,
+    "keystone": 8005,
+    "primaryRunes": [9111, 9105, 8017],
+    "secondaryTree": 8400,
+    "secondaryRunes": [8429, 8451],
+    "statShards": [5007, 5001, 5011]
+  },
+  "summonerSpells": [11, 4],
+  "skillOrder": ["E", "Q", "W"],
+  "firstLevels": ["E", "Q", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["spellblade", "role-swap", "stun", "bruiser"],
+  "ratings": {
+    "playability": 3,
+    "originality": 4,
+    "trollFactor": 4
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

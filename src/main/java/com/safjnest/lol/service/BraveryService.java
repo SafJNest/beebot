@@ -19,6 +19,7 @@ import com.safjnest.exception.Exception;
 import com.safjnest.lol.champion.RuneSignature;
 import com.safjnest.lol.model.BraveryBuild;
 import com.safjnest.lol.model.BraveryBuild.Source;
+import com.safjnest.lol.service.BraveryCurated.CuratedBuild;
 import com.safjnest.lol.model.Build;
 import com.safjnest.lol.model.ChampionIndexable;
 import com.safjnest.lol.model.ChaosLevel;
@@ -28,7 +29,7 @@ import no.stelar7.api.r4j.basic.constants.types.lol.LaneType;
 
 public final class BraveryService {
 
-    public static final int ENGINE_VERSION = 5;
+    public static final int ENGINE_VERSION = 6;
     public static final long MAX_SEED = (1L << 53) - 1;
 
     private static final Logger LOG = LoggerFactory.getLogger(BraveryService.class);
@@ -42,6 +43,7 @@ public final class BraveryService {
     private static final int ANTI_SYNERGY_SLOTS = 3;
     private static final String THEME = "THEME";
     private static final String TRANSPLANT = "TRANSPLANT";
+    private static final String CURATED = "CURATED";
     private static final int MAX_SKILL_POINTS = 5;
 
     public record Options(Integer championId, LaneType role, ChaosLevel chaos, Long seed, String patch) {}
@@ -85,6 +87,8 @@ public final class BraveryService {
         Random random = new Random(seed);
         BraveryCatalog catalog = catalog(patch);
         Pick pick = chaos.usesSnapshot() ? pickPlayed(options, patch, random) : pickAny(options, catalog, random);
+        if (chaos == ChaosLevel.TROLL && options.role() == null)
+            pick = curatedRole(pick, patch, random);
 
         String key = BraveryBuild.key(patch, ENGINE_VERSION, chaos, pick.champion(), pick.role(), seed);
         BraveryBuild stored = findStored(key);
@@ -98,8 +102,9 @@ public final class BraveryService {
             case UNHINGED -> unhinged(pick, catalog, random);
             case TROLL -> troll(pick, patch, catalog, random);
         };
+        boolean curated = draft.troll() != null && CURATED.equals(draft.troll().strategy());
         boolean statistical = chaos.usesSnapshot() || draft.troll() != null && TRANSPLANT.equals(draft.troll().strategy());
-        Source source = statistical ? Source.STATISTICAL : Source.RANDOM;
+        Source source = curated ? Source.CURATED : statistical ? Source.STATISTICAL : Source.RANDOM;
         BraveryBuild build = assemble(seed, patch, chaos, pick, enforceRole(draft, pick, catalog, random), catalog, source);
 
         saveStored(build);
@@ -152,6 +157,14 @@ public final class BraveryService {
             options.championId() == null ? champion : options.championId(),
             options.role() == null ? role : options.role()
         );
+    }
+
+    private static Pick curatedRole(Pick pick, String patch, Random random) {
+        List<LaneType> roles = BraveryCurated.roles(patch, pick.champion());
+        if (roles.isEmpty())
+            return pick;
+
+        return new Pick(pick.champion(), draw(roles, random));
     }
 
     private List<Build> variants(Pick pick, String patch) {
@@ -302,6 +315,10 @@ public final class BraveryService {
     }
 
     private Draft troll(Pick pick, String patch, BraveryCatalog catalog, Random random) {
+        List<CuratedBuild> curated = BraveryCurated.forRole(patch, pick.champion(), pick.role());
+        if (!curated.isEmpty())
+            return curated(draw(curated, random));
+
         List<String> strategies = new ArrayList<>();
         if (!catalog.themeNames().isEmpty())
             strategies.add(THEME);
@@ -311,6 +328,13 @@ public final class BraveryService {
             case THEME -> theme(pick, catalog, random);
             default -> transplant(pick, patch, catalog, random);
         };
+    }
+
+    private static Draft curated(CuratedBuild build) {
+        List<Integer> evolutions = build.evolutionOrder() == null ? null : slots(build.evolutionOrder());
+
+        return new Draft(build.items(), build.items(), Set.of(), build.runes().signature(), build.summonerSpells(),
+            slots(build.skillOrder()), evolutions, new BraveryBuild.Troll(CURATED, build.name()));
     }
 
     private static Draft theme(Pick pick, BraveryCatalog catalog, Random random) {
@@ -564,6 +588,13 @@ public final class BraveryService {
         for (Integer slot : slots)
             keys.add(SKILL_KEYS.get(slot - 1));
         return keys;
+    }
+
+    private static List<Integer> slots(List<String> keys) {
+        List<Integer> slots = new ArrayList<>();
+        for (String key : keys)
+            slots.add(SKILL_KEYS.indexOf(key) + 1);
+        return slots;
     }
 
     private static List<Integer> fill(List<Integer> build, List<Integer> pool, int size, BraveryCatalog catalog, Random random) {

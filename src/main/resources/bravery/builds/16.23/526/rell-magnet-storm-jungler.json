@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "rell-magnet-storm-jungler",
+  "championId": 526,
+  "championKey": "Rell",
+  "patch": "16.23",
+  "name": "Magnet Storm Jungler",
+  "description": "Jungle Rell who gallops mounted between camps and drops on lanes with Crash Down and Magnet Storm.",
+  "synergy": "Ferromancy: Mount Up gives Rell bonus move speed while mounted, and Boots of Swiftness, Dead Man's Plate and Force of Nature stack more on top for ganks. Crash Down's knockup and Magnet Storm's pull trigger Aftershock and Bandlepipes' team attack speed, while Break the Mold steals armor and magic resist from every target she hits.",
+  "primaryRole": "JUNGLE",
+  "optionalRoles": [],
+  "startingItems": [1103, 2003],
+  "items": [1103, 3009, 3742, 4401, 2524, 6664],
+  "situationalItems": [6665, 3075, 3110],
+  "runes": {
+    "primaryTree": 8400,
+    "keystone": 8439,
+    "primaryRunes": [8463, 8473, 8242],
+    "secondaryTree": 8200,
+    "secondaryRunes": [8234, 8232],
+    "statShards": [5007, 5010, 5011]
+  },
+  "summonerSpells": [11, 4],
+  "skillOrder": ["W", "E", "Q"],
+  "firstLevels": ["W", "Q", "E"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["role-swap", "move-speed", "engage", "tank"],
+  "ratings": {
+    "playability": 3,
+    "originality": 4,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

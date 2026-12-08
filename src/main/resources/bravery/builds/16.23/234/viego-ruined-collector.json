@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "viego-ruined-collector",
+  "championId": 234,
+  "championKey": "Viego",
+  "patch": "16.23",
+  "name": "Ruined Collector",
+  "description": "Viego who chains possessions by stacking takedown rewards on every item and rune.",
+  "synergy": "Sovereign's Domination lets Viego possess enemies he takes down and Heartbreaker resets around kills, so Hubris' permanent AD, Axiom Arc's ultimate refund and Ultimate Hunter all reward the same chain of takedowns. Blade of the Ruined King and Eclipse keep his attacks strong in every possessed form, and Hail of Blades plus Sudden Impact burst the first target.",
+  "primaryRole": "JUNGLE",
+  "optionalRoles": [],
+  "startingItems": [1101, 2003],
+  "items": [1101, 3153, 3006, 6697, 6696, 6692],
+  "situationalItems": [6333, 3053, 3026],
+  "runes": {
+    "primaryTree": 8100,
+    "keystone": 9923,
+    "primaryRunes": [8143, 8140, 8106],
+    "secondaryTree": 8000,
+    "secondaryRunes": [9111, 9105],
+    "statShards": [5005, 5008, 5011]
+  },
+  "summonerSpells": [11, 4],
+  "skillOrder": ["Q", "E", "W"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["reset", "snowball", "possession"],
+  "ratings": {
+    "playability": 4,
+    "originality": 3,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

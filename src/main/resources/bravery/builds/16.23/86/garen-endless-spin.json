@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "garen-endless-spin",
+  "championId": 86,
+  "championKey": "Garen",
+  "patch": "16.23",
+  "name": "Endless Spin",
+  "description": "Garen who builds attack speed and crit so Judgment spins longer and crits on every rotation.",
+  "synergy": "Judgment gains extra spins from bonus attack speed and its spins can critically strike, so attack speed and crit items turn it into a long, critting blender. Navori Flickerblade's crit-based cooldown refund brings Judgment and Decisive Strike back faster, Stridebreaker adds a slow to catch people inside the spin and Death's Dance soaks the return fire.",
+  "primaryRole": "TOP",
+  "optionalRoles": [],
+  "startingItems": [1055, 2003],
+  "items": [3006, 6631, 3046, 6675, 3031, 6333],
+  "situationalItems": [3053, 3026, 3156],
+  "runes": {
+    "primaryTree": 8000,
+    "keystone": 8008,
+    "primaryRunes": [9111, 9104, 8299],
+    "secondaryTree": 8400,
+    "secondaryRunes": [8429, 8242],
+    "statShards": [5005, 5008, 5011]
+  },
+  "summonerSpells": [4, 14],
+  "skillOrder": ["E", "Q", "W"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["crit", "attack-speed", "spin"],
+  "ratings": {
+    "playability": 4,
+    "originality": 3,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

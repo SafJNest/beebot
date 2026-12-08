@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "bard-meep-marksman",
+  "championId": 432,
+  "championKey": "Bard",
+  "patch": "16.23",
+  "name": "Meep Marksman",
+  "description": "Mid lane Bard who collects chimes for meeps and fights with empowered meep attacks and Lich Bane procs.",
+  "synergy": "Traveler's Call adds meeps to Bard's attacks, dealing magic damage that scales with AP and grows with chimes collected, so mid lane Bard turns his auto attacks into the main damage source. Lich Bane procs after each spell, Stormsurge and Shadowflame burst targets the meeps soften, and Cosmic Binding stuns against walls. Magical Journey keeps the roaming identity.",
+  "primaryRole": "MID",
+  "optionalRoles": [],
+  "startingItems": [1056, 2003, 2003],
+  "items": [3020, 3100, 4646, 4629, 3089, 4645],
+  "situationalItems": [3157, 3135, 3115],
+  "runes": {
+    "primaryTree": 8100,
+    "keystone": 8112,
+    "primaryRunes": [8126, 8140, 8105],
+    "secondaryTree": 8200,
+    "secondaryRunes": [8234, 8232],
+    "statShards": [5008, 5008, 5011]
+  },
+  "summonerSpells": [4, 14],
+  "skillOrder": ["Q", "W", "E"],
+  "firstLevels": ["Q", "W", "E"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["role-swap", "ap", "roam", "on-attack"],
+  "ratings": {
+    "playability": 3,
+    "originality": 4,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

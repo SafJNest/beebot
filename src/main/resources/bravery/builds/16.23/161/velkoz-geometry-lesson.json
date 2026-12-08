@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "velkoz-geometry-lesson",
+  "championId": 161,
+  "championKey": "Velkoz",
+  "patch": "16.23",
+  "name": "Geometry Lesson",
+  "description": "Support Vel'Koz who teaches the enemy long-range geometry with split Plasma Fissions and a burning research ray.",
+  "synergy": "Organic Deconstruction deals true damage after three ability hits, so every combination of Plasma Fission, Void Rift and Tectonic Disruption builds toward it. Horizon Focus rewards Vel'Koz's long-range casts, Malignance shortens Life Form Disintegration Ray and burns the ground under it, and Liandry's keeps ticking on everyone the ray touches. First Strike turns the opening poke into gold.",
+  "primaryRole": "UTILITY",
+  "optionalRoles": [],
+  "startingItems": [3865, 2003, 2003],
+  "items": [3871, 3020, 3118, 6653, 4628, 3089],
+  "situationalItems": [3157, 3135, 4645],
+  "runes": {
+    "primaryTree": 8300,
+    "keystone": 8369,
+    "primaryRunes": [8321, 8345, 8347],
+    "secondaryTree": 8200,
+    "secondaryRunes": [8226, 8237],
+    "statShards": [5007, 5008, 5011]
+  },
+  "summonerSpells": [4, 14],
+  "skillOrder": ["Q", "W", "E"],
+  "firstLevels": ["Q", "W", "E"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["poke", "true-damage", "burn"],
+  "ratings": {
+    "playability": 4,
+    "originality": 3,
+    "trollFactor": 2
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

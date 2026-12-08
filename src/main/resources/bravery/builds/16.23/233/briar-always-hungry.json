@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "briar-always-hungry",
+  "championId": 233,
+  "championKey": "Briar",
+  "patch": "16.23",
+  "name": "Always Hungry",
+  "description": "Briar who leans into starvation: every item gets stronger the lower and hungrier she is.",
+  "synergy": "Crimson Curse makes Briar's healing stronger as her health drops and removes her natural regeneration, so Overlord's Bloodmail's missing-health AD and Last Stand's damage bonus line up with her strongest heals. Endless Hunger adds omnivamp and ability haste from AD, Sundered Sky's guaranteed crit heals on the first hit, and Sterak's plus Death's Dance keep the frenzy going.",
+  "primaryRole": "JUNGLE",
+  "optionalRoles": [],
+  "startingItems": [1101, 2003],
+  "items": [1101, 2517, 2501, 6610, 3053, 6333],
+  "situationalItems": [3026, 3156, 3072],
+  "runes": {
+    "primaryTree": 8000,
+    "keystone": 8010,
+    "primaryRunes": [9111, 9104, 8299],
+    "secondaryTree": 8400,
+    "secondaryRunes": [8444, 8453],
+    "statShards": [5005, 5008, 5011]
+  },
+  "summonerSpells": [11, 4],
+  "skillOrder": ["Q", "W", "E"],
+  "firstLevels": ["W", "Q", "E"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["low-health", "sustain", "theme", "frenzy"],
+  "ratings": {
+    "playability": 4,
+    "originality": 3,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

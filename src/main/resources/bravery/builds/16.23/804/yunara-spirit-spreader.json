@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "yunara-spirit-spreader",
+  "championId": 804,
+  "championKey": "Yunara",
+  "patch": "16.23",
+  "name": "Spirit Spreader",
+  "description": "On-hit Yunara whose Cultivation of Spirit spreads every on-hit effect to nearby enemies.",
+  "synergy": "Cultivation of Spirit gives Yunara attack speed and on-hit damage and spreads her attacks to nearby enemies, so on-hit items like Blade of the Ruined King, Wit's End, Terminus and Kraken Slayer reach more targets. Guinsoo's adds more attack speed and on-hit stacks, and Transcend One's Self upgrades the dash and laser for kiting. The build skips crit entirely and relies on spreading on-hit damage.",
+  "primaryRole": "BOT",
+  "optionalRoles": [],
+  "startingItems": [1055, 2003],
+  "items": [3006, 3153, 3124, 3091, 3302, 6672],
+  "situationalItems": [3026, 3085, 6333],
+  "runes": {
+    "primaryTree": 8000,
+    "keystone": 8008,
+    "primaryRunes": [9101, 9104, 8017],
+    "secondaryTree": 8200,
+    "secondaryRunes": [8234, 8232],
+    "statShards": [5005, 5008, 5011]
+  },
+  "summonerSpells": [4, 7],
+  "skillOrder": ["Q", "W", "E"],
+  "firstLevels": ["Q", "W", "E"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["on-hit", "aoe", "attack-speed"],
+  "ratings": {
+    "playability": 4,
+    "originality": 3,
+    "trollFactor": 2
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

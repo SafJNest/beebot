@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "fiora-riposte-bodyguard",
+  "championId": 114,
+  "championKey": "Fiora",
+  "patch": "16.23",
+  "name": "Riposte Bodyguard",
+  "description": "Support Fiora who parries the enemy engage and heals her team with Grand Challenge.",
+  "synergy": "Riposte blocks crowd control and stuns back, which makes Fiora a counter-engage support, and Grand Challenge's victory zone heals every allied champion inside it. Bloodsong's Spellblade adds damage after Lunge, Sundered Sky's guaranteed crit heals her in the first exchange and Death's Dance, Sterak's and Eclipse keep her alive while protecting the carry. Playable, but deliberately odd.",
+  "primaryRole": "UTILITY",
+  "optionalRoles": [],
+  "startingItems": [3865, 2003, 2003],
+  "items": [3877, 3047, 6610, 6333, 3053, 6692],
+  "situationalItems": [3026, 3156, 3181],
+  "runes": {
+    "primaryTree": 8000,
+    "keystone": 8021,
+    "primaryRunes": [9111, 9105, 8014],
+    "secondaryTree": 8300,
+    "secondaryRunes": [8345, 8347],
+    "statShards": [5008, 5008, 5011]
+  },
+  "summonerSpells": [4, 14],
+  "skillOrder": ["Q", "E", "W"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["role-swap", "counter-engage", "heal", "meme"],
+  "ratings": {
+    "playability": 2,
+    "originality": 4,
+    "trollFactor": 4
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

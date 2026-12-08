@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "zoe-summoner-collector",
+  "championId": 142,
+  "championKey": "Zoe",
+  "patch": "16.23",
+  "name": "Summoner Collector",
+  "description": "Zoe who hoards summoner spells: she swaps, steals and recasts them faster than anyone.",
+  "synergy": "Spell Thief lets Zoe pick up summoner spell shards from the ground and cast them as an extra summoner, and Unsealed Spellbook lets her swap her own summoners out of combat. Crimson Lucidity and Cosmic Insight both add summoner spell haste, Nimbus Cloak grants move speed every time she casts one, and Horizon Focus rewards the long-range Paddle Star. Every summoner cast becomes part of the combo.",
+  "primaryRole": "MID",
+  "optionalRoles": [],
+  "startingItems": [1056, 2003, 2003],
+  "items": [3171, 6655, 4628, 4645, 3089, 3135],
+  "situationalItems": [3157, 3102, 4646],
+  "runes": {
+    "primaryTree": 8300,
+    "keystone": 8360,
+    "primaryRunes": [8321, 8352, 8347],
+    "secondaryTree": 8200,
+    "secondaryRunes": [8275, 8210],
+    "statShards": [5007, 5008, 5011]
+  },
+  "summonerSpells": [4, 14],
+  "skillOrder": ["Q", "E", "W"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["summoner-spells", "poke", "theme"],
+  "ratings": {
+    "playability": 4,
+    "originality": 5,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

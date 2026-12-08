@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "sejuani-ice-queen",
+  "championId": 113,
+  "championKey": "Sejuani",
+  "patch": "16.23",
+  "name": "Ice Queen",
+  "description": "Support Sejuani built only from ice: every item and rune slows something.",
+  "synergy": "Permafrost stuns targets that allies have frosted and Glacial Prison immobilizes, so Glacial Augment's frozen rays appear in every engage. Frozen Heart, Iceborn Gauntlet and Randuin's slow attackers and targets, Winter's Approach charges into a mana shield, and Frost Armor already makes Sejuani immune to slows when out of combat.",
+  "primaryRole": "UTILITY",
+  "optionalRoles": [],
+  "startingItems": [3865, 2003, 2003],
+  "items": [3869, 3047, 3110, 6662, 3119, 3143],
+  "situationalItems": [3109, 3190, 3075],
+  "runes": {
+    "primaryTree": 8300,
+    "keystone": 8351,
+    "primaryRunes": [8321, 8345, 8410],
+    "secondaryTree": 8400,
+    "secondaryRunes": [8429, 8242],
+    "statShards": [5007, 5001, 5011]
+  },
+  "summonerSpells": [4, 14],
+  "skillOrder": ["E", "Q", "W"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["theme", "slow", "stun", "role-swap"],
+  "ratings": {
+    "playability": 4,
+    "originality": 3,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "renata-board-meeting",
+  "championId": 888,
+  "championKey": "Renata",
+  "patch": "16.23",
+  "name": "Board Meeting",
+  "description": "Support Renata who roots, slows and makes the enemy team fight each other while her team runs over them.",
+  "synergy": "Loyalty Program roots and slows enemies while shielding allies, which triggers Glacial Augment's slow zones, Bandlepipes' team attack speed and Solstice Sleigh's move speed in one cast. Hostile Takeover makes enemies attack each other, Bailout saves an ally from death, and Leverage marks targets for bonus damage from her teammates.",
+  "primaryRole": "UTILITY",
+  "optionalRoles": [],
+  "startingItems": [3865, 2003, 2003],
+  "items": [3876, 3158, 2524, 3190, 3107, 3109],
+  "situationalItems": [3050, 3222, 3110],
+  "runes": {
+    "primaryTree": 8300,
+    "keystone": 8351,
+    "primaryRunes": [8321, 8345, 8410],
+    "secondaryTree": 8400,
+    "secondaryRunes": [8463, 8242],
+    "statShards": [5007, 5001, 5011]
+  },
+  "summonerSpells": [4, 3],
+  "skillOrder": ["E", "Q", "W"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["root", "slow", "team-buff", "chaos"],
+  "ratings": {
+    "playability": 5,
+    "originality": 2,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

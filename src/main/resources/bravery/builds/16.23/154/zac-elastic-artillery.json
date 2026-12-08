@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "zac-elastic-artillery",
+  "championId": 154,
+  "championKey": "Zac",
+  "patch": "16.23",
+  "name": "Elastic Artillery",
+  "description": "AP Zac who slingshots in from two screens away and leaves everyone slowed and burning.",
+  "synergy": "Elastic Slingshot, Unstable Matter and Let's Bounce! all deal magic damage scaling with AP and max health, so Riftmaker's health-to-AP conversion fits a jungler who still needs to be durable. Rylai's and Liandry's apply to every bounce and every Unstable Matter pulse, Malignance burns the ground under each champion Let's Bounce! hits, and the slingshot's knockup triggers Aftershock.",
+  "primaryRole": "JUNGLE",
+  "optionalRoles": [],
+  "startingItems": [1103, 2003],
+  "items": [1103, 3020, 4633, 6653, 3116, 3118],
+  "situationalItems": [3157, 8020, 4629],
+  "runes": {
+    "primaryTree": 8400,
+    "keystone": 8439,
+    "primaryRunes": [8463, 8429, 8451],
+    "secondaryTree": 8200,
+    "secondaryRunes": [8234, 8232],
+    "statShards": [5007, 5001, 5011]
+  },
+  "summonerSpells": [11, 4],
+  "skillOrder": ["E", "W", "Q"],
+  "firstLevels": ["W", "E", "Q"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["ap", "engage", "burn", "slow"],
+  "ratings": {
+    "playability": 4,
+    "originality": 3,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

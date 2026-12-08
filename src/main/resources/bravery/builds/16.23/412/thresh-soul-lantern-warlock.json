@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "id": "thresh-soul-lantern-warlock",
+  "championId": 412,
+  "championKey": "Thresh",
+  "patch": "16.23",
+  "name": "Soul Lantern Warlock",
+  "description": "Full AP Thresh that farms souls as a damage stat and turns every hook, flay and box into a mage combo.",
+  "synergy": "Damnation's souls permanently give Thresh ability power and armor, so the AP build gets stronger every minute without extra gold. Death Sentence, Flay's active and The Box all deal magic damage, and Zaz'Zak's Realmspike plus Electrocute add bursts to the hook-flay combo. Stormsurge and Shadowflame push the burst over the edge on squishy targets, and Rabadon's multiplies the soul AP as well.",
+  "primaryRole": "UTILITY",
+  "optionalRoles": ["MID"],
+  "startingItems": [3865, 2003, 2003],
+  "items": [3871, 3020, 4646, 4645, 3089, 3135],
+  "situationalItems": [3157, 3102, 3100, 4629],
+  "runes": {
+    "primaryTree": 8100,
+    "keystone": 8112,
+    "primaryRunes": [8126, 8140, 8106],
+    "secondaryTree": 8200,
+    "secondaryRunes": [8226, 8237],
+    "statShards": [5007, 5008, 5011]
+  },
+  "summonerSpells": [4, 14],
+  "skillOrder": ["E", "Q", "W"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {
+    "MID": {
+      "startingItems": [1056, 2003, 2003],
+      "items": [3020, 3100, 4646, 4645, 3089, 3135],
+      "situationalItems": [3157, 3102, 4629],
+      "notes": "Lich Bane procs on the attack after a spell, stacking with the Flay passive in lane trades."
+    }
+  },
+  "tags": ["ap", "souls", "burst", "scaling", "pick"],
+  "ratings": {
+    "playability": 4,
+    "originality": 3,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [
+    {
+      "source": "Owner brief",
+      "note": "Concept requested by the Iodid owner; build reasoned and written internally."
+    }
+  ],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

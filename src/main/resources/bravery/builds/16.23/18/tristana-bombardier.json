@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "tristana-bombardier",
+  "championId": 18,
+  "championKey": "Tristana",
+  "patch": "16.23",
+  "name": "Bombardier",
+  "description": "Full AP Tristana who jumps in, detonates the charge and blows the target back to their tower.",
+  "synergy": "Rocket Jump, Explosive Charge and Buster Shot all deal magic damage that scales with AP, so the E-W-R combo becomes a burst. Lich Bane procs on the attack after each ability, Stormsurge finishes a target that has taken a quarter of its health, and Rocket Jump resets on takedowns. Electrocute triggers easily from the charge plus one attack.",
+  "primaryRole": "MID",
+  "optionalRoles": [],
+  "startingItems": [1056, 2003, 2003],
+  "items": [3020, 4646, 3100, 4645, 3089, 3135],
+  "situationalItems": [3157, 3102, 3115],
+  "runes": {
+    "primaryTree": 8100,
+    "keystone": 8112,
+    "primaryRunes": [8139, 8140, 8106],
+    "secondaryTree": 8200,
+    "secondaryRunes": [8210, 8237],
+    "statShards": [5008, 5008, 5011]
+  },
+  "summonerSpells": [4, 14],
+  "skillOrder": ["E", "W", "Q"],
+  "firstLevels": ["E", "Q", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["ap", "burst", "role-swap", "reset"],
+  "ratings": {
+    "playability": 3,
+    "originality": 3,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

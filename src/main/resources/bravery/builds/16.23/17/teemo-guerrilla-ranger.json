@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "teemo-guerrilla-ranger",
+  "championId": 17,
+  "championKey": "Teemo",
+  "patch": "16.23",
+  "name": "Guerrilla Ranger",
+  "description": "Jungle Teemo who clears with poisoned darts and turns the enemy jungle into a minefield.",
+  "synergy": "Toxic Shot adds on-hit magic damage and poison to every attack, so Nashor's Tooth and Guinsoo's Rageblade work on camps and champions alike. Noxious Traps placed in the enemy jungle and river count as Teemo's ultimate, which lets Malignance's burning ground trigger from mushrooms; Guerrilla Warfare's camouflage sets up ganks. Waterwalking and Celerity keep him fast through the river he has mined.",
+  "primaryRole": "JUNGLE",
+  "optionalRoles": [],
+  "startingItems": [1101, 2003],
+  "items": [1101, 3115, 3006, 3124, 3118, 4645],
+  "situationalItems": [6653, 3089, 3157, 3091],
+  "runes": {
+    "primaryTree": 8000,
+    "keystone": 8008,
+    "primaryRunes": [9111, 9104, 8017],
+    "secondaryTree": 8200,
+    "secondaryRunes": [8234, 8232],
+    "statShards": [5005, 5008, 5011]
+  },
+  "summonerSpells": [11, 4],
+  "skillOrder": ["E", "Q", "W"],
+  "firstLevels": ["E", "Q", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["on-hit", "traps", "role-swap", "annoying", "vision-denial"],
+  "ratings": {
+    "playability": 3,
+    "originality": 3,
+    "trollFactor": 5
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

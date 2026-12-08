@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "braum-poro-puncher",
+  "championId": 201,
+  "championKey": "Braum",
+  "patch": "16.23",
+  "name": "Poro Puncher",
+  "description": "Top lane Braum who stacks Concussive Blows on his own with attack speed and stuns his lane opponent repeatedly.",
+  "synergy": "Concussive Blows stuns after enough stacks from Braum and his allies; in top lane Braum stacks it alone, so attack speed and on-hit items make the stun come back as often as possible. Blade of the Ruined King, Wit's End and Terminus add damage and resistances, Guinsoo's adds attack speed, and Unbreakable still blocks the ranged poke.",
+  "primaryRole": "TOP",
+  "optionalRoles": [],
+  "startingItems": [1054, 2003],
+  "items": [3006, 3153, 3091, 3302, 3124, 6665],
+  "situationalItems": [3075, 2504, 3742],
+  "runes": {
+    "primaryTree": 8000,
+    "keystone": 8008,
+    "primaryRunes": [9101, 9104, 8017],
+    "secondaryTree": 8400,
+    "secondaryRunes": [8473, 8242],
+    "statShards": [5005, 5001, 5011]
+  },
+  "summonerSpells": [4, 12],
+  "skillOrder": ["Q", "E", "W"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["role-swap", "on-hit", "stun", "attack-speed"],
+  "ratings": {
+    "playability": 3,
+    "originality": 4,
+    "trollFactor": 4
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

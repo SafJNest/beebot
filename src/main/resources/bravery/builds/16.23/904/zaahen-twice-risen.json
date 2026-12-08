@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "zaahen-twice-risen",
+  "championId": 904,
+  "championKey": "Zaahen",
+  "patch": "16.23",
+  "name": "Twice Risen",
+  "description": "Zaahen who stacks a second revive on top of his own: Guardian Angel plus Determination.",
+  "synergy": "When filled with Determination Zaahen gains AD and the ability to revive, and Guardian Angel adds a separate revive, so the enemy has to kill him up to three times. The Darkin Glaive and Grim Deliverance heal him, Sterak's and Death's Dance smooth the damage between deaths and Endless Hunger adds omnivamp and ability haste. It is built to be the most frustrating thing in the lane.",
+  "primaryRole": "TOP",
+  "optionalRoles": [],
+  "startingItems": [1055, 2003],
+  "items": [3047, 3026, 3053, 6333, 2517, 2501],
+  "situationalItems": [3156, 6665, 6610],
+  "runes": {
+    "primaryTree": 8000,
+    "keystone": 8010,
+    "primaryRunes": [9111, 9105, 8299],
+    "secondaryTree": 8400,
+    "secondaryRunes": [8473, 8453],
+    "statShards": [5007, 5008, 5011]
+  },
+  "summonerSpells": [4, 12],
+  "skillOrder": ["Q", "E", "W"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["revive", "sustain", "annoying", "bruiser"],
+  "ratings": {
+    "playability": 4,
+    "originality": 3,
+    "trollFactor": 5
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "riven-triple-shield-valor",
+  "championId": 92,
+  "championKey": "Riven",
+  "patch": "16.23",
+  "name": "Triple Shield Valor",
+  "description": "Riven who chains Valor, Eclipse and Sterak's shields and punches with every one of them.",
+  "synergy": "Valor gives Riven a shield that scales with bonus AD, Eclipse shields her after two hits and Sterak's Gage shields her at low health, so Shield Bash triggers several times per fight. Runic Blade empowers the attacks after each ability and Black Cleaver keeps shredding armor between shields. Death's Dance delays the damage that gets through.",
+  "primaryRole": "TOP",
+  "optionalRoles": [],
+  "startingItems": [1055, 2003],
+  "items": [3047, 6692, 3071, 3053, 6333, 3814],
+  "situationalItems": [3156, 3026, 6610],
+  "runes": {
+    "primaryTree": 8000,
+    "keystone": 8010,
+    "primaryRunes": [9111, 9105, 8299],
+    "secondaryTree": 8400,
+    "secondaryRunes": [8401, 8473],
+    "statShards": [5007, 5008, 5011]
+  },
+  "summonerSpells": [4, 12],
+  "skillOrder": ["Q", "E", "W"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["shield", "bruiser", "combo"],
+  "ratings": {
+    "playability": 4,
+    "originality": 3,
+    "trollFactor": 2
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

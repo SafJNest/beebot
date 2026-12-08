@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "volibear-tower-breaker-escort",
+  "championId": 106,
+  "championKey": "Volibear",
+  "patch": "16.23",
+  "name": "Tower Breaker Escort",
+  "description": "Support Volibear who disables turrets with Stormbringer so his whole team can dive.",
+  "synergy": "Stormbringer disables nearby turrets for a few seconds, making Volibear the perfect support for early tower dives, and Thundering Smash's stun triggers Aftershock. Demolish adds tower damage while the turret is disabled, Sunfire and Thornmail keep him alive under tower aggro and Knight's Vow protects the carry who goes in with him.",
+  "primaryRole": "UTILITY",
+  "optionalRoles": [],
+  "startingItems": [3865, 2003, 2003],
+  "items": [3869, 3047, 3068, 3075, 3143, 3109],
+  "situationalItems": [6665, 3110, 3190],
+  "runes": {
+    "primaryTree": 8400,
+    "keystone": 8439,
+    "primaryRunes": [8446, 8473, 8242],
+    "secondaryTree": 8300,
+    "secondaryRunes": [8345, 8410],
+    "statShards": [5007, 5001, 5011]
+  },
+  "summonerSpells": [4, 14],
+  "skillOrder": ["Q", "E", "W"],
+  "firstLevels": ["Q", "W", "E"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["dive", "tower", "role-swap", "engage"],
+  "ratings": {
+    "playability": 4,
+    "originality": 4,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

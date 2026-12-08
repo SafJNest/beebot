@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "syndra-orbital-bouncer",
+  "championId": 134,
+  "championKey": "Syndra",
+  "patch": "16.23",
+  "name": "Orbital Bouncer",
+  "description": "Support Syndra who scatters engages with Scatter the Weak and keeps the spheres circling her carry.",
+  "synergy": "Scatter the Weak knocks enemies back and stuns them through spheres, which triggers Solstice Sleigh's move speed for Syndra and the ally next to her. Rylai's slows every sphere hit, Malignance shortens Unleashed Power and burns the ground under its target, and Splinters of Wisdom keeps upgrading her spells as a support too.",
+  "primaryRole": "UTILITY",
+  "optionalRoles": [],
+  "startingItems": [3865, 2003, 2003],
+  "items": [3876, 3020, 3118, 3116, 4629, 3089],
+  "situationalItems": [3157, 3135, 4645],
+  "runes": {
+    "primaryTree": 8100,
+    "keystone": 8112,
+    "primaryRunes": [8139, 8140, 8106],
+    "secondaryTree": 8300,
+    "secondaryRunes": [8321, 8347],
+    "statShards": [5007, 5008, 5011]
+  },
+  "summonerSpells": [4, 14],
+  "skillOrder": ["Q", "E", "W"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["peel", "stun", "role-swap", "burst"],
+  "ratings": {
+    "playability": 4,
+    "originality": 3,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

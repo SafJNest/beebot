@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "kalista-frostbound-rend",
+  "championId": 429,
+  "championKey": "Kalista",
+  "patch": "16.23",
+  "name": "Frostbound Rend",
+  "description": "Kalista who spreads spears with Runaan's Hurricane and slows everyone at once with Rylai's on Rend.",
+  "synergy": "Rend is an ability that damages every target holding spears, so Rylai's slows all of them at once, and Runaan's Hurricane bolts apply spears to extra targets. Guinsoo's and Blade of the Ruined King keep the attack speed and on-hit spear stacking going, Wit's End adds magic resist, and Martial Poise lets her hop between the slowed targets.",
+  "primaryRole": "BOT",
+  "optionalRoles": [],
+  "startingItems": [1055, 2003],
+  "items": [3006, 3124, 3153, 3116, 3085, 3091],
+  "situationalItems": [6672, 3026, 3302],
+  "runes": {
+    "primaryTree": 8000,
+    "keystone": 8008,
+    "primaryRunes": [9111, 9104, 8017],
+    "secondaryTree": 8200,
+    "secondaryRunes": [8234, 8232],
+    "statShards": [5005, 5008, 5011]
+  },
+  "summonerSpells": [4, 7],
+  "skillOrder": ["E", "Q", "W"],
+  "firstLevels": ["E", "Q", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["slow", "on-hit", "aoe", "hybrid"],
+  "ratings": {
+    "playability": 3,
+    "originality": 4,
+    "trollFactor": 4
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

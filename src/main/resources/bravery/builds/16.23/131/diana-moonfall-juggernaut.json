@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "diana-moonfall-juggernaut",
+  "championId": 131,
+  "championKey": "Diana",
+  "patch": "16.23",
+  "name": "Moonfall Juggernaut",
+  "description": "Tank AP Diana who shields with Pale Cascade, punches with each shield and pulls the team into Moonfall.",
+  "synergy": "Pale Cascade gives Diana a shield and orbiting orbs, which sets up Shield Bash, and Moonsilver Blade cleaves with every third attack. Riftmaker converts Sunfire and Jak'Sho health into AP, Hollow Radiance and Sunfire burn around her, and Moonfall pulls enemies into that burning radius. Abyssal Mask amplifies the magic damage from all of it.",
+  "primaryRole": "TOP",
+  "optionalRoles": [],
+  "startingItems": [1054, 2003],
+  "items": [3047, 4633, 3068, 6664, 8020, 6665],
+  "situationalItems": [3157, 2504, 3075],
+  "runes": {
+    "primaryTree": 8400,
+    "keystone": 8437,
+    "primaryRunes": [8401, 8444, 8242],
+    "secondaryTree": 8200,
+    "secondaryRunes": [8234, 8237],
+    "statShards": [5007, 5001, 5011]
+  },
+  "summonerSpells": [4, 12],
+  "skillOrder": ["W", "Q", "E"],
+  "firstLevels": ["Q", "W", "E"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["shield", "tank-mage", "role-swap", "aura"],
+  "ratings": {
+    "playability": 4,
+    "originality": 3,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

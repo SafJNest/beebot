@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "zeri-static-slowdown",
+  "championId": 221,
+  "championKey": "Zeri",
+  "patch": "16.23",
+  "name": "Static Slowdown",
+  "description": "Zeri who buys Rylai's because her Burst Fire counts as an ability: every shot slows.",
+  "synergy": "Burst Fire is Zeri's basic attack replacement and counts as ability damage, so Rylai's slows the target on every shot and Liandry's burns them; Burst Fire also applies on-hit effects, so Kraken Slayer and Blade of the Ruined King still work. Spark Surge and Lightning Crash give the mobility to keep the slowed target in range. It deliberately trades raw damage for permanent kiting.",
+  "primaryRole": "BOT",
+  "optionalRoles": [],
+  "startingItems": [1055, 2003],
+  "items": [3006, 3116, 6672, 3153, 6653, 3026],
+  "situationalItems": [3094, 3031, 3091],
+  "runes": {
+    "primaryTree": 8000,
+    "keystone": 8021,
+    "primaryRunes": [9101, 9103, 8017],
+    "secondaryTree": 8200,
+    "secondaryRunes": [8234, 8232],
+    "statShards": [5005, 5008, 5011]
+  },
+  "summonerSpells": [4, 7],
+  "skillOrder": ["Q", "E", "W"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["slow", "kite", "meme", "hybrid"],
+  "ratings": {
+    "playability": 3,
+    "originality": 5,
+    "trollFactor": 4
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

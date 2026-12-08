@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "ryze-mana-hoarder",
+  "championId": 13,
+  "championKey": "Ryze",
+  "patch": "16.23",
+  "name": "Mana Hoarder",
+  "description": "Ryze top who stacks mana from tank items until his spells hurt and he refuses to die.",
+  "synergy": "Arcane Mastery adds damage to Ryze's spells based on bonus mana, so Winter's Approach, Frozen Heart, Rod of Ages, Blackfire Torch and Actualizer all count as damage items while two of them give armor and health. Actualizer doubles mana costs during its window in exchange for more ability damage and faster cooldowns, which this mana pool can afford. Rune Prison's root triggers Aftershock in melee trades.",
+  "primaryRole": "TOP",
+  "optionalRoles": [],
+  "startingItems": [1056, 2003, 2003],
+  "items": [3119, 3158, 6657, 3110, 2503, 2522],
+  "situationalItems": [3157, 3102, 2504],
+  "runes": {
+    "primaryTree": 8400,
+    "keystone": 8439,
+    "primaryRunes": [8446, 8429, 8451],
+    "secondaryTree": 8200,
+    "secondaryRunes": [8226, 8210],
+    "statShards": [5007, 5001, 5011]
+  },
+  "summonerSpells": [4, 12],
+  "skillOrder": ["Q", "E", "W"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["mana-scaling", "tank-mage", "role-swap"],
+  "ratings": {
+    "playability": 3,
+    "originality": 4,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

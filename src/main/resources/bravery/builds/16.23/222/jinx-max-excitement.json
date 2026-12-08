@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "jinx-max-excitement",
+  "championId": 222,
+  "championKey": "Jinx",
+  "patch": "16.23",
+  "name": "Max Excitement",
+  "description": "Jinx who stacks every move speed source so Get Excited! turns into a lap of the map.",
+  "synergy": "Get Excited! grants a large decaying move speed burst after takedowns, and Celerity, Stormraider's Surge, Boots of Swiftness, Stormrazor and Phantom Dancer all stack more movement on top of it. Rapid Firecannon extends the reach of the next energized attack, Fiendhunter Bolts makes the attacks after Super Mega Death Rocket fast and critical, and Infinity Edge keeps the damage honest.",
+  "primaryRole": "BOT",
+  "optionalRoles": [],
+  "startingItems": [1055, 2003],
+  "items": [3009, 3095, 3046, 3094, 3031, 2512],
+  "situationalItems": [3036, 3072, 3026],
+  "runes": {
+    "primaryTree": 8200,
+    "keystone": 8230,
+    "primaryRunes": [8275, 8234, 8232],
+    "secondaryTree": 8000,
+    "secondaryRunes": [9104, 8014],
+    "statShards": [5005, 5010, 5011]
+  },
+  "summonerSpells": [4, 6],
+  "skillOrder": ["Q", "W", "E"],
+  "firstLevels": ["Q", "W", "E"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["move-speed", "crit", "snowball"],
+  "ratings": {
+    "playability": 4,
+    "originality": 3,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

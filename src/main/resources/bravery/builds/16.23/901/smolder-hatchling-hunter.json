@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "smolder-hatchling-hunter",
+  "championId": 901,
+  "championKey": "Smolder",
+  "patch": "16.23",
+  "name": "Hatchling Hunter",
+  "description": "Jungle Smolder who stacks Dragon Practice from jungle monsters instead of lane minions.",
+  "synergy": "Killing enemies with Super Scorcher Breath grants Dragon Practice stacks and jungle monsters count as enemies, so Smolder can stack from camps while ganking with Achooo! and Flap, Flap, Flap over walls. Essence Reaver and Spear of Shojin lower his cooldowns and amplify ability damage, Navori Flickerblade refunds basic cooldowns on crits and First Strike turns early fights into gold.",
+  "primaryRole": "JUNGLE",
+  "optionalRoles": [],
+  "startingItems": [1101, 2003],
+  "items": [1101, 3508, 3158, 3161, 6675, 3031],
+  "situationalItems": [3036, 3072, 3026],
+  "runes": {
+    "primaryTree": 8300,
+    "keystone": 8369,
+    "primaryRunes": [8321, 8352, 8347],
+    "secondaryTree": 8000,
+    "secondaryRunes": [9104, 8014],
+    "statShards": [5007, 5008, 5011]
+  },
+  "summonerSpells": [11, 4],
+  "skillOrder": ["Q", "W", "E"],
+  "firstLevels": ["Q", "W", "E"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["role-swap", "stacking", "scaling", "dragon"],
+  "ratings": {
+    "playability": 3,
+    "originality": 4,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

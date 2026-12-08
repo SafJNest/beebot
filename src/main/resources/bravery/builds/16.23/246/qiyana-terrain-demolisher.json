@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "qiyana-terrain-demolisher",
+  "championId": 246,
+  "championKey": "Qiyana",
+  "patch": "16.23",
+  "name": "Terrain Demolisher",
+  "description": "Qiyana who uses Bastionbreaker to turn every takedown into true damage on objectives.",
+  "synergy": "Supreme Display of Talent stuns enemies against terrain and Terrashape gives her an element from walls, grass or river, so jungle Qiyana always has an element nearby. Bastionbreaker adds true damage to her abilities and, after a takedown, empowers the next attack on an epic monster or turret, letting her convert ganks into objectives. Axiom Arc refunds the ultimate and Deep Ward holds the vision she needs to pick the element.",
+  "primaryRole": "JUNGLE",
+  "optionalRoles": [],
+  "startingItems": [1102, 2003],
+  "items": [1102, 3142, 3158, 2520, 6696, 3814],
+  "situationalItems": [6694, 3179, 6333],
+  "runes": {
+    "primaryTree": 8100,
+    "keystone": 8112,
+    "primaryRunes": [8143, 8141, 8106],
+    "secondaryTree": 8000,
+    "secondaryRunes": [9111, 9105],
+    "statShards": [5008, 5008, 5011]
+  },
+  "summonerSpells": [11, 4],
+  "skillOrder": ["Q", "E", "W"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["role-swap", "objectives", "lethality", "terrain"],
+  "ratings": {
+    "playability": 3,
+    "originality": 4,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "varus-blight-bloomer",
+  "championId": 110,
+  "championKey": "Varus",
+  "patch": "16.23",
+  "name": "Blight Bloomer",
+  "description": "AP on-hit Varus whose Blight stacks and detonations become magic damage bursts.",
+  "synergy": "Blighted Quiver adds on-hit magic damage and applies Blight stacks, and Varus' abilities detonate them for max-health magic damage, both scaling with AP. Nashor's Tooth and Guinsoo's Rageblade make every attack apply more magic on-hit, Liandry's burns targets hit by Piercing Arrow or Hail of Arrows, and Chain of Corruption spreads Blight to the whole team.",
+  "primaryRole": "BOT",
+  "optionalRoles": [],
+  "startingItems": [1056, 2003, 2003],
+  "items": [3006, 3115, 3124, 6653, 4633, 3089],
+  "situationalItems": [3157, 3091, 3135],
+  "runes": {
+    "primaryTree": 8000,
+    "keystone": 8008,
+    "primaryRunes": [9111, 9104, 8017],
+    "secondaryTree": 8200,
+    "secondaryRunes": [8226, 8237],
+    "statShards": [5005, 5008, 5011]
+  },
+  "summonerSpells": [4, 7],
+  "skillOrder": ["W", "Q", "E"],
+  "firstLevels": ["Q", "W", "E"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["ap", "on-hit", "max-health", "attack-speed"],
+  "ratings": {
+    "playability": 3,
+    "originality": 3,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

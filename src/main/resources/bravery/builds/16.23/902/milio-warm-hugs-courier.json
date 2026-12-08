@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "milio-warm-hugs-courier",
+  "championId": 902,
+  "championKey": "Milio",
+  "patch": "16.23",
+  "name": "Warm Hugs Courier",
+  "description": "Milio who keeps his team moving faster than the enemy can follow, with shields, speed and kicks.",
+  "synergy": "Warm Hugs shields an ally and grants move speed, Cozy Campfire heals and extends attack range, and Ultra Mega Fire Kick knocks back and slows. Solstice Sleigh grants speed after the kick's slow near allies, Shurelya's adds a team sprint, and Summon Aery travels to every shielded ally. Breath of Life cleanses the crowd control that would stop the run.",
+  "primaryRole": "UTILITY",
+  "optionalRoles": [],
+  "startingItems": [3865, 2003, 2003],
+  "items": [3876, 3009, 2065, 6617, 6620, 3504],
+  "situationalItems": [3107, 3222, 6616],
+  "runes": {
+    "primaryTree": 8200,
+    "keystone": 8214,
+    "primaryRunes": [8275, 8234, 8232],
+    "secondaryTree": 8400,
+    "secondaryRunes": [8463, 8453],
+    "statShards": [5007, 5010, 5011]
+  },
+  "summonerSpells": [4, 3],
+  "skillOrder": ["E", "W", "Q"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["enchanter", "move-speed", "shield"],
+  "ratings": {
+    "playability": 5,
+    "originality": 2,
+    "trollFactor": 2
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

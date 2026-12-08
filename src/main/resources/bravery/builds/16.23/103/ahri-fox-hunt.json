@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "ahri-fox-hunt",
+  "championId": 103,
+  "championKey": "Ahri",
+  "patch": "16.23",
+  "name": "Fox Hunt",
+  "description": "Jungle Ahri who clears with Orb of Deception and ganks with three Spirit Rush dashes.",
+  "synergy": "Orb of Deception's return deals true damage to everything it passes, which makes camp clearing reliable, and Essence Theft heals her after kills. Spirit Rush's dashes trigger Sudden Impact, Ultimate Hunter shortens the gank cooldown and Hextech Rocketbelt adds a fourth dash. Charm sets up the kill for whichever lane she lands in.",
+  "primaryRole": "JUNGLE",
+  "optionalRoles": [],
+  "startingItems": [1102, 2003],
+  "items": [1102, 3020, 3152, 4646, 4645, 3089],
+  "situationalItems": [3157, 3135, 4629],
+  "runes": {
+    "primaryTree": 8100,
+    "keystone": 8112,
+    "primaryRunes": [8143, 8140, 8106],
+    "secondaryTree": 8200,
+    "secondaryRunes": [8234, 8232],
+    "statShards": [5008, 5008, 5011]
+  },
+  "summonerSpells": [11, 4],
+  "skillOrder": ["Q", "E", "W"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["role-swap", "gank", "mobility", "ap"],
+  "ratings": {
+    "playability": 3,
+    "originality": 3,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

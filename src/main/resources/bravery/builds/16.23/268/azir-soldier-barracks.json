@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "azir-soldier-barracks",
+  "championId": 268,
+  "championKey": "Azir",
+  "patch": "16.23",
+  "name": "Soldier Barracks",
+  "description": "On-hit Azir whose sand soldiers stab with Nashor's and Guinsoo's magic damage.",
+  "synergy": "Conjure Arise's soldiers strike for Azir whenever he attacks within their range and apply on-hit effects, so Nashor's Tooth and Guinsoo's Rageblade add magic damage to every soldier stab. Riftmaker gives sustain for long fights, Shurima's Legacy lets him build a turret for siege, and Emperor's Divide's wall remains the playmaking tool.",
+  "primaryRole": "MID",
+  "optionalRoles": [],
+  "startingItems": [1056, 2003, 2003],
+  "items": [3006, 3115, 3124, 4633, 3089, 4645],
+  "situationalItems": [3157, 3135, 3102],
+  "runes": {
+    "primaryTree": 8000,
+    "keystone": 8008,
+    "primaryRunes": [9111, 9104, 8017],
+    "secondaryTree": 8200,
+    "secondaryRunes": [8226, 8210],
+    "statShards": [5005, 5008, 5011]
+  },
+  "summonerSpells": [4, 12],
+  "skillOrder": ["W", "Q", "E"],
+  "firstLevels": ["W", "Q", "E"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["on-hit", "attack-speed", "summons"],
+  "ratings": {
+    "playability": 4,
+    "originality": 3,
+    "trollFactor": 2
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

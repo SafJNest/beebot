@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "masteryi-wuju-arcanist",
+  "championId": 11,
+  "championKey": "MasterYi",
+  "patch": "16.23",
+  "name": "Wuju Arcanist",
+  "description": "AP on-hit Master Yi: magic damage on every hit and a Meditate that actually heals.",
+  "synergy": "Alpha Strike and Wuju Style do not scale with AP, so this build gets its damage from on-hit magic: Nashor's Tooth, Guinsoo's Rageblade and Lich Bane after each ability. Meditate's healing scales with AP, which turns it into a real sustain button, and Highlander's attack speed multiplies every on-hit proc. Rabadon's comes last to amplify all on-hit AP. It is a deliberate trade of burst for odd sustained magic damage.",
+  "primaryRole": "JUNGLE",
+  "optionalRoles": [],
+  "startingItems": [1101, 2003],
+  "items": [1101, 3115, 3006, 3124, 3100, 3089],
+  "situationalItems": [3091, 3157, 3302, 4633],
+  "runes": {
+    "primaryTree": 8000,
+    "keystone": 8008,
+    "primaryRunes": [9111, 9104, 8017],
+    "secondaryTree": 8200,
+    "secondaryRunes": [8234, 8232],
+    "statShards": [5005, 5008, 5011]
+  },
+  "summonerSpells": [11, 4],
+  "skillOrder": ["Q", "E", "W"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["ap", "on-hit", "attack-speed", "meme"],
+  "ratings": {
+    "playability": 2,
+    "originality": 3,
+    "trollFactor": 4
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

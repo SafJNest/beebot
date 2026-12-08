@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "pyke-abyssal-poacher",
+  "championId": 555,
+  "championKey": "Pyke",
+  "patch": "16.23",
+  "name": "Abyssal Poacher",
+  "description": "Lethality Pyke in the jungle: camouflaged ganks, wards cleared on the way and executions that pay for the whole team.",
+  "synergy": "Ghostwater Dive's camouflage and move speed make Pyke one of the scariest gankers once camps are cleared, and leaving camouflage triggers Sudden Impact for Electrocute. Death From Below's execute threshold scales with lethality, so Youmuu's, Bastionbreaker, Umbral Glaive and Axiom Arc all raise the number of resets; Axiom Arc also refunds part of the ultimate after takedowns. Umbral Glaive clears wards while pathing. Crit was evaluated and discarded because Pyke's damage comes from abilities, which do not crit. Pyke cannot gain max health: bonus health, including the health stat shard, is converted into AD by his passive.",
+  "primaryRole": "JUNGLE",
+  "optionalRoles": [],
+  "startingItems": [1102, 2003],
+  "items": [1102, 3142, 3158, 2520, 3179, 6696],
+  "situationalItems": [3814, 6694, 6695, 6697],
+  "runes": {
+    "primaryTree": 8100,
+    "keystone": 8112,
+    "primaryRunes": [8143, 8137, 8105],
+    "secondaryTree": 8000,
+    "secondaryRunes": [9111, 9105],
+    "statShards": [5008, 5008, 5011]
+  },
+  "summonerSpells": [11, 4],
+  "skillOrder": ["Q", "E", "W"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["lethality", "gank", "execute", "vision-denial", "role-swap"],
+  "ratings": {
+    "playability": 3,
+    "originality": 4,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [
+    {
+      "source": "Owner brief",
+      "note": "Concept requested by the Iodid owner; build reasoned and written internally."
+    }
+  ],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

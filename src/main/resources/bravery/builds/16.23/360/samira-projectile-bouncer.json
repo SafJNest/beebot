@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "samira-projectile-bouncer",
+  "championId": 360,
+  "championKey": "Samira",
+  "patch": "16.23",
+  "name": "Projectile Bouncer",
+  "description": "Support Samira who eats skillshots with Blade Whirl for her carry and dashes in to finish what they start.",
+  "synergy": "Blade Whirl destroys enemy projectiles around Samira, which as a support protects the marksman from hooks and poke, and Wild Rush resets on takedowns. Bloodsong's Spellblade adds damage after each ability, Daredevil Impulse still builds style grades from the carry's damage, and Sterak's plus Knight's Vow keep the duo alive.",
+  "primaryRole": "UTILITY",
+  "optionalRoles": [],
+  "startingItems": [3865, 2003, 2003],
+  "items": [3877, 3006, 3053, 3742, 3109, 3050],
+  "situationalItems": [6333, 3143, 3190],
+  "runes": {
+    "primaryTree": 8000,
+    "keystone": 8021,
+    "primaryRunes": [9111, 9103, 8014],
+    "secondaryTree": 8300,
+    "secondaryRunes": [8345, 8347],
+    "statShards": [5005, 5001, 5011]
+  },
+  "summonerSpells": [4, 3],
+  "skillOrder": ["W", "Q", "E"],
+  "firstLevels": ["W", "Q", "E"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["role-swap", "projectile-block", "peel", "meme"],
+  "ratings": {
+    "playability": 2,
+    "originality": 4,
+    "trollFactor": 5
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

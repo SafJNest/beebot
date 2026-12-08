@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "vi-blast-shield-bruiser",
+  "championId": 254,
+  "championKey": "Vi",
+  "patch": "16.23",
+  "name": "Blast Shield Bruiser",
+  "description": "Top lane Vi who punches with Blast Shield, Sterak's and Shield Bash in every trade.",
+  "synergy": "Blast Shield gives Vi a shield after hitting enemies, so Shield Bash empowers the next punch, and Denting Blows shreds armor with max-health damage every third hit. Sterak's adds another shield and tenacity, Jak'Sho and Thornmail tank the return damage and Grasp of the Undying heals in lane. Assault and Battery still deletes the enemy carry later.",
+  "primaryRole": "TOP",
+  "optionalRoles": [],
+  "startingItems": [1054, 2003],
+  "items": [3047, 3071, 3053, 6665, 3075, 3742],
+  "situationalItems": [6333, 3143, 2504],
+  "runes": {
+    "primaryTree": 8400,
+    "keystone": 8437,
+    "primaryRunes": [8401, 8473, 8451],
+    "secondaryTree": 8000,
+    "secondaryRunes": [9111, 9104],
+    "statShards": [5007, 5001, 5011]
+  },
+  "summonerSpells": [4, 12],
+  "skillOrder": ["Q", "W", "E"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["role-swap", "shield", "bruiser", "armor-shred"],
+  "ratings": {
+    "playability": 4,
+    "originality": 3,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

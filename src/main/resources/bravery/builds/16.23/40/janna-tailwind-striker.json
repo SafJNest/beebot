@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "janna-tailwind-striker",
+  "championId": 40,
+  "championKey": "Janna",
+  "patch": "16.23",
+  "name": "Tailwind Striker",
+  "description": "Janna who turns move speed into damage: the faster she gets, the harder her attacks and Zephyr hit.",
+  "synergy": "Tailwind makes Janna's attacks and Zephyr deal bonus magic damage based on her bonus move speed, so every movement item is also a damage item. Mejai's, Cosmic Drive, Hextech Rocketbelt and Boots of Swiftness stack speed, Solstice Sleigh adds more whenever Zephyr slows a target near allies, and Lich Bane adds a proc on the attack after a spell. Fleet Footwork and Celerity push the numbers further while Monsoon keeps her peel.",
+  "primaryRole": "UTILITY",
+  "optionalRoles": [],
+  "startingItems": [3865, 2003, 2003],
+  "items": [3876, 3009, 3041, 4629, 3152, 3100],
+  "situationalItems": [2065, 4646, 3157],
+  "runes": {
+    "primaryTree": 8000,
+    "keystone": 8021,
+    "primaryRunes": [9111, 9105, 8014],
+    "secondaryTree": 8200,
+    "secondaryRunes": [8234, 8232],
+    "statShards": [5007, 5010, 5011]
+  },
+  "summonerSpells": [4, 6],
+  "skillOrder": ["W", "E", "Q"],
+  "firstLevels": ["W", "E", "Q"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["move-speed", "on-attack", "poke", "kite"],
+  "ratings": {
+    "playability": 4,
+    "originality": 4,
+    "trollFactor": 4
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "corki-hextech-gunner",
+  "championId": 42,
+  "championKey": "Corki",
+  "patch": "16.23",
+  "name": "Hextech Gunner",
+  "description": "Full AP Corki whose rockets and Gatling Gun become a magic artillery battery.",
+  "synergy": "Hextech Munitions already makes most of Corki's attack damage magic, and Phosphorus Bomb, Gatling Gun and Missile Barrage scale with AP. Lich Bane procs on the attack after each rocket, Luden's and Shadowflame amplify the poke, and First Strike turns the opening rockets into gold. The Package's Valkyrie remains the escape or the engage.",
+  "primaryRole": "MID",
+  "optionalRoles": [],
+  "startingItems": [1056, 2003, 2003],
+  "items": [3020, 3100, 6655, 4645, 3089, 3135],
+  "situationalItems": [3157, 3102, 4646],
+  "runes": {
+    "primaryTree": 8300,
+    "keystone": 8369,
+    "primaryRunes": [8321, 8313, 8347],
+    "secondaryTree": 8200,
+    "secondaryRunes": [8226, 8237],
+    "statShards": [5007, 5008, 5011]
+  },
+  "summonerSpells": [4, 14],
+  "skillOrder": ["Q", "E", "W"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["ap", "poke", "spellblade"],
+  "ratings": {
+    "playability": 4,
+    "originality": 3,
+    "trollFactor": 2
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

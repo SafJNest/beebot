@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "neeko-imposter-syndrome",
+  "championId": 518,
+  "championKey": "Neeko",
+  "patch": "16.23",
+  "name": "Imposter Syndrome",
+  "description": "Support Neeko who disguises herself as her own carry, then pops the whole enemy team.",
+  "synergy": "Inherent Glamour lets Neeko look like an ally, so a support Neeko can walk up as the marksman and start Pop Blossom before anyone reacts. Tangle-Barbs roots and Pop Blossom stuns, both triggering Glacial Augment's slow zones, Hextech Rocketbelt gives a surprise dash, and Zhonya's protects the blossom channel.",
+  "primaryRole": "UTILITY",
+  "optionalRoles": [],
+  "startingItems": [3865, 2003, 2003],
+  "items": [3871, 3020, 3152, 3157, 6653, 3116],
+  "situationalItems": [3089, 4645, 4629],
+  "runes": {
+    "primaryTree": 8300,
+    "keystone": 8351,
+    "primaryRunes": [8321, 8345, 8347],
+    "secondaryTree": 8100,
+    "secondaryRunes": [8126, 8106],
+    "statShards": [5007, 5008, 5011]
+  },
+  "summonerSpells": [4, 14],
+  "skillOrder": ["E", "Q", "W"],
+  "firstLevels": ["E", "Q", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["disguise", "engage", "annoying", "root"],
+  "ratings": {
+    "playability": 4,
+    "originality": 4,
+    "trollFactor": 4
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

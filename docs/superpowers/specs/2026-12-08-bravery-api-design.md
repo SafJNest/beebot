@@ -91,7 +91,7 @@ Errori: 400 per champion/role/chaos/seed non validi (`LolApiParameters.invalid`)
 }
 ```
 
-`source`: `STATISTICAL` per STANDARD/SPICY/EXTREME (partono dagli snapshot), `RANDOM` per UNHINGED. `evolutionOrder` è `null` per i campioni senza evoluzioni.
+`source`: `STATISTICAL` per STANDARD/SPICY/EXTREME (partono dagli snapshot), `RANDOM` per UNHINGED, `CURATED` per TROLL quando esiste una build curata su R2 (`<soundBucket>/bravery/<patch>/<championId>/**.json`, escluse REJECTED/ARCHIVED, cache 10 min; senza role richiesto il ruolo si sceglie tra quelli della build). `evolutionOrder` è `null` per i campioni senza evoluzioni.
 
 ## Selezione champion/ruolo
 
@@ -110,7 +110,7 @@ Errori: 400 per champion/role/chaos/seed non validi (`LolApiParameters.invalid`)
 ## Componenti
 
 - `lol.model.ChaosLevel` (enum): `STANDARD, SPICY, EXTREME, UNHINGED`.
-- `lol.model.BraveryBuild` (record): campi della risposta, con `RunePage` annidato ed enum `Source { STATISTICAL, RANDOM }`.
+- `lol.model.BraveryBuild` (record): campi della risposta, con `RunePage` annidato ed enum `Source { STATISTICAL, RANDOM, CURATED }`.
 - `lol.service.BraveryCatalog` (record per patch, cache in `ConcurrentHashMap<String, BraveryCatalog>`): `champions`, `legendaries` (`ItemUtils.isCoreItem` + `maps["11"]` + `inStore != false` + senza `requiredChampion`/`requiredAlly`), `boots` (`ItemUtils.isBoots`, non `isUnupgradedBoots`), `supportItems`, `spells` (`modes` con `CLASSIC`), `runeStyles` (`styleId -> 4 righe`, parsato da `StaticDataService.getText(RedisKey.DDRAGON_RUNES, ...)` perché `PageRunes` perde la riga), `shards`.
 - `lol.service.BraveryRules` (utility statica, hardcoded): gruppi esclusivi (hydra, lifeline, tear, support, ...), `EXCLUDED`, `NO_BOOTS_CHAMPIONS` (Cassiopeia 69), `SHARDS`, `SUPPORT_ITEMS`, `canAdd(build, item)`.
 - `lol.service.BraveryService`: `generate(BraveryOptions)`; metodi `standard`, `worst`, `shuffle`, `unhinged` e helper `draw`/`permute`.

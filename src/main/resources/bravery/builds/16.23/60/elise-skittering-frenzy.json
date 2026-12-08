@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "elise-skittering-frenzy",
+  "championId": 60,
+  "championKey": "Elise",
+  "patch": "16.23",
+  "name": "Skittering Frenzy",
+  "description": "On-hit AP Elise who lives in spider form and shreds with magic-damage bites.",
+  "synergy": "Spider form's attacks deal bonus magic damage on-hit that scales with AP and Skittering Frenzy grants attack speed, so Nashor's Tooth and Guinsoo's Rageblade turn spider form into a duelist. Riftmaker adds health and omnivamp to the long fight, Lich Bane procs after Venomous Bite, and Rappel's descent triggers Sudden Impact.",
+  "primaryRole": "JUNGLE",
+  "optionalRoles": [],
+  "startingItems": [1101, 2003],
+  "items": [1101, 3115, 3006, 3124, 4633, 3100],
+  "situationalItems": [3157, 3089, 3091],
+  "runes": {
+    "primaryTree": 8000,
+    "keystone": 8010,
+    "primaryRunes": [9101, 9104, 8014],
+    "secondaryTree": 8100,
+    "secondaryRunes": [8143, 8135],
+    "statShards": [5005, 5008, 5011]
+  },
+  "summonerSpells": [11, 4],
+  "skillOrder": ["Q", "W", "E"],
+  "firstLevels": ["Q", "W", "E"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["on-hit", "ap", "attack-speed", "duelist"],
+  "ratings": {
+    "playability": 3,
+    "originality": 4,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

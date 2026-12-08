@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "hwei-gallery-curator",
+  "championId": 910,
+  "championKey": "Hwei",
+  "patch": "16.23",
+  "name": "Gallery Curator",
+  "description": "Support Hwei who paints roots, fears and slow zones until the enemy cannot move.",
+  "synergy": "Subject: Torment gives Hwei a fear, a root and a pull, all triggering Glacial Augment's slow zones, while Rylai's slows on every damaging painting. Liandry's burns targets caught in Molten Fissure and Spiraling Despair, Malignance shortens the ultimate and burns the ground under its target, and Zaz'Zak's adds an explosion per ability.",
+  "primaryRole": "UTILITY",
+  "optionalRoles": [],
+  "startingItems": [3865, 2003, 2003],
+  "items": [3871, 3020, 3116, 6653, 3118, 3089],
+  "situationalItems": [3157, 3135, 4645],
+  "runes": {
+    "primaryTree": 8300,
+    "keystone": 8351,
+    "primaryRunes": [8321, 8345, 8347],
+    "secondaryTree": 8200,
+    "secondaryRunes": [8226, 8237],
+    "statShards": [5007, 5008, 5011]
+  },
+  "summonerSpells": [4, 14],
+  "skillOrder": ["E", "Q", "W"],
+  "firstLevels": ["E", "Q", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["slow", "root", "fear", "zone-control"],
+  "ratings": {
+    "playability": 4,
+    "originality": 3,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

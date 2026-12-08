@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "vex-gloom-bodyguard",
+  "championId": 711,
+  "championKey": "Vex",
+  "patch": "16.23",
+  "name": "Gloom Bodyguard",
+  "description": "Support Vex who punishes every dash at her carry with a fear and resets Shadow Surge on kills.",
+  "synergy": "Doom 'n Gloom empowers Vex periodically and she gains it whenever a nearby enemy dashes, so divers on her marksman get feared. Shadow Surge recasts after takedowns, Ultimate Hunter shortens it further, and Zaz'Zak's adds an explosion to every ability hit. Zhonya's and Personal Space's shield keep her alive while she peels.",
+  "primaryRole": "UTILITY",
+  "optionalRoles": [],
+  "startingItems": [3865, 2003, 2003],
+  "items": [3871, 3020, 3157, 4646, 4645, 3089],
+  "situationalItems": [3135, 3102, 4629],
+  "runes": {
+    "primaryTree": 8100,
+    "keystone": 8112,
+    "primaryRunes": [8126, 8140, 8106],
+    "secondaryTree": 8300,
+    "secondaryRunes": [8321, 8347],
+    "statShards": [5007, 5008, 5011]
+  },
+  "summonerSpells": [4, 14],
+  "skillOrder": ["Q", "E", "W"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["role-swap", "anti-dash", "fear", "peel"],
+  "ratings": {
+    "playability": 4,
+    "originality": 3,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

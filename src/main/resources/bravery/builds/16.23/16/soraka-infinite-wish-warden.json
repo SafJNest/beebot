@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "soraka-infinite-wish-warden",
+  "championId": 16,
+  "championKey": "Soraka",
+  "patch": "16.23",
+  "name": "Infinite Wish Warden",
+  "description": "Top lane Soraka who heals herself through every trade and outlasts bruisers with health and regeneration.",
+  "synergy": "Starcall heals Soraka and gives her move speed, while Astral Infusion trades her own health for ally healing, so health and regeneration items fuel both spells. Spirit Visage, Revitalize and Warmog's amplify self-healing, Unending Despair adds a combat heal and Rod of Ages supplies health, mana and AP. Grasp of the Undying adds max-health damage and sustain to every melee-range Starcall poke.",
+  "primaryRole": "TOP",
+  "optionalRoles": [],
+  "startingItems": [1054, 2003],
+  "items": [6657, 3158, 3065, 2502, 3083, 4633],
+  "situationalItems": [2504, 3075, 6617],
+  "runes": {
+    "primaryTree": 8400,
+    "keystone": 8437,
+    "primaryRunes": [8446, 8444, 8453],
+    "secondaryTree": 8200,
+    "secondaryRunes": [8210, 8237],
+    "statShards": [5007, 5001, 5011]
+  },
+  "summonerSpells": [4, 12],
+  "skillOrder": ["Q", "W", "E"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["sustain", "role-swap", "tank", "heal"],
+  "ratings": {
+    "playability": 3,
+    "originality": 4,
+    "trollFactor": 4
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "monkeyking-cyclone-fortress",
+  "championId": 62,
+  "championKey": "MonkeyKing",
+  "patch": "16.23",
+  "name": "Cyclone Fortress",
+  "description": "Tank Wukong who spins inside the enemy team twice while burning auras do the damage.",
+  "synergy": "Cyclone can be cast twice and knocks up each time, keeping Wukong in the middle of the fight where Sunfire Aegis and Hollow Radiance burn everything around him. The double knockup triggers Aftershock, Thornmail and Randuin's punish the attackers, and Warrior Trickster's clone draws one more ability. Stone Skin rewards staying in combat, which is exactly where this build stands.",
+  "primaryRole": "JUNGLE",
+  "optionalRoles": [],
+  "startingItems": [1103, 2003],
+  "items": [1103, 3047, 3068, 6664, 3075, 3143],
+  "situationalItems": [6665, 3110, 2502],
+  "runes": {
+    "primaryTree": 8400,
+    "keystone": 8439,
+    "primaryRunes": [8446, 8473, 8242],
+    "secondaryTree": 8200,
+    "secondaryRunes": [8234, 8232],
+    "statShards": [5007, 5001, 5011]
+  },
+  "summonerSpells": [11, 4],
+  "skillOrder": ["E", "Q", "W"],
+  "firstLevels": ["E", "Q", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["tank", "knockup", "aura", "engage"],
+  "ratings": {
+    "playability": 4,
+    "originality": 3,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "aatrox-blood-well-bank",
+  "championId": 266,
+  "championKey": "Aatrox",
+  "patch": "16.23",
+  "name": "Blood Well Bank",
+  "description": "Aatrox who stacks every healing multiplier in the game until World Ender heals more than the enemy can hit.",
+  "synergy": "Deathbringer Stance and World Ender give Aatrox omnivamp and increased healing, so Spirit Visage, Revitalize and Endless Hunger's omnivamp all multiply the same heal. Overlord's Bloodmail grows stronger as he loses health between heals, Sterak's covers the burst and Infernal Chains holds targets inside the sweet spots of The Darkin Blade.",
+  "primaryRole": "TOP",
+  "optionalRoles": [],
+  "startingItems": [1055, 2003],
+  "items": [3047, 2517, 2501, 3065, 3053, 6333],
+  "situationalItems": [3156, 3026, 6610],
+  "runes": {
+    "primaryTree": 8000,
+    "keystone": 8010,
+    "primaryRunes": [9111, 9105, 8299],
+    "secondaryTree": 8400,
+    "secondaryRunes": [8473, 8453],
+    "statShards": [5007, 5008, 5011]
+  },
+  "summonerSpells": [4, 12],
+  "skillOrder": ["Q", "E", "W"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["sustain", "bruiser", "healing"],
+  "ratings": {
+    "playability": 4,
+    "originality": 3,
+    "trollFactor": 2
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

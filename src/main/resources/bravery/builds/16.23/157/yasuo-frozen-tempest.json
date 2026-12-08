@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "yasuo-frozen-tempest",
+  "championId": 157,
+  "championKey": "Yasuo",
+  "patch": "16.23",
+  "name": "Frozen Tempest",
+  "description": "Tank Yasuo who spams Steel Tempest to keep Iceborn Gauntlet fields everywhere and punches with Flow shields.",
+  "synergy": "Steel Tempest's cooldown drops with attack speed, so Yasuo casts it constantly and Iceborn Gauntlet's Spellblade frost field follows the next attack. Way of the Wanderer gives a Flow shield that triggers Shield Bash, Frozen Heart and Randuin's punish attackers, and Wind Wall still blocks the poke he cannot tank.",
+  "primaryRole": "TOP",
+  "optionalRoles": [],
+  "startingItems": [1054, 2003],
+  "items": [3006, 6662, 3110, 3143, 3053, 3742],
+  "situationalItems": [6665, 6333, 3075],
+  "runes": {
+    "primaryTree": 8400,
+    "keystone": 8437,
+    "primaryRunes": [8401, 8429, 8242],
+    "secondaryTree": 8000,
+    "secondaryRunes": [9111, 9104],
+    "statShards": [5005, 5001, 5011]
+  },
+  "summonerSpells": [4, 12],
+  "skillOrder": ["Q", "E", "W"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["tank", "spellblade", "shield", "slow"],
+  "ratings": {
+    "playability": 3,
+    "originality": 4,
+    "trollFactor": 4
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

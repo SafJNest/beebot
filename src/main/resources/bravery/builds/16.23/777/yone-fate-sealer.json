@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "yone-fate-sealer",
+  "championId": 777,
+  "championKey": "Yone",
+  "patch": "16.23",
+  "name": "Fate Sealer",
+  "description": "Support Yone who knocks up with Mortal Steel and Fate Sealed and punches with every Spirit Cleave shield.",
+  "synergy": "Spirit Cleave gives Yone a shield scaling with champions hit, which sets up Shield Bash, and Mortal Steel's third cast and Fate Sealed both knock up, triggering Aftershock. Bloodsong adds damage after each ability, Soul Unbound lets him engage and return to safety, and Knight's Vow plus Zeke's tie his durability to the carry.",
+  "primaryRole": "UTILITY",
+  "optionalRoles": [],
+  "startingItems": [3865, 2003, 2003],
+  "items": [3877, 3006, 3053, 3109, 3050, 3143],
+  "situationalItems": [6333, 3742, 3075],
+  "runes": {
+    "primaryTree": 8400,
+    "keystone": 8439,
+    "primaryRunes": [8401, 8473, 8242],
+    "secondaryTree": 8000,
+    "secondaryRunes": [9104, 8014],
+    "statShards": [5005, 5001, 5011]
+  },
+  "summonerSpells": [4, 14],
+  "skillOrder": ["Q", "W", "E"],
+  "firstLevels": ["Q", "W", "E"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["role-swap", "knockup", "shield", "engage"],
+  "ratings": {
+    "playability": 3,
+    "originality": 4,
+    "trollFactor": 4
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

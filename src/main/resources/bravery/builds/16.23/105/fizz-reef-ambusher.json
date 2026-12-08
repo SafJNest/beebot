@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "fizz-reef-ambusher",
+  "championId": 105,
+  "championKey": "Fizz",
+  "patch": "16.23",
+  "name": "Reef Ambusher",
+  "description": "On-hit AP Fizz jungler who clears with Seastone Trident and dodges the gank's answer with Playful.",
+  "synergy": "Seastone Trident empowers Fizz's attacks with magic damage and a bleed, so Nashor's Tooth adds on-hit magic to the same hits and Lich Bane procs after each ability. Hail of Blades makes the opening attacks after Urchin Strike fast, Playful and Urchin Strike trigger Sudden Impact, and Chum the Waters starts every gank from range.",
+  "primaryRole": "JUNGLE",
+  "optionalRoles": [],
+  "startingItems": [1101, 2003],
+  "items": [1101, 3115, 3100, 4633, 3157, 3089],
+  "situationalItems": [4645, 3135, 3102],
+  "runes": {
+    "primaryTree": 8100,
+    "keystone": 9923,
+    "primaryRunes": [8143, 8141, 8135],
+    "secondaryTree": 8000,
+    "secondaryRunes": [9101, 8017],
+    "statShards": [5005, 5008, 5011]
+  },
+  "summonerSpells": [11, 4],
+  "skillOrder": ["W", "E", "Q"],
+  "firstLevels": ["W", "E", "Q"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["on-hit", "ap", "role-swap", "dodge"],
+  "ratings": {
+    "playability": 3,
+    "originality": 3,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "twitch-plague-sprinkler",
+  "championId": 29,
+  "championKey": "Twitch",
+  "patch": "16.23",
+  "name": "Plague Sprinkler",
+  "description": "AP on-hit Twitch support who walks up invisible, sprays poison and cashes it in with magic damage.",
+  "synergy": "Deadly Venom stacks on attacks and Contaminate's damage scales with AP and venom stacks, so attack speed plus AP turn Contaminate into the finisher. Nashor's Tooth and Guinsoo's Rageblade make every venom-applying attack deal magic on-hit, and Zaz'Zak's adds an explosion when Contaminate hits. Ambush's camouflage plus Hail of Blades gives a fast venom stack on arrival.",
+  "primaryRole": "UTILITY",
+  "optionalRoles": [],
+  "startingItems": [3865, 2003, 2003],
+  "items": [3871, 3006, 3115, 3124, 6653, 3089],
+  "situationalItems": [3157, 3091, 4645],
+  "runes": {
+    "primaryTree": 8100,
+    "keystone": 9923,
+    "primaryRunes": [8143, 8140, 8105],
+    "secondaryTree": 8000,
+    "secondaryRunes": [9104, 8014],
+    "statShards": [5005, 5008, 5011]
+  },
+  "summonerSpells": [4, 14],
+  "skillOrder": ["E", "W", "Q"],
+  "firstLevels": ["E", "Q", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["ap", "on-hit", "camouflage", "role-swap"],
+  "ratings": {
+    "playability": 3,
+    "originality": 3,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

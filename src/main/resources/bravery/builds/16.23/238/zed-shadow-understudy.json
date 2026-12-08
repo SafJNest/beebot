@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "zed-shadow-understudy",
+  "championId": 238,
+  "championKey": "Zed",
+  "patch": "16.23",
+  "name": "Shadow Understudy",
+  "description": "Support Zed whose shadows poke, slow and zone the bot lane before Death Mark finishes the play.",
+  "synergy": "Living Shadow copies Razor Shuriken and Shadow Slash, so a support Zed pokes from two positions, and Shadow Slash slows targets hit by both Zed and a shadow. Bloodsong adds damage after each ability, Serylda's slows on ability hits, and Axiom Arc refunds Death Mark after takedowns. Energy means the support Zed never runs out of mana in lane.",
+  "primaryRole": "UTILITY",
+  "optionalRoles": [],
+  "startingItems": [3865, 2003, 2003],
+  "items": [3877, 3158, 3142, 6694, 6696, 3814],
+  "situationalItems": [3179, 6695, 6333],
+  "runes": {
+    "primaryTree": 8100,
+    "keystone": 8112,
+    "primaryRunes": [8139, 8140, 8106],
+    "secondaryTree": 8000,
+    "secondaryRunes": [9111, 9105],
+    "statShards": [5008, 5008, 5011]
+  },
+  "summonerSpells": [4, 14],
+  "skillOrder": ["Q", "E", "W"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["role-swap", "poke", "lethality", "slow"],
+  "ratings": {
+    "playability": 3,
+    "originality": 4,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

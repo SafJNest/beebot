@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "gangplank-fleet-admiral",
+  "championId": 41,
+  "championKey": "Gangplank",
+  "patch": "16.23",
+  "name": "Fleet Admiral",
+  "description": "AP Gangplank who plays the map with Cannon Barrage: a global, burning, long-range bombardment.",
+  "synergy": "Cannon Barrage can be cast anywhere and its damage scales with AP, so Horizon Focus' long-range bonus and Malignance's burning ground both trigger on every global cast; Malignance also lowers its cooldown. Axiom Arcanist raises the ultimate's damage and refunds cooldown on takedowns. Parrrley and Powder Keg still farm the lane and Remove Scurvy still cleanses, but the identity is supporting every fight from across the map.",
+  "primaryRole": "TOP",
+  "optionalRoles": [],
+  "startingItems": [1056, 2003, 2003],
+  "items": [3158, 3118, 4628, 6653, 3089, 4645],
+  "situationalItems": [3157, 3135, 3116],
+  "runes": {
+    "primaryTree": 8200,
+    "keystone": 8992,
+    "primaryRunes": [8224, 8210, 8237],
+    "secondaryTree": 8300,
+    "secondaryRunes": [8321, 8347],
+    "statShards": [5007, 5008, 5011]
+  },
+  "summonerSpells": [4, 12],
+  "skillOrder": ["Q", "E", "W"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["ap", "global", "ultimate", "burn"],
+  "ratings": {
+    "playability": 3,
+    "originality": 4,
+    "trollFactor": 4
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

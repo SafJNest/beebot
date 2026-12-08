@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "nautilus-abyssal-anchor",
+  "championId": 111,
+  "championKey": "Nautilus",
+  "patch": "16.23",
+  "name": "Abyssal Anchor",
+  "description": "Support Nautilus whose every root becomes a slow zone, a team buff and a move speed burst.",
+  "synergy": "Staggering Blow roots the first time Nautilus attacks each target, and Dredge Line and Depth Charge immobilize too, so Glacial Augment, Bandlepipes and Solstice Sleigh trigger again and again. Titan's Wrath shields him and sets up Shield Bash, Locket and Thornmail keep him in the fight.",
+  "primaryRole": "UTILITY",
+  "optionalRoles": [],
+  "startingItems": [3865, 2003, 2003],
+  "items": [3876, 3047, 2524, 3190, 3075, 3110],
+  "situationalItems": [3109, 6665, 3143],
+  "runes": {
+    "primaryTree": 8300,
+    "keystone": 8351,
+    "primaryRunes": [8321, 8345, 8410],
+    "secondaryTree": 8400,
+    "secondaryRunes": [8401, 8473],
+    "statShards": [5007, 5001, 5011]
+  },
+  "summonerSpells": [4, 14],
+  "skillOrder": ["Q", "E", "W"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["root", "slow", "engage", "team-buff"],
+  "ratings": {
+    "playability": 5,
+    "originality": 2,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

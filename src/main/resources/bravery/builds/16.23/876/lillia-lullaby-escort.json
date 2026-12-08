@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "lillia-lullaby-escort",
+  "championId": 876,
+  "championKey": "Lillia",
+  "patch": "16.23",
+  "name": "Lullaby Escort",
+  "description": "Support Lillia who keeps her carry fast and the enemy team asleep and burning.",
+  "synergy": "Blooming Blows gives Lillia stacking move speed on hit, and Dream-Laden Bough applies a max-health burn to every ability hit, so Deathfire Touch and Liandry's stack two more burns on the same targets. Swirlseed's slow triggers Solstice Sleigh's speed for Lillia and an ally, Shurelya's sprints the team in and Lilting Lullaby puts everyone carrying Dream Dust to sleep.",
+  "primaryRole": "UTILITY",
+  "optionalRoles": [],
+  "startingItems": [3865, 2003, 2003],
+  "items": [3876, 3009, 6653, 2065, 4629, 3157],
+  "situationalItems": [3116, 4633, 3089],
+  "runes": {
+    "primaryTree": 8200,
+    "keystone": 8992,
+    "primaryRunes": [8275, 8234, 8232],
+    "secondaryTree": 8300,
+    "secondaryRunes": [8321, 8410],
+    "statShards": [5007, 5010, 5011]
+  },
+  "summonerSpells": [4, 14],
+  "skillOrder": ["Q", "E", "W"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["role-swap", "move-speed", "burn", "sleep"],
+  "ratings": {
+    "playability": 4,
+    "originality": 3,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

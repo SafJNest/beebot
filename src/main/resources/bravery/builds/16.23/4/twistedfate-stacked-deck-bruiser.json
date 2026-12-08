@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "twistedfate-stacked-deck-bruiser",
+  "championId": 4,
+  "championKey": "TwistedFate",
+  "patch": "16.23",
+  "name": "Stacked Deck Bruiser",
+  "description": "On-hit Twisted Fate who lives in melee range of top laners and wins trades with cards and auto attacks.",
+  "synergy": "Stacked Deck empowers every fourth attack and gives TF attack speed, while Pick a Card is an empowered attack that applies on-hit effects. Guinsoo's, Wit's End, Blade of the Ruined King and Terminus turn those attacks into a sustained on-hit engine with magic resist and lifesteal for lane. Destiny plus Teleport still lets him join every fight on the map.",
+  "primaryRole": "TOP",
+  "optionalRoles": ["MID"],
+  "startingItems": [1055, 2003],
+  "items": [3006, 3124, 3091, 3153, 3302, 6672],
+  "situationalItems": [3115, 6333, 3026, 3053],
+  "runes": {
+    "primaryTree": 8000,
+    "keystone": 8008,
+    "primaryRunes": [9111, 9104, 8017],
+    "secondaryTree": 8400,
+    "secondaryRunes": [8444, 8451],
+    "statShards": [5005, 5008, 5011]
+  },
+  "summonerSpells": [4, 12],
+  "skillOrder": ["W", "E", "Q"],
+  "firstLevels": ["W", "Q", "E"],
+  "evolutionOrder": null,
+  "roleOverrides": {
+    "MID": {
+      "startingItems": [1055, 2003],
+      "summonerSpells": [4, 12]
+    }
+  },
+  "tags": ["on-hit", "attack-speed", "role-swap", "global"],
+  "ratings": {
+    "playability": 3,
+    "originality": 4,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

@@ -7,7 +7,9 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import com.safjnest.config.R2Settings;
@@ -22,10 +24,13 @@ import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3Configuration;
 import software.amazon.awssdk.services.s3.model.CopyObjectRequest;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
+import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
 import software.amazon.awssdk.services.s3.model.MetadataDirective;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
+import software.amazon.awssdk.services.s3.model.S3Object;
 
 public final class R2 implements AutoCloseable {
 
@@ -37,14 +42,16 @@ public final class R2 implements AutoCloseable {
 
     private final URI cdnBase;
     private final S3Client client;
+    private final String bucket;
 
     public R2(URI cdnBase) {
-        this(cdnBase, null);
+        this(cdnBase, null, null);
     }
 
-    R2(URI cdnBase, S3Client client) {
+    R2(URI cdnBase, S3Client client, String bucket) {
         this.cdnBase = cdnBase;
         this.client = client;
+        this.bucket = bucket;
     }
 
     public static void configure(R2Settings settings) {
@@ -52,7 +59,7 @@ public final class R2 implements AutoCloseable {
             return;
 
         URI cdnBase = cdnBase(settings.cdnUrl());
-        instance = new R2(cdnBase, uploadClient(settings));
+        instance = new R2(cdnBase, uploadClient(settings), settings.soundBucket());
     }
 
     public static R2 getInstance() {
@@ -83,12 +90,32 @@ public final class R2 implements AutoCloseable {
         return client != null;
     }
 
+    public String bucket() {
+        return bucket;
+    }
+
     public void upload(String bucket, String key, Path source, String contentType, Map<String, String> metadata) {
         upload(bucket, key, RequestBody.fromFile(source), contentType, metadata);
     }
 
     public void upload(String bucket, String key, byte[] source, String contentType) {
         upload(bucket, key, RequestBody.fromBytes(source), contentType, Map.of());
+    }
+
+    public List<String> list(String bucket, String prefix) {
+        requireClient();
+
+        ListObjectsV2Request request = ListObjectsV2Request.builder().bucket(bucket).prefix(prefix).build();
+        List<String> keys = new ArrayList<>();
+        for (S3Object object : client.listObjectsV2Paginator(request).contents())
+            keys.add(object.key());
+        return keys;
+    }
+
+    public byte[] read(String bucket, String key) {
+        requireClient();
+
+        return client.getObjectAsBytes(GetObjectRequest.builder().bucket(bucket).key(key).build()).asByteArray();
     }
 
     public void delete(String bucket, String key) {

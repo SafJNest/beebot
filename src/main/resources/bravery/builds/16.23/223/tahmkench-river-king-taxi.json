@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "tahmkench-river-king-taxi",
+  "championId": 223,
+  "championKey": "TahmKench",
+  "patch": "16.23",
+  "name": "River King Taxi",
+  "description": "Support Tahm Kench who swallows his carry and drives them across the map at full speed.",
+  "synergy": "Devour lets Tahm Kench swallow an ally and carry them while moving, and Abyssal Dive carries the devoured ally across long distances, so move speed items turn him into a taxi. Boots of Swiftness, Dead Man's Plate and Force of Nature stack speed, Solstice Sleigh adds more after Tongue Lash slows near allies, and the three-stack stun triggers Aftershock and Font of Life.",
+  "primaryRole": "UTILITY",
+  "optionalRoles": [],
+  "startingItems": [3865, 2003, 2003],
+  "items": [3876, 3009, 3742, 4401, 3109, 3083],
+  "situationalItems": [3075, 3084, 3190],
+  "runes": {
+    "primaryTree": 8400,
+    "keystone": 8439,
+    "primaryRunes": [8463, 8429, 8451],
+    "secondaryTree": 8200,
+    "secondaryRunes": [8234, 8232],
+    "statShards": [5007, 5010, 5011]
+  },
+  "summonerSpells": [4, 6],
+  "skillOrder": ["Q", "W", "E"],
+  "firstLevels": ["Q", "W", "E"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["move-speed", "peel", "taxi", "annoying"],
+  "ratings": {
+    "playability": 4,
+    "originality": 4,
+    "trollFactor": 4
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

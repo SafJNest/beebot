@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "ornn-forge-courier",
+  "championId": 516,
+  "championKey": "Ornn",
+  "patch": "16.23",
+  "name": "Forge Courier",
+  "description": "Support Ornn who carries the team's upgrades: tank items for himself, masterwork items for everyone later.",
+  "synergy": "Living Forge lets Ornn buy items anywhere and, later in the game, upgrade allies' items into masterwork versions, so a support Ornn hands the team power without needing gold for himself. Searing Charge and Call of the Forge God knock up, triggering Font of Life's healing for allies and Guardian's shields, and Bellows Breath makes targets brittle for the team.",
+  "primaryRole": "UTILITY",
+  "optionalRoles": [],
+  "startingItems": [3865, 2003, 2003],
+  "items": [3869, 3047, 3068, 6665, 3075, 3109],
+  "situationalItems": [3110, 3190, 6664],
+  "runes": {
+    "primaryTree": 8400,
+    "keystone": 8465,
+    "primaryRunes": [8463, 8429, 8451],
+    "secondaryTree": 8300,
+    "secondaryRunes": [8321, 8410],
+    "statShards": [5007, 5001, 5011]
+  },
+  "summonerSpells": [4, 14],
+  "skillOrder": ["W", "E", "Q"],
+  "firstLevels": ["Q", "W", "E"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["role-swap", "team-buff", "tank", "knockup"],
+  "ratings": {
+    "playability": 4,
+    "originality": 3,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "sion-afterlife-berserker",
+  "championId": 14,
+  "championKey": "Sion",
+  "patch": "16.23",
+  "name": "Afterlife Berserker",
+  "description": "Sion built to be more dangerous dead than alive: the second life becomes the main event.",
+  "synergy": "Glory in Death revives Sion with rapid attacks that heal and deal max-health damage, so attack speed, on-hit and health items all make the zombie form deadlier. Last Stand and the attack speed shard favour the low-health state, Blade of the Ruined King and Heartsteel add damage and health to each attack. It intentionally rewards dying in the right place, which is exactly why it is a troll build.",
+  "primaryRole": "TOP",
+  "optionalRoles": [],
+  "startingItems": [1054, 2003],
+  "items": [3006, 3153, 3084, 3053, 3083, 3748],
+  "situationalItems": [6665, 3075, 3072],
+  "runes": {
+    "primaryTree": 8400,
+    "keystone": 8437,
+    "primaryRunes": [8446, 8444, 8451],
+    "secondaryTree": 8000,
+    "secondaryRunes": [9104, 8299],
+    "statShards": [5005, 5001, 5011]
+  },
+  "summonerSpells": [4, 12],
+  "skillOrder": ["Q", "W", "E"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["passive-abuse", "health-stacking", "on-hit", "meme"],
+  "ratings": {
+    "playability": 2,
+    "originality": 4,
+    "trollFactor": 5
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

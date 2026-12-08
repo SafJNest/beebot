@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "id": "brand-five-fires",
+  "championId": 63,
+  "championKey": "Brand",
+  "patch": "16.23",
+  "name": "Five Fires",
+  "description": "Brand stacking every burn in the game on top of his own Blaze.",
+  "synergy": "Blaze already sets targets on fire, and Deathfire Touch, Liandry's Torment, Blackfire Torch and Malignance each add a separate burn or burning zone on ability damage. Pyroclasm bouncing between champions spreads all of them at once, Malignance lowers its cooldown, and Scorch adds one more fire to the first hit. The theme is literal: everything is burning.",
+  "primaryRole": "MID",
+  "optionalRoles": ["UTILITY"],
+  "startingItems": [1056, 2003, 2003],
+  "items": [3020, 2503, 6653, 3118, 3089, 3135],
+  "situationalItems": [3157, 3116, 4645],
+  "runes": {
+    "primaryTree": 8200,
+    "keystone": 8992,
+    "primaryRunes": [8226, 8210, 8237],
+    "secondaryTree": 8300,
+    "secondaryRunes": [8321, 8347],
+    "statShards": [5007, 5008, 5011]
+  },
+  "summonerSpells": [4, 14],
+  "skillOrder": ["W", "Q", "E"],
+  "firstLevels": ["Q", "W", "E"],
+  "evolutionOrder": null,
+  "roleOverrides": {
+    "UTILITY": {
+      "startingItems": [3865, 2003, 2003],
+      "items": [3871, 3020, 2503, 6653, 3118, 3089],
+      "situationalItems": [3157, 3116, 3135]
+    }
+  },
+  "tags": ["burn", "ap", "teamfight", "theme"],
+  "ratings": {
+    "playability": 4,
+    "originality": 2,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

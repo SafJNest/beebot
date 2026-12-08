@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "aurelionsol-starforge-furnace",
+  "championId": 136,
+  "championKey": "AurelionSol",
+  "patch": "16.23",
+  "name": "Starforge Furnace",
+  "description": "Top lane Aurelion Sol who channels Breath of Light into bruisers while stacking stardust safely.",
+  "synergy": "Breath of Light is a channeled stream of magic damage, so Conqueror stacks quickly and Liandry's and Rylai's apply to every tick. Riftmaker and Rod of Ages add the health to stand in melee range, while Cosmic Creator's stardust keeps growing his abilities from lane farm. Singularity's slow zone pairs with Rylai's to keep targets inside the breath.",
+  "primaryRole": "TOP",
+  "optionalRoles": [],
+  "startingItems": [1056, 2003, 2003],
+  "items": [3020, 6653, 3116, 4633, 6657, 3089],
+  "situationalItems": [3157, 2504, 3135],
+  "runes": {
+    "primaryTree": 8000,
+    "keystone": 8010,
+    "primaryRunes": [9111, 9105, 8299],
+    "secondaryTree": 8400,
+    "secondaryRunes": [8444, 8451],
+    "statShards": [5007, 5001, 5011]
+  },
+  "summonerSpells": [4, 12],
+  "skillOrder": ["Q", "E", "W"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["role-swap", "channel", "scaling", "burn"],
+  "ratings": {
+    "playability": 3,
+    "originality": 3,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

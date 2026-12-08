@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "senna-mist-collector",
+  "championId": 235,
+  "championKey": "Senna",
+  "patch": "16.23",
+  "name": "Mist Collector",
+  "description": "Lethality Senna who camouflages her team in Black Mist, clears their wards and snipes from the fog.",
+  "synergy": "Curse of the Black Mist camouflages Senna and nearby allies, which charges Umbral Glaive's true-damage attack and Sudden Impact when the camouflage ends, while the glaive's Blackout reveals wards on the approach. Bloodsong adds damage after Piercing Darkness, Youmuu's speeds up the mist walk, and Absolution keeps collecting souls for range and crit.",
+  "primaryRole": "UTILITY",
+  "optionalRoles": [],
+  "startingItems": [3865, 2003, 2003],
+  "items": [3877, 3158, 3179, 3142, 6695, 3814],
+  "situationalItems": [6696, 6694, 6676],
+  "runes": {
+    "primaryTree": 8000,
+    "keystone": 8021,
+    "primaryRunes": [8009, 9103, 8017],
+    "secondaryTree": 8100,
+    "secondaryRunes": [8143, 8141],
+    "statShards": [5008, 5008, 5011]
+  },
+  "summonerSpells": [4, 3],
+  "skillOrder": ["Q", "E", "W"],
+  "firstLevels": ["Q", "W", "E"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["camouflage", "vision-denial", "lethality", "poke"],
+  "ratings": {
+    "playability": 4,
+    "originality": 3,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

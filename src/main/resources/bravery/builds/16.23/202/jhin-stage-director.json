@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "jhin-stage-director",
+  "championId": 202,
+  "championKey": "Jhin",
+  "patch": "16.23",
+  "name": "Stage Director",
+  "description": "Support Jhin who roots whoever the carry touches and finishes the act with Curtain Call.",
+  "synergy": "Deadly Flourish roots champions recently damaged by Jhin's allies, and a support has an ally next to him all game, so the root lands reliably. Bloodsong's Spellblade adds damage after each ability, Dark Harvest collects from the long-range Curtain Call shots and Axiom Arc refunds the ultimate after takedowns. Whisper's crit-to-damage passive keeps working with The Collector's execute.",
+  "primaryRole": "UTILITY",
+  "optionalRoles": [],
+  "startingItems": [3865, 2003, 2003],
+  "items": [3877, 3158, 3142, 6694, 6696, 6676],
+  "situationalItems": [3179, 3814, 6695],
+  "runes": {
+    "primaryTree": 8100,
+    "keystone": 8128,
+    "primaryRunes": [8126, 8140, 8106],
+    "secondaryTree": 8300,
+    "secondaryRunes": [8321, 8347],
+    "statShards": [5008, 5008, 5011]
+  },
+  "summonerSpells": [4, 14],
+  "skillOrder": ["W", "Q", "E"],
+  "firstLevels": ["W", "Q", "E"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["role-swap", "root", "poke", "pick"],
+  "ratings": {
+    "playability": 4,
+    "originality": 3,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

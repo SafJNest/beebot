@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "belveth-every-fifth-bite",
+  "championId": 200,
+  "championKey": "Belveth",
+  "patch": "16.23",
+  "name": "Every Fifth Bite",
+  "description": "Bel'Veth whose absurd attack speed makes Hullbreaker's fifth-hit empowered attack happen constantly.",
+  "synergy": "Death in Lavender gives permanent attack speed stacks and Bel'Veth attacks more often than almost anyone, so Hullbreaker's every-fifth-attack bonus damage against champions, epic monsters and structures procs far more often than intended. Blade of the Ruined King and Terminus add on-hit damage, Guinsoo's adds more attack speed, and the Void Coral from takedowns pushes her even faster.",
+  "primaryRole": "JUNGLE",
+  "optionalRoles": [],
+  "startingItems": [1101, 2003],
+  "items": [1101, 3006, 3181, 3153, 3302, 3124],
+  "situationalItems": [3053, 6333, 3091],
+  "runes": {
+    "primaryTree": 8000,
+    "keystone": 8008,
+    "primaryRunes": [9111, 9104, 8299],
+    "secondaryTree": 8100,
+    "secondaryRunes": [8143, 8105],
+    "statShards": [5005, 5008, 5011]
+  },
+  "summonerSpells": [11, 4],
+  "skillOrder": ["Q", "E", "W"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["attack-speed", "on-hit", "objectives", "split-push"],
+  "ratings": {
+    "playability": 4,
+    "originality": 4,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

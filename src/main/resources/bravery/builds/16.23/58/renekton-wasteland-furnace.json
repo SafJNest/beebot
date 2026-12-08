@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "renekton-wasteland-furnace",
+  "championId": 58,
+  "championKey": "Renekton",
+  "patch": "16.23",
+  "name": "Wasteland Furnace",
+  "description": "Tank Renekton running four burning auras at once around his Dominus form.",
+  "synergy": "Dominus grows Renekton, adds health and deals damage around him; Sunfire Aegis, Hollow Radiance and Unending Despair each add another periodic area effect while he stays in melee. Heartsteel turns the extra health into stacking damage, Cull the Meek's healing scales with targets hit, and Ruthless Predator's stun keeps enemies inside the furnace. Thornmail punishes the auto attacks aimed at him.",
+  "primaryRole": "TOP",
+  "optionalRoles": [],
+  "startingItems": [1054, 2003],
+  "items": [3047, 3068, 6664, 3084, 2502, 3075],
+  "situationalItems": [6665, 2504, 3065],
+  "runes": {
+    "primaryTree": 8400,
+    "keystone": 8437,
+    "primaryRunes": [8446, 8444, 8242],
+    "secondaryTree": 8300,
+    "secondaryRunes": [8345, 8316],
+    "statShards": [5007, 5001, 5011]
+  },
+  "summonerSpells": [4, 12],
+  "skillOrder": ["Q", "W", "E"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["tank", "aura", "burn", "health-stacking"],
+  "ratings": {
+    "playability": 4,
+    "originality": 3,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

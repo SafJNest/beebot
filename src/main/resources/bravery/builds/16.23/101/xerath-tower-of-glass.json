@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "xerath-tower-of-glass",
+  "championId": 101,
+  "championKey": "Xerath",
+  "patch": "16.23",
+  "name": "Tower of Glass",
+  "description": "Top lane Xerath who artillery-farms from outside melee range with a mana shield built in.",
+  "synergy": "Archangel's Staff charges from Xerath's constant casting and turns into a shield, and its mana-to-AP conversion plus Blackfire Torch's mana fit Mana Surge's attack-based mana refunds. Eye of Destruction stuns melee champions that try to close in, Arcane Comet lands from every Arcanopulse, and Second Wind keeps him alive against the inevitable all-in.",
+  "primaryRole": "TOP",
+  "optionalRoles": [],
+  "startingItems": [1056, 2003, 2003],
+  "items": [3020, 3003, 2503, 6655, 3089, 4645],
+  "situationalItems": [3157, 3102, 3135],
+  "runes": {
+    "primaryTree": 8200,
+    "keystone": 8229,
+    "primaryRunes": [8226, 8233, 8237],
+    "secondaryTree": 8400,
+    "secondaryRunes": [8444, 8451],
+    "statShards": [5007, 5008, 5011]
+  },
+  "summonerSpells": [4, 12],
+  "skillOrder": ["Q", "W", "E"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["role-swap", "poke", "mana-scaling", "artillery"],
+  "ratings": {
+    "playability": 3,
+    "originality": 3,
+    "trollFactor": 4
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

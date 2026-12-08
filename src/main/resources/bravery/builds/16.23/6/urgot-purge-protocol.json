@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "urgot-purge-protocol",
+  "championId": 6,
+  "championKey": "Urgot",
+  "patch": "16.23",
+  "name": "Purge Protocol",
+  "description": "On-hit Urgot whose Purge machine-gun shreds everything while his legs keep firing.",
+  "synergy": "Purge makes Urgot attack automatically and applies on-hit effects at reduced strength, while Echoing Flames fires leg shotguns on top. Blade of the Ruined King, Terminus, Wit's End and Guinsoo's all scale on-hit and attack speed instead of the usual Hydra bruiser path. Sterak's Gage covers the short range of Purge, and Plated Steelcaps soften the auto attacks Urgot will trade back.",
+  "primaryRole": "TOP",
+  "optionalRoles": [],
+  "startingItems": [1054, 2003],
+  "items": [3047, 3153, 3302, 3091, 3124, 3053],
+  "situationalItems": [6333, 6665, 6672, 3156],
+  "runes": {
+    "primaryTree": 8000,
+    "keystone": 8008,
+    "primaryRunes": [9111, 9104, 8299],
+    "secondaryTree": 8400,
+    "secondaryRunes": [8473, 8242],
+    "statShards": [5005, 5008, 5011]
+  },
+  "summonerSpells": [4, 12],
+  "skillOrder": ["W", "Q", "E"],
+  "firstLevels": ["Q", "W", "E"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["on-hit", "attack-speed", "bruiser", "auto-attack"],
+  "ratings": {
+    "playability": 4,
+    "originality": 3,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

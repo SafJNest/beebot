@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "kayle-divine-bodyguard",
+  "championId": 10,
+  "championKey": "Kayle",
+  "patch": "16.23",
+  "name": "Divine Bodyguard",
+  "description": "Support Kayle whose whole job is keeping one ally alive with heals, speed and invulnerability.",
+  "synergy": "Celestial Blessing heals and hastes an ally and Divine Judgment makes them invulnerable, so heal-and-shield power and ability haste are the stats that matter. Axiom Arcanist increases the ultimate's healing and damage and reduces its cooldown on takedowns, and Summon Aery travels to the ally Kayle heals. Dream Maker, Redemption and Mikael's add more ways to save the carry; her passive still ranges up for late fights.",
+  "primaryRole": "UTILITY",
+  "optionalRoles": [],
+  "startingItems": [3865, 2003, 2003],
+  "items": [3870, 3158, 3107, 6617, 6616, 3222],
+  "situationalItems": [3504, 6620, 3157],
+  "runes": {
+    "primaryTree": 8200,
+    "keystone": 8214,
+    "primaryRunes": [8224, 8210, 8237],
+    "secondaryTree": 8300,
+    "secondaryRunes": [8345, 8347],
+    "statShards": [5007, 5010, 5011]
+  },
+  "summonerSpells": [4, 3],
+  "skillOrder": ["W", "Q", "E"],
+  "firstLevels": ["Q", "W", "E"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["enchanter", "heal", "invulnerability", "role-swap"],
+  "ratings": {
+    "playability": 3,
+    "originality": 4,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

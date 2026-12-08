@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "zilean-temporal-courier",
+  "championId": 26,
+  "championKey": "Zilean",
+  "patch": "16.23",
+  "name": "Temporal Courier",
+  "description": "Zilean that never stands still: stacked move speed for himself and the team, double bombs on demand and the slowest enemies on the map.",
+  "synergy": "Time Warp is a self or ally haste and an enemy slow; Rewind refreshes it together with Time Bomb. Solstice Sleigh grants move speed to Zilean and an ally whenever he slows an enemy near allies, Approach Velocity speeds him toward impaired enemies, and Shurelya's adds a team-wide sprint. Stormraider's Surge, Nimbus Cloak, Celerity and Waterwalking all stack movement on top of Boots of Swiftness, Cosmic Drive and Mejai's. The goal is maximum ability frequency while being impossible to catch.",
+  "primaryRole": "UTILITY",
+  "optionalRoles": ["MID"],
+  "startingItems": [3865, 2003, 2003],
+  "items": [3876, 3009, 2065, 4629, 3041, 4646],
+  "situationalItems": [3152, 3157, 3504, 3107],
+  "runes": {
+    "primaryTree": 8200,
+    "keystone": 8230,
+    "primaryRunes": [8275, 8234, 8232],
+    "secondaryTree": 8300,
+    "secondaryRunes": [8304, 8410],
+    "statShards": [5007, 5010, 5011]
+  },
+  "summonerSpells": [4, 6],
+  "skillOrder": ["Q", "E", "W"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {
+    "MID": {
+      "startingItems": [1056, 2003, 2003],
+      "items": [3009, 4629, 3041, 4646, 2065, 3152],
+      "situationalItems": [3157, 6655, 3102]
+    }
+  },
+  "tags": ["move-speed", "ability-haste", "utility", "kite", "annoying"],
+  "ratings": {
+    "playability": 4,
+    "originality": 4,
+    "trollFactor": 4
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [
+    {
+      "source": "Owner brief",
+      "note": "Concept requested by the Iodid owner; build reasoned and written internally."
+    }
+  ],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

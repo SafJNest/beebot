@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "ivern-daisy-overdrive",
+  "championId": 427,
+  "championKey": "Ivern",
+  "patch": "16.23",
+  "name": "Daisy Overdrive",
+  "description": "Support Ivern who builds full AP so Daisy hits like a tank-killer and his shields explode harder.",
+  "synergy": "Daisy's damage and Triggerseed's shield and explosion scale with Ivern's AP, so heal-and-shield power plus AP make both the summon and the shield stronger. Dream Maker and Ardent Censer buff the shielded ally, Staff of Flowing Water adds AP to both, and Rootcaller's root triggers Glacial Augment. Brushmaker creates bushes wherever the team needs them.",
+  "primaryRole": "UTILITY",
+  "optionalRoles": [],
+  "startingItems": [3865, 2003, 2003],
+  "items": [3870, 3158, 3504, 6616, 3116, 3089],
+  "situationalItems": [6617, 3107, 3157],
+  "runes": {
+    "primaryTree": 8300,
+    "keystone": 8351,
+    "primaryRunes": [8321, 8345, 8347],
+    "secondaryTree": 8400,
+    "secondaryRunes": [8463, 8453],
+    "statShards": [5007, 5008, 5011]
+  },
+  "summonerSpells": [4, 3],
+  "skillOrder": ["E", "Q", "W"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["summons", "shield", "role-swap", "ap"],
+  "ratings": {
+    "playability": 4,
+    "originality": 3,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

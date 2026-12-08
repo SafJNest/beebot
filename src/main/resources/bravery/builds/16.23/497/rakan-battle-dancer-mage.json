@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "rakan-battle-dancer-mage",
+  "championId": 497,
+  "championKey": "Rakan",
+  "patch": "16.23",
+  "name": "Battle Dancer Mage",
+  "description": "Full AP Rakan who turns Grand Entrance and The Quickness into a burst combo from the support role.",
+  "synergy": "Grand Entrance, Gleaming Quill and The Quickness all deal magic damage scaling with AP, and every dash triggers Sudden Impact for Electrocute. Hextech Rocketbelt adds another dash to land the knockup, Zaz'Zak's explodes on each ability hit, and Cosmic Drive speeds him up after dealing magic damage, stacking with The Quickness. Battle Dance still brings him back to safety on the carry.",
+  "primaryRole": "UTILITY",
+  "optionalRoles": [],
+  "startingItems": [3865, 2003, 2003],
+  "items": [3871, 3158, 3152, 4646, 4629, 3089],
+  "situationalItems": [3157, 4645, 3135],
+  "runes": {
+    "primaryTree": 8100,
+    "keystone": 8112,
+    "primaryRunes": [8143, 8140, 8105],
+    "secondaryTree": 8000,
+    "secondaryRunes": [9111, 9105],
+    "statShards": [5007, 5008, 5011]
+  },
+  "summonerSpells": [4, 14],
+  "skillOrder": ["W", "Q", "E"],
+  "firstLevels": ["W", "E", "Q"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["ap", "engage", "burst", "dash"],
+  "ratings": {
+    "playability": 3,
+    "originality": 3,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

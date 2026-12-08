@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "seraphine-crowd-surfer",
+  "championId": 147,
+  "championKey": "Seraphine",
+  "patch": "16.23",
+  "name": "Crowd Surfer",
+  "description": "Seraphine who keeps her whole team moving with every song and charm.",
+  "synergy": "Surround Sound shields and speeds up allies, Encore charms enemies, and Stage Presence echoes every third spell, so move speed effects come twice as often. Solstice Sleigh grants speed after each charm or Beat Drop slow near allies, Shurelya's adds a team sprint, and Celerity and Waterwalking keep Seraphine ahead of her own team.",
+  "primaryRole": "UTILITY",
+  "optionalRoles": [],
+  "startingItems": [3865, 2003, 2003],
+  "items": [3876, 3009, 2065, 6617, 6620, 3107],
+  "situationalItems": [3504, 3222, 6616],
+  "runes": {
+    "primaryTree": 8200,
+    "keystone": 8214,
+    "primaryRunes": [8226, 8234, 8232],
+    "secondaryTree": 8400,
+    "secondaryRunes": [8463, 8453],
+    "statShards": [5007, 5010, 5011]
+  },
+  "summonerSpells": [4, 3],
+  "skillOrder": ["W", "Q", "E"],
+  "firstLevels": ["Q", "W", "E"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["move-speed", "enchanter", "charm"],
+  "ratings": {
+    "playability": 4,
+    "originality": 3,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

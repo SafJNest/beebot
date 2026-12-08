@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "locke-self-immolator",
+  "championId": 805,
+  "championKey": "Locke",
+  "patch": "16.23",
+  "name": "Self-Immolator",
+  "description": "On-hit Locke who burns his own health with Soul Ignition on purpose to empower Last Stand and execute low targets.",
+  "synergy": "Soul Ignition grants attack speed and move speed while damaging Locke, then heals back part of it, which keeps him in Last Stand's damage range during the fight. His passive on-hit magic damage grows against low-health targets, so Nashor's Tooth and Guinsoo's Rageblade add more magic on-hit, Ritual Nails marks are consumed by attacks and Purgatory executes. Ashen Pursuit's dash triggers Sudden Impact.",
+  "primaryRole": "JUNGLE",
+  "optionalRoles": [],
+  "startingItems": [1101, 2003],
+  "items": [1101, 3115, 3006, 4633, 3124, 3157],
+  "situationalItems": [3089, 3100, 3091],
+  "runes": {
+    "primaryTree": 8000,
+    "keystone": 8008,
+    "primaryRunes": [9111, 9104, 8299],
+    "secondaryTree": 8100,
+    "secondaryRunes": [8143, 8106],
+    "statShards": [5005, 5008, 5011]
+  },
+  "summonerSpells": [11, 4],
+  "skillOrder": ["Q", "W", "E"],
+  "firstLevels": ["Q", "W", "E"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["on-hit", "low-health", "execute", "ap"],
+  "ratings": {
+    "playability": 3,
+    "originality": 4,
+    "trollFactor": 4
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

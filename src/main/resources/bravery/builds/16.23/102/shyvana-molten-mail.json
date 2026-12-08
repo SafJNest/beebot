@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "shyvana-molten-mail",
+  "championId": 102,
+  "championKey": "Shyvana",
+  "patch": "16.23",
+  "name": "Molten Mail",
+  "description": "Tank Shyvana who stacks Scalemail, shields with Inferno Aegis and punches back with every new shield.",
+  "synergy": "Inferno Aegis gives Shyvana a shield and move speed before detonating around her, so Shield Bash triggers on every cast and Sunfire plus Hollow Radiance keep burning in the same radius. Scalemail stacks from takedowns and large monsters keep improving her defenses, Emberstrike hits the target and the area around it, and Dragon's Descent makes enemies on its path flee.",
+  "primaryRole": "JUNGLE",
+  "optionalRoles": [],
+  "startingItems": [1103, 2003],
+  "items": [1103, 3047, 3068, 6664, 3075, 6665],
+  "situationalItems": [3143, 2504, 2502],
+  "runes": {
+    "primaryTree": 8000,
+    "keystone": 8010,
+    "primaryRunes": [9111, 9104, 8299],
+    "secondaryTree": 8400,
+    "secondaryRunes": [8401, 8473],
+    "statShards": [5007, 5001, 5011]
+  },
+  "summonerSpells": [11, 4],
+  "skillOrder": ["W", "Q", "E"],
+  "firstLevels": ["W", "Q", "E"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["tank", "shield", "aura", "burn"],
+  "ratings": {
+    "playability": 4,
+    "originality": 3,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

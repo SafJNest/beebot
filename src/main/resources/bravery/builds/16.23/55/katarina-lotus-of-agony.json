@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "katarina-lotus-of-agony",
+  "championId": 55,
+  "championKey": "Katarina",
+  "patch": "16.23",
+  "name": "Lotus of Agony",
+  "description": "Katarina whose Death Lotus slows, burns and shreds instead of relying on resets.",
+  "synergy": "Death Lotus deals many ticks of ability damage to every nearby champion, so Rylai's keeps them slowed inside it and Liandry's burns them for the whole channel. Malignance lowers the ultimate cooldown and leaves a magic-resist-shredding burn under each target, Riftmaker adds health and omnivamp to survive the channel. Shunpo resets still work; the build just makes the ultimate the main event.",
+  "primaryRole": "MID",
+  "optionalRoles": [],
+  "startingItems": [1056, 2003, 2003],
+  "items": [3020, 3118, 3116, 6653, 4633, 3089],
+  "situationalItems": [3157, 3102, 3135],
+  "runes": {
+    "primaryTree": 8200,
+    "keystone": 8992,
+    "primaryRunes": [8224, 8234, 8237],
+    "secondaryTree": 8000,
+    "secondaryRunes": [9111, 8014],
+    "statShards": [5008, 5008, 5011]
+  },
+  "summonerSpells": [4, 14],
+  "skillOrder": ["Q", "E", "W"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["ap", "ultimate", "slow", "burn"],
+  "ratings": {
+    "playability": 3,
+    "originality": 3,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

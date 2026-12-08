@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "ashe-glacial-warden",
+  "championId": 22,
+  "championKey": "Ashe",
+  "patch": "16.23",
+  "name": "Glacial Warden",
+  "description": "Tank Ashe whose frost slows feed the whole team with attack speed, healing and move speed.",
+  "synergy": "Frost Shot slows on every attack, which repeatedly triggers Bandlepipes' Fanfare (move speed for Ashe, attack speed for nearby allies) and Font of Life's ally healing. Iceborn Gauntlet adds a slowing field after Volley, Frozen Heart and Randuin's punish attackers, and the Enchanted Crystal Arrow stun triggers Aftershock. Ashe deals little damage herself; she makes her team faster and safer.",
+  "primaryRole": "UTILITY",
+  "optionalRoles": [],
+  "startingItems": [3865, 2003, 2003],
+  "items": [3869, 3009, 2524, 6662, 3110, 3143],
+  "situationalItems": [3109, 3190, 3050],
+  "runes": {
+    "primaryTree": 8400,
+    "keystone": 8439,
+    "primaryRunes": [8463, 8473, 8242],
+    "secondaryTree": 8300,
+    "secondaryRunes": [8345, 8410],
+    "statShards": [5007, 5001, 5011]
+  },
+  "summonerSpells": [4, 3],
+  "skillOrder": ["W", "Q", "E"],
+  "firstLevels": ["W", "Q", "E"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["slow", "tank", "team-buff", "role-swap"],
+  "ratings": {
+    "playability": 3,
+    "originality": 4,
+    "trollFactor": 4
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

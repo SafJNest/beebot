@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "zyra-botanical-marksman",
+  "championId": 143,
+  "championKey": "Zyra",
+  "patch": "16.23",
+  "name": "Botanical Marksman",
+  "description": "Zyra played as the bot lane carry: her plants are the auto attacks.",
+  "synergy": "Garden of Thorns spawns seeds that grow into attacking plants with Deadly Spines and Grasping Roots, giving Zyra sustained damage from range without auto attacks. Liandry's and Rylai's apply to her spell damage, Malignance shortens Stranglethorns and burns under hit champions, and Doran's Ring plus Heal fit the marksman lane's rhythm.",
+  "primaryRole": "BOT",
+  "optionalRoles": [],
+  "startingItems": [1056, 2003, 2003],
+  "items": [3020, 6653, 3116, 3118, 3089, 3135],
+  "situationalItems": [3157, 4645, 3102],
+  "runes": {
+    "primaryTree": 8200,
+    "keystone": 8992,
+    "primaryRunes": [8226, 8210, 8237],
+    "secondaryTree": 8300,
+    "secondaryRunes": [8321, 8347],
+    "statShards": [5007, 5008, 5011]
+  },
+  "summonerSpells": [4, 7],
+  "skillOrder": ["Q", "E", "W"],
+  "firstLevels": ["E", "Q", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["role-swap", "summons", "burn", "zone-control"],
+  "ratings": {
+    "playability": 4,
+    "originality": 3,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

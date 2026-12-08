@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "draven-gold-rush",
+  "championId": 119,
+  "championKey": "Draven",
+  "patch": "16.23",
+  "name": "Gold Rush",
+  "description": "Mid lane Draven who turns every takedown into gold, AD and a shorter ultimate.",
+  "synergy": "League of Draven cashes in Adoration stacks as bonus gold on champion kills, and Hubris adds permanent AD from takedowns, so both reward the same snowball. Axiom Arc refunds Whirling Death on takedowns, Youmuu's and Blood Rush give him the speed to roam from mid, and First Strike plus Cash Back stack yet more gold. Spinning Axes still provide the core damage.",
+  "primaryRole": "MID",
+  "optionalRoles": [],
+  "startingItems": [1055, 2003],
+  "items": [3142, 3006, 6697, 6696, 6694, 3814],
+  "situationalItems": [6676, 6333, 3026],
+  "runes": {
+    "primaryTree": 8300,
+    "keystone": 8369,
+    "primaryRunes": [8321, 8313, 8316],
+    "secondaryTree": 8100,
+    "secondaryRunes": [8139, 8135],
+    "statShards": [5008, 5008, 5011]
+  },
+  "summonerSpells": [4, 14],
+  "skillOrder": ["Q", "W", "E"],
+  "firstLevels": ["Q", "W", "E"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["gold", "snowball", "lethality", "role-swap"],
+  "ratings": {
+    "playability": 3,
+    "originality": 3,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "kaisa-void-seeker-sniper",
+  "championId": 145,
+  "championKey": "Kaisa",
+  "patch": "16.23",
+  "name": "Void Seeker Sniper",
+  "description": "AP Kai'Sa who evolves Void Seeker first and snipes the map with long-range marks.",
+  "synergy": "Void Seeker's evolution unlocks from AP and makes it refund cooldown on hit, so an AP Kai'Sa spams long-range marks that also apply Second Skin stacks. Horizon Focus rewards hits from long distance, Arcane Comet follows each hit, and Nashor's Tooth and Lich Bane add AP damage to the attacks that pop the plasma stacks.",
+  "primaryRole": "MID",
+  "optionalRoles": [],
+  "startingItems": [1056, 2003, 2003],
+  "items": [3020, 3115, 4628, 3100, 3089, 4645],
+  "situationalItems": [3157, 3135, 3124],
+  "runes": {
+    "primaryTree": 8200,
+    "keystone": 8229,
+    "primaryRunes": [8226, 8233, 8237],
+    "secondaryTree": 8300,
+    "secondaryRunes": [8321, 8347],
+    "statShards": [5007, 5008, 5011]
+  },
+  "summonerSpells": [4, 14],
+  "skillOrder": ["W", "Q", "E"],
+  "firstLevels": ["Q", "W", "E"],
+  "evolutionOrder": ["W", "E", "Q"],
+  "roleOverrides": {},
+  "tags": ["ap", "poke", "evolution", "role-swap"],
+  "ratings": {
+    "playability": 3,
+    "originality": 3,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

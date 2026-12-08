@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "aphelios-moonlight-lethality",
+  "championId": 523,
+  "championKey": "Aphelios",
+  "patch": "16.23",
+  "name": "Moonlight Lethality",
+  "description": "Aphelios built around lethality and slows instead of crit: Gravitum roots plus Serylda's never let go.",
+  "synergy": "The Hitman and the Seer passive lets Aphelios choose lethality among his bonuses, so lethality items fit his kit, and Gravitum's slow and root combine with Serylda's ability slow. The Collector executes low targets, Youmuu's helps him reposition between weapon swaps and Edge of Night blocks the engage he cannot dash away from.",
+  "primaryRole": "BOT",
+  "optionalRoles": [],
+  "startingItems": [1055, 2003],
+  "items": [6676, 3006, 3142, 6694, 3072, 3814],
+  "situationalItems": [3026, 6333, 3156],
+  "runes": {
+    "primaryTree": 8000,
+    "keystone": 8021,
+    "primaryRunes": [9101, 9103, 8014],
+    "secondaryTree": 8100,
+    "secondaryRunes": [8143, 8135],
+    "statShards": [5008, 5008, 5011]
+  },
+  "summonerSpells": [4, 7],
+  "skillOrder": ["Q", "W", "E"],
+  "firstLevels": ["Q", "W", "E"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["lethality", "slow", "weapons"],
+  "ratings": {
+    "playability": 3,
+    "originality": 3,
+    "trollFactor": 2
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

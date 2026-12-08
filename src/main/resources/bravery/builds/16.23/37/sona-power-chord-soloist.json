@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "id": "sona-power-chord-soloist",
+  "championId": 37,
+  "championKey": "Sona",
+  "patch": "16.23",
+  "name": "Power Chord Soloist",
+  "description": "Mid lane Sona who plays every Power Chord as a burst, weaving abilities and empowered attacks.",
+  "synergy": "Every third ability empowers Sona's next attack with a Power Chord, and Lich Bane adds its own Spellblade on the attack after each spell, so ability-attack weaving becomes the damage pattern. Nashor's Tooth adds on-hit magic damage to those attacks, Stormsurge and Shadowflame amplify the bursts, and Hymn of Valor's aura damage triggers Arcane Comet often.",
+  "primaryRole": "MID",
+  "optionalRoles": ["BOT"],
+  "startingItems": [1056, 2003, 2003],
+  "items": [3020, 3100, 3115, 4646, 4645, 3089],
+  "situationalItems": [3157, 3135, 3102],
+  "runes": {
+    "primaryTree": 8200,
+    "keystone": 8229,
+    "primaryRunes": [8226, 8210, 8237],
+    "secondaryTree": 8000,
+    "secondaryRunes": [8009, 8014],
+    "statShards": [5007, 5008, 5011]
+  },
+  "summonerSpells": [4, 14],
+  "skillOrder": ["Q", "E", "W"],
+  "firstLevels": ["Q", "W", "E"],
+  "evolutionOrder": null,
+  "roleOverrides": {
+    "BOT": {
+      "summonerSpells": [4, 7]
+    }
+  },
+  "tags": ["ap", "spellblade", "role-swap", "poke"],
+  "ratings": {
+    "playability": 3,
+    "originality": 4,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

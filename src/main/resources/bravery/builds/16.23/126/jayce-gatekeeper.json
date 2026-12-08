@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "jayce-gatekeeper",
+  "championId": 126,
+  "championKey": "Jayce",
+  "patch": "16.23",
+  "name": "Gatekeeper",
+  "description": "Support Jayce who pokes with gated Shock Blasts and hands Acceleration Gate speed to the whole team.",
+  "synergy": "Acceleration Gate gives move speed to allies who pass through it and boosts Shock Blast's range and damage, making Jayce a poke support with a team engage tool. Arcane Comet follows every gated blast, Manamune grows from the casting and Serylda's slows targets hit by abilities. Thundering Blow in hammer form is the peel button when divers arrive.",
+  "primaryRole": "UTILITY",
+  "optionalRoles": [],
+  "startingItems": [3865, 2003, 2003],
+  "items": [3877, 3158, 3004, 6694, 3814, 6696],
+  "situationalItems": [3142, 6333, 6695],
+  "runes": {
+    "primaryTree": 8200,
+    "keystone": 8229,
+    "primaryRunes": [8226, 8234, 8237],
+    "secondaryTree": 8300,
+    "secondaryRunes": [8321, 8347],
+    "statShards": [5007, 5008, 5011]
+  },
+  "summonerSpells": [4, 14],
+  "skillOrder": ["Q", "E", "W"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["poke", "move-speed", "role-swap"],
+  "ratings": {
+    "playability": 3,
+    "originality": 4,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

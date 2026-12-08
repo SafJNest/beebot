@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "illaoi-kraken-priestess",
+  "championId": 420,
+  "championKey": "Illaoi",
+  "patch": "16.23",
+  "name": "Kraken Priestess",
+  "description": "Jungle Illaoi who clears with tentacle slams and turns Leap of Faith into a jungle shrine.",
+  "synergy": "Tentacles slam for Illaoi whenever she uses Tentacle Smash or attacks with Harsh Lesson nearby, and they count as passive damage, so Spear of Shojin's ability and passive damage bonus applies to every slam. Black Cleaver shreds armor from multiple tentacle hits, Sterak's and Death's Dance keep her in the shrine, and Leap of Faith spawns more tentacles in the fight she starts.",
+  "primaryRole": "JUNGLE",
+  "optionalRoles": [],
+  "startingItems": [1101, 2003],
+  "items": [1101, 3071, 3161, 3053, 6333, 3065],
+  "situationalItems": [3181, 3156, 6665],
+  "runes": {
+    "primaryTree": 8000,
+    "keystone": 8010,
+    "primaryRunes": [9111, 9105, 8299],
+    "secondaryTree": 8400,
+    "secondaryRunes": [8444, 8453],
+    "statShards": [5007, 5008, 5011]
+  },
+  "summonerSpells": [11, 4],
+  "skillOrder": ["Q", "E", "W"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["role-swap", "summons", "bruiser", "zone-control"],
+  "ratings": {
+    "playability": 3,
+    "originality": 4,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

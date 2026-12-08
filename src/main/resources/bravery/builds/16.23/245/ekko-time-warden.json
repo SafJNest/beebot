@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "ekko-time-warden",
+  "championId": 245,
+  "championKey": "Ekko",
+  "patch": "16.23",
+  "name": "Time Warden",
+  "description": "Support Ekko who stuns with Parallel Convergence and rewinds himself out of every dive.",
+  "synergy": "Parallel Convergence stuns and shields Ekko, which triggers Glacial Augment's slow zones and Solstice Sleigh's move speed for him and an ally. Rylai's slows every Timewinder pass, Hextech Rocketbelt adds another dash to place the stun, and Chronobreak plus Zhonya's give him two escapes from the engage he started.",
+  "primaryRole": "UTILITY",
+  "optionalRoles": [],
+  "startingItems": [3865, 2003, 2003],
+  "items": [3876, 3020, 3152, 3116, 3157, 4629],
+  "situationalItems": [3089, 4645, 3100],
+  "runes": {
+    "primaryTree": 8300,
+    "keystone": 8351,
+    "primaryRunes": [8321, 8345, 8410],
+    "secondaryTree": 8200,
+    "secondaryRunes": [8234, 8232],
+    "statShards": [5007, 5008, 5011]
+  },
+  "summonerSpells": [4, 14],
+  "skillOrder": ["Q", "W", "E"],
+  "firstLevels": ["Q", "W", "E"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["role-swap", "stun", "slow", "escape"],
+  "ratings": {
+    "playability": 3,
+    "originality": 4,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

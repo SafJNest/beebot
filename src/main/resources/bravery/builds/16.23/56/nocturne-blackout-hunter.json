@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "nocturne-blackout-hunter",
+  "championId": 56,
+  "championKey": "Nocturne",
+  "patch": "16.23",
+  "name": "Blackout Hunter",
+  "description": "Lethality Nocturne who turns off the lights, deletes the wards and strikes from the unseen.",
+  "synergy": "Paranoia removes the enemy team's vision, which sets up Umbral Glaive's true-damage attack after being unseen, and Umbral Glaive's Blackout reveals wards on the way in. Sixth Sense and the glaive together leave the enemy jungle dark, Ultimate Hunter shortens Paranoia, and Bastionbreaker adds true damage to Duskbringer and Unspeakable Horror. Shroud of Darkness still blocks the one spell that could stop him.",
+  "primaryRole": "JUNGLE",
+  "optionalRoles": [],
+  "startingItems": [1102, 2003],
+  "items": [1102, 3179, 3158, 2520, 6694, 3814],
+  "situationalItems": [3142, 6333, 6697],
+  "runes": {
+    "primaryTree": 8100,
+    "keystone": 9923,
+    "primaryRunes": [8143, 8137, 8106],
+    "secondaryTree": 8000,
+    "secondaryRunes": [9101, 8299],
+    "statShards": [5008, 5008, 5011]
+  },
+  "summonerSpells": [11, 4],
+  "skillOrder": ["Q", "E", "W"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["lethality", "vision-denial", "global", "true-damage"],
+  "ratings": {
+    "playability": 4,
+    "originality": 3,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

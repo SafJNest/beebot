@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "id": "missfortune-bullet-rain-battlemage",
+  "championId": 21,
+  "championKey": "MissFortune",
+  "patch": "16.23",
+  "name": "Bullet Rain Battlemage",
+  "description": "AP Miss Fortune whose Bullet Time burns and slows the whole enemy team for its full duration.",
+  "synergy": "Bullet Time fires many ability waves that each deal damage, so Rylai's slows everyone inside the cone on every wave and Liandry's keeps burning them. Malignance reduces the ultimate's cooldown and leaves a magic-resist-shredding burn under every champion hit, and Make it Rain's area slows add more. Deathfire Touch adds a ramping burn to every ability hit.",
+  "primaryRole": "UTILITY",
+  "optionalRoles": ["MID"],
+  "startingItems": [3865, 2003, 2003],
+  "items": [3871, 3020, 3118, 6653, 3116, 3089],
+  "situationalItems": [3157, 3135, 4645],
+  "runes": {
+    "primaryTree": 8200,
+    "keystone": 8992,
+    "primaryRunes": [8226, 8234, 8237],
+    "secondaryTree": 8300,
+    "secondaryRunes": [8321, 8347],
+    "statShards": [5007, 5008, 5011]
+  },
+  "summonerSpells": [4, 14],
+  "skillOrder": ["E", "Q", "W"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {
+    "MID": {
+      "startingItems": [1056, 2003, 2003],
+      "items": [3020, 3118, 6653, 3116, 3089, 3135],
+      "situationalItems": [3157, 4645]
+    }
+  },
+  "tags": ["ap", "burn", "slow", "teamfight", "role-swap"],
+  "ratings": {
+    "playability": 4,
+    "originality": 3,
+    "trollFactor": 3
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}

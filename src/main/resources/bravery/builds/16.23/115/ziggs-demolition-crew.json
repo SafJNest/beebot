@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "ziggs-demolition-crew",
+  "championId": 115,
+  "championKey": "Ziggs",
+  "patch": "16.23",
+  "name": "Demolition Crew",
+  "description": "Top lane Ziggs whose only goal is erasing turrets before the enemy realizes he is there.",
+  "synergy": "Short Fuse empowers an attack every few seconds with bonus damage against turrets, and Satchel Charge can demolish turrets below a health threshold. Lich Bane adds a second empowered attack after each bomb, Nashor's adds magic on-hit, and Demolish speeds up the tower damage further. Teleport and long-range waveclear let him start sieging any lane.",
+  "primaryRole": "TOP",
+  "optionalRoles": [],
+  "startingItems": [1056, 2003, 2003],
+  "items": [3158, 3100, 6655, 3115, 3089, 3135],
+  "situationalItems": [3157, 3102, 4645],
+  "runes": {
+    "primaryTree": 8200,
+    "keystone": 8229,
+    "primaryRunes": [8226, 8210, 8237],
+    "secondaryTree": 8400,
+    "secondaryRunes": [8446, 8444],
+    "statShards": [5007, 5008, 5011]
+  },
+  "summonerSpells": [4, 12],
+  "skillOrder": ["Q", "W", "E"],
+  "firstLevels": ["Q", "E", "W"],
+  "evolutionOrder": null,
+  "roleOverrides": {},
+  "tags": ["siege", "tower", "role-swap", "split-push"],
+  "ratings": {
+    "playability": 3,
+    "originality": 4,
+    "trollFactor": 4
+  },
+  "provenance": "INTERNAL",
+  "author": "iodid-ai",
+  "inspirations": [],
+  "verification": "THEORETICAL",
+  "status": "PENDING_REVIEW",
+  "reviewedBy": null,
+  "createdAt": "2026-12-08",
+  "updatedAt": "2026-12-08"
+}
