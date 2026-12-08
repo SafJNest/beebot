@@ -23,6 +23,7 @@ import org.springframework.web.servlet.HandlerMapping;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyAdvice;
 
 import com.safjnest.config.Settings;
+import com.safjnest.lol.model.BraveryBuild;
 import com.safjnest.lol.model.ChampionTierList;
 import com.safjnest.lol.model.match.Match;
 import com.safjnest.lol.model.match.MatchPage;
@@ -48,7 +49,8 @@ public final class LolApiCache implements ResponseBodyAdvice<Object> {
         CHAMPION(WEEK_SECONDS, "champion"),
         RECORDS(WEEK_SECONDS, "records"),
         LEADERBOARD(12 * 60 * 60, "leaderboard"),
-        RANK_AGGREGATES(WEEK_SECONDS, "rank-aggregates");
+        RANK_AGGREGATES(WEEK_SECONDS, "rank-aggregates"),
+        BRAVERY(WEEK_SECONDS, "bravery");
 
         private final int seconds;
         private final String tag;
@@ -90,6 +92,8 @@ public final class LolApiCache implements ResponseBodyAdvice<Object> {
         HttpServletRequest http = servletRequest.getServletRequest();
         if (resource == Resource.LEADERBOARD && http.getParameter("summoner") != null)
             return body;
+        if (resource == Resource.BRAVERY && http.getParameter("seed") == null)
+            return body;
         if (resource == Resource.MATCH_LIST && (!(body instanceof MatchPage page)
                 || page.limit() != LolController.DEFAULT_MATCH_PAGE_SIZE || page.offset() != 0))
             return body;
@@ -118,6 +122,8 @@ public final class LolApiCache implements ResponseBodyAdvice<Object> {
                     && tierList.metadata().filter() != null ? tierList.metadata().filter().patch() : null;
                 yield validComponent(patch) ? resource.tag + "," + resource.tag + "-" + patch : resource.tag;
             }
+            case BRAVERY -> body instanceof BraveryBuild build && validComponent(build.patch())
+                ? resource.tag + "," + resource.tag + "-" + build.patch() : resource.tag;
             default -> resource.tag;
         };
     }

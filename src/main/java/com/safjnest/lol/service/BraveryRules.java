@@ -15,6 +15,8 @@ public final class BraveryRules {
         List.of(5001, 5011, 5013)
     );
 
+    public static final List<Integer> JUNGLE_PETS = List.of(1101, 1102, 1103);
+
     public static final Set<Integer> NO_BOOTS_CHAMPIONS = Set.of(CASSIOPEIA);
 
     public static final Set<Integer> EXCLUDED = Set.of();
@@ -34,7 +36,8 @@ public final class BraveryRules {
     public static boolean canAdd(List<Integer> build, int item, BraveryCatalog catalog) {
         if (build.contains(item))
             return false;
-        if (conflicts(build, item, catalog.bootSet()) || conflicts(build, item, catalog.supportSet()))
+        if (conflicts(build, item, catalog.bootSet()) || conflicts(build, item, catalog.supportSet())
+                || conflicts(build, item, catalog.jungleSet()))
             return false;
 
         for (Set<Integer> group : EXCLUSIVE_GROUPS.values()) {

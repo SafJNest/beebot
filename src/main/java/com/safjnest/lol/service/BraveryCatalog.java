@@ -3,6 +3,7 @@ package com.safjnest.lol.service;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -16,6 +17,7 @@ import org.json.simple.parser.ParseException;
 import com.safjnest.database.redis.RedisKey;
 import com.safjnest.lol.utils.ItemUtils;
 import com.safjnest.utils.HttpUtils;
+import com.safjnest.utils.ParseUtils;
 
 import no.stelar7.api.r4j.pojo.lol.staticdata.item.Item;
 import no.stelar7.api.r4j.pojo.lol.staticdata.summonerspell.StaticSummonerSpell;
@@ -25,7 +27,9 @@ public record BraveryCatalog(
     List<Integer> champions,
     List<Integer> legendaries,
     List<Integer> boots,
+    List<Integer> upgradedBoots,
     List<Integer> supportItems,
+    List<Integer> jungleItems,
     List<Integer> spells,
     Map<Integer, RuneStyle> runeStyles,
     List<Integer> styles
@@ -48,11 +52,17 @@ public record BraveryCatalog(
     }
 
     public Set<Integer> bootSet() {
-        return Set.copyOf(boots);
+        Set<Integer> result = new HashSet<>(boots);
+        result.addAll(upgradedBoots);
+        return Set.copyOf(result);
     }
 
     public Set<Integer> supportSet() {
         return Set.copyOf(supportItems);
+    }
+
+    public Set<Integer> jungleSet() {
+        return Set.copyOf(jungleItems);
     }
 
     // ============================================================================
@@ -63,6 +73,7 @@ public record BraveryCatalog(
         List<Integer> champions = sorted(StaticDataService.getChampions().keySet());
         List<Integer> legendaries = new ArrayList<>();
         List<Integer> boots = new ArrayList<>();
+        List<Integer> upgradedBoots = new ArrayList<>();
         List<Integer> supportItems = new ArrayList<>();
 
         for (Map.Entry<Integer, Item> entry : items.entrySet()) {
@@ -75,11 +86,19 @@ public record BraveryCatalog(
                 if (item.getInto() == null || item.getInto().isEmpty())
                     supportItems.add(id);
             } else if (ItemUtils.isBoots(item, items)) {
-                if (!ItemUtils.isUnupgradedBoots(id) && isPurchasable(item))
+                if (isUpgradedBoots(item, items))
+                    upgradedBoots.add(id);
+                else if (!ItemUtils.isUnupgradedBoots(id) && isPurchasable(item))
                     boots.add(id);
             } else if (ItemUtils.isCoreItem(item, items)) {
                 legendaries.add(id);
             }
+        }
+
+        List<Integer> jungleItems = new ArrayList<>();
+        for (Integer id : BraveryRules.JUNGLE_PETS) {
+            if (items.containsKey(id))
+                jungleItems.add(id);
         }
 
         List<Integer> spells = new ArrayList<>();
@@ -95,7 +114,9 @@ public record BraveryCatalog(
             champions,
             sorted(legendaries),
             sorted(boots),
+            sorted(upgradedBoots),
             sorted(supportItems),
+            sorted(jungleItems),
             sorted(spells),
             Map.copyOf(runeStyles),
             sorted(runeStyles.keySet())
@@ -110,6 +131,18 @@ public record BraveryCatalog(
         boolean onRift = maps != null && Boolean.TRUE.equals(maps.get(SUMMONERS_RIFT));
         boolean championBound = item.getRequiredChampion() != null && !item.getRequiredChampion().isBlank();
         return onRift && !championBound && !item.isHideFromAll();
+    }
+
+    private static boolean isUpgradedBoots(Item item, Map<Integer, Item> items) {
+        if (item.getFrom() == null)
+            return false;
+
+        for (String component : item.getFrom()) {
+            Item from = items.get(ParseUtils.parseInt(component));
+            if (from != null && ItemUtils.isBoots(from, items) && !ItemUtils.isUnupgradedBoots(from.getId()))
+                return true;
+        }
+        return false;
     }
 
     private static boolean isPurchasable(Item item) {

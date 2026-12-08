@@ -11,6 +11,8 @@ import org.springframework.web.bind.annotation.RestController;
 import com.safjnest.lol.model.BraveryBuild;
 import com.safjnest.lol.model.ChaosLevel;
 import com.safjnest.lol.service.BraveryService;
+import com.safjnest.spring.controller.lol.LolApiCache.Cached;
+import com.safjnest.spring.controller.lol.LolApiCache.Resource;
 import com.safjnest.utils.ParseUtils;
 
 import no.stelar7.api.r4j.basic.constants.types.lol.LaneType;
@@ -28,6 +30,7 @@ public class BraveryController {
     }
 
     @GetMapping("/bravery")
+    @Cached(Resource.BRAVERY)
     public ResponseEntity<?> bravery(
             @RequestParam(value = "champion", required = false) String championValue,
             @RequestParam(value = "role", required = false) String roleValue,
