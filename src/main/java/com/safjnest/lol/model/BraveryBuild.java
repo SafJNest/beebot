@@ -19,10 +19,13 @@ public record BraveryBuild(
     List<Integer> summonerSpells,
     List<String> skillOrder,
     @JsonInclude(JsonInclude.Include.ALWAYS) List<String> evolutionOrder,
-    Source source
+    Source source,
+    @JsonInclude(JsonInclude.Include.NON_NULL) Troll troll
 ) {
 
     public enum Source { STATISTICAL, RANDOM }
+
+    public record Troll(String strategy, String name) {}
 
     public BraveryBuild {
         items = List.copyOf(items);

@@ -4,9 +4,10 @@ public enum ChaosLevel {
     STANDARD,
     SPICY,
     EXTREME,
-    UNHINGED;
+    UNHINGED,
+    TROLL;
 
     public boolean usesSnapshot() {
-        return this != UNHINGED;
+        return this == STANDARD || this == SPICY || this == EXTREME;
     }
 }

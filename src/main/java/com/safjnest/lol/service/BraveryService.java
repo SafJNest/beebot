@@ -28,7 +28,7 @@ import no.stelar7.api.r4j.basic.constants.types.lol.LaneType;
 
 public final class BraveryService {
 
-    public static final int ENGINE_VERSION = 4;
+    public static final int ENGINE_VERSION = 5;
     public static final long MAX_SEED = (1L << 53) - 1;
 
     private static final Logger LOG = LoggerFactory.getLogger(BraveryService.class);
@@ -39,7 +39,9 @@ public final class BraveryService {
     private static final long GENERATED_SEED_BOUND = 1L << 31;
     private static final int BUILD_SIZE = 6;
     private static final int WORST_POOL_SIZE = 10;
-    private static final int NEVER_PLAYED_SLOTS = 3;
+    private static final int ANTI_SYNERGY_SLOTS = 3;
+    private static final String THEME = "THEME";
+    private static final String TRANSPLANT = "TRANSPLANT";
     private static final int MAX_SKILL_POINTS = 5;
 
     public record Options(Integer championId, LaneType role, ChaosLevel chaos, Long seed, String patch) {}
@@ -53,8 +55,14 @@ public final class BraveryService {
         RuneSignature runes,
         List<Integer> spells,
         List<Integer> skills,
-        List<Integer> evolutions
-    ) {}
+        List<Integer> evolutions,
+        BraveryBuild.Troll troll
+    ) {
+
+        Draft withTroll(BraveryBuild.Troll value) {
+            return new Draft(items, roleItems, recommendedBoots, runes, spells, skills, evolutions, value);
+        }
+    }
 
     private record Score(int id, int matches, int wins) {
 
@@ -85,11 +93,13 @@ public final class BraveryService {
 
         Draft draft = switch (chaos) {
             case STANDARD -> standard(draw(variants(pick, patch), random));
-            case SPICY -> shuffle(standard(draw(variants(pick, patch), random)), pick, catalog, false, random);
+            case SPICY -> shuffle(standard(draw(lowestWinrate(variants(pick, patch)), random)), pick, catalog, false, random);
             case EXTREME -> shuffle(worst(variants(pick, patch), pick, catalog, random), pick, catalog, true, random);
             case UNHINGED -> unhinged(pick, catalog, random);
+            case TROLL -> troll(pick, patch, catalog, random);
         };
-        Source source = chaos.usesSnapshot() ? Source.STATISTICAL : Source.RANDOM;
+        boolean statistical = chaos.usesSnapshot() || draft.troll() != null && TRANSPLANT.equals(draft.troll().strategy());
+        Source source = statistical ? Source.STATISTICAL : Source.RANDOM;
         BraveryBuild build = assemble(seed, patch, chaos, pick, enforceRole(draft, pick, catalog, random), catalog, source);
 
         saveStored(build);
@@ -104,27 +114,34 @@ public final class BraveryService {
             return new Pick(options.championId(), options.role());
         }
 
+        List<Pick> pool = new ArrayList<>();
+        for (Pick entry : indexed(patch)) {
+            if (options.championId() != null && entry.champion() != options.championId())
+                continue;
+            if (options.role() != null && entry.role() != options.role())
+                continue;
+
+            pool.add(entry);
+        }
+
+        if (pool.isEmpty())
+            throw new Exception(Exception.Type.NOT_FOUND, "bravery_pool_empty",
+                "No indexed champion/role matches the request for patch " + patch);
+        return draw(pool, random);
+    }
+
+    private List<Pick> indexed(String patch) {
         List<ChampionIndexable> indexables = patch.equals(PatchUtils.getPatch())
             ? championService.getIndexables()
             : MongoDB.findChampionIndexables(patch);
 
         List<Pick> pool = new ArrayList<>();
         for (ChampionIndexable entry : indexables) {
-            if (entry.games() <= 0 || entry.role() == null || !entry.indexable())
-                continue;
-            if (options.championId() != null && entry.champion() != options.championId())
-                continue;
-            if (options.role() != null && entry.role() != options.role())
-                continue;
-
-            pool.add(new Pick(entry.champion(), entry.role()));
+            if (entry.games() > 0 && entry.role() != null && entry.indexable())
+                pool.add(new Pick(entry.champion(), entry.role()));
         }
         pool.sort(Comparator.comparingInt(Pick::champion).thenComparing(pick -> pick.role().name()));
-
-        if (pool.isEmpty())
-            throw new Exception(Exception.Type.NOT_FOUND, "bravery_pool_empty",
-                "No indexed champion/role matches the request for patch " + patch);
-        return draw(pool, random);
+        return pool;
     }
 
     private static Pick pickAny(Options options, BraveryCatalog catalog, Random random) {
@@ -190,7 +207,7 @@ public final class BraveryService {
         RuneSignature runes = variant.runeOptions().getFirst().configuration();
         Build.SummonerSpellOption spells = variant.summonerSpellOptions().getFirst();
         return new Draft(items, roleItems, boots, runes, List.of(spells.getSpell1(), spells.getSpell2()),
-            skills(variant), evolutions(variant));
+            skills(variant), evolutions(variant), null);
     }
 
     private static Draft worst(List<Build> variants, Pick pick, BraveryCatalog catalog, Random random) {
@@ -230,29 +247,17 @@ public final class BraveryService {
         for (int index = 0; index < Math.min(WORST_POOL_SIZE, ranked.size()); index++)
             pool.add(ranked.get(index).id());
 
-        List<Integer> neverPlayed = new ArrayList<>();
-        for (Integer item : catalog.legendaries()) {
-            if (!items.containsKey(item))
-                neverPlayed.add(item);
-        }
-
+        List<Integer> antiSynergy = catalog.antiSynergy(pick.champion());
         int legendarySlots = BraveryRules.NO_BOOTS_CHAMPIONS.contains(pick.champion()) ? BUILD_SIZE : BUILD_SIZE - 1;
-        List<Integer> build = fill(new ArrayList<>(), neverPlayed, NEVER_PLAYED_SLOTS, catalog, random);
+        List<Integer> build = fill(new ArrayList<>(), antiSynergy, ANTI_SYNERGY_SLOTS, catalog, random);
         build = fill(build, pool, legendarySlots, catalog, random);
+        build = fill(build, antiSynergy, legendarySlots, catalog, random);
         build = fill(build, catalog.legendaries(), legendarySlots, catalog, random);
-
-        List<Integer> spellPool = new ArrayList<>();
-        for (Integer spell : catalog.spells()) {
-            if (spell != BraveryRules.SMITE)
-                spellPool.add(spell);
-        }
-        int firstSpell = spellPool.remove(index(spellPool.size(), random));
-        int secondSpell = draw(spellPool, random);
 
         Build first = variants.getFirst();
         RuneSignature runes = worstRunes == null ? first.runeOptions().getFirst().configuration() : worstRunes.configuration();
-        return new Draft(build, List.of(), recommendedBoots, runes, List.of(firstSpell, secondSpell),
-            skills(first), evolutions(first));
+        return new Draft(build, List.of(), recommendedBoots, runes, randomSpells(catalog, random),
+            skills(first), evolutions(first), null);
     }
 
     private static Draft shuffle(Draft source, Pick pick, BraveryCatalog catalog, boolean rerollKeystone, Random random) {
@@ -282,31 +287,69 @@ public final class BraveryService {
         List<Integer> items = withBoots(permute(legendaries, random), boots, random);
 
         return new Draft(items, source.roleItems(), source.recommendedBoots(), runes, source.spells(),
-            permute(source.skills(), random), source.evolutions() == null ? null : permute(source.evolutions(), random));
+            permute(source.skills(), random), source.evolutions() == null ? null : permute(source.evolutions(), random), source.troll());
     }
 
     private static Draft unhinged(Pick pick, BraveryCatalog catalog, Random random) {
         Integer boots = BraveryRules.NO_BOOTS_CHAMPIONS.contains(pick.champion()) ? null : draw(bootPool(pick, catalog), random);
-
         List<Integer> legendaries = fill(new ArrayList<>(), catalog.legendaries(), boots == null ? BUILD_SIZE : BUILD_SIZE - 1, catalog, random);
 
-        int primaryId = draw(catalog.styles(), random);
-        List<Integer> secondaryStyles = new ArrayList<>(catalog.styles());
-        secondaryStyles.remove(Integer.valueOf(primaryId));
-        int secondaryId = draw(secondaryStyles, random);
-
-        BraveryCatalog.RuneStyle primary = catalog.runeStyles().get(primaryId);
-        int keystone = draw(primary.rows().getFirst(), random);
-        RuneSignature runes = new RuneSignature(primaryId, keystone, primaryRunes(primary, random), secondaryId,
-            secondaryRunes(catalog.runeStyles().get(secondaryId), random), shards(random));
-
-        List<Integer> spellPool = new ArrayList<>(catalog.spells());
-        int firstSpell = spellPool.remove(index(spellPool.size(), random));
-        int secondSpell = draw(spellPool, random);
+        RuneSignature runes = randomRunes(catalog, random);
+        List<Integer> spells = randomSpells(catalog, random);
 
         List<Integer> items = withBoots(legendaries, boots, random);
-        return new Draft(items, List.of(), Set.of(), runes, List.of(firstSpell, secondSpell), permute(BASIC_SKILLS, random), null);
+        return new Draft(items, List.of(), Set.of(), runes, spells, permute(BASIC_SKILLS, random), null, null);
     }
+
+    private Draft troll(Pick pick, String patch, BraveryCatalog catalog, Random random) {
+        List<String> strategies = new ArrayList<>();
+        if (!catalog.themeNames().isEmpty())
+            strategies.add(THEME);
+        strategies.add(TRANSPLANT);
+
+        return switch (draw(strategies, random)) {
+            case THEME -> theme(pick, catalog, random);
+            default -> transplant(pick, patch, catalog, random);
+        };
+    }
+
+    private static Draft theme(Pick pick, BraveryCatalog catalog, Random random) {
+        String theme = draw(catalog.themeNames(), random);
+        List<Integer> themeBoots = catalog.themeBoots().getOrDefault(theme, List.of());
+
+        Integer boots = null;
+        if (!BraveryRules.NO_BOOTS_CHAMPIONS.contains(pick.champion()))
+            boots = draw(themeBoots.isEmpty() ? bootPool(pick, catalog) : themeBoots, random);
+
+        int legendarySlots = boots == null ? BUILD_SIZE : BUILD_SIZE - 1;
+        List<Integer> legendaries = fill(new ArrayList<>(), catalog.themes().get(theme), legendarySlots, catalog, random);
+        legendaries = fill(legendaries, catalog.legendaries(), legendarySlots, catalog, random);
+
+        RuneSignature runes = randomRunes(catalog, random);
+        List<Integer> spells = randomSpells(catalog, random);
+
+        List<Integer> items = withBoots(permute(legendaries, random), boots, random);
+        return new Draft(items, List.of(), Set.of(), runes, spells, permute(BASIC_SKILLS, random), null,
+            new BraveryBuild.Troll(THEME, theme));
+    }
+
+    private Draft transplant(Pick pick, String patch, BraveryCatalog catalog, Random random) {
+        List<Pick> donors = new ArrayList<>();
+        for (Pick entry : indexed(patch)) {
+            if (entry.champion() != pick.champion())
+                donors.add(entry);
+        }
+        if (donors.isEmpty())
+            throw new Exception(Exception.Type.NOT_FOUND, "bravery_pool_empty",
+                "No indexed champion is available as transplant donor for patch " + patch);
+
+        Pick donor = draw(donors, random);
+        Draft source = standard(draw(variants(donor, patch), random));
+        String name = catalog.championNames().getOrDefault(donor.champion(), String.valueOf(donor.champion())) + " " + donor.role();
+        return new Draft(source.items(), source.roleItems(), source.recommendedBoots(), source.runes(), source.spells(),
+            source.skills(), null, new BraveryBuild.Troll(TRANSPLANT, name));
+    }
+
 
     private static Draft enforceRole(Draft draft, Pick pick, BraveryCatalog catalog, Random random) {
         Set<Integer> support = catalog.supportSet();
@@ -316,6 +359,12 @@ public final class BraveryService {
 
         List<Integer> items = new ArrayList<>(draft.items());
         items.removeIf(item -> support.contains(item) && pick.role() != LaneType.UTILITY || jungle.contains(item) && !jungler);
+        if (pick.role() != LaneType.MID) {
+            for (int index = 0; index < items.size(); index++) {
+                if (catalog.upgradedBootSet().contains(items.get(index)))
+                    items.set(index, draw(catalog.boots(), random));
+            }
+        }
 
         List<Integer> required = switch (pick.role()) {
             case UTILITY -> catalog.supportItems();
@@ -347,7 +396,7 @@ public final class BraveryService {
             spells.set(spells.indexOf(BraveryRules.SMITE), draw(pool, random));
         }
 
-        return new Draft(items, draft.roleItems(), draft.recommendedBoots(), draft.runes(), spells, draft.skills(), draft.evolutions());
+        return new Draft(items, draft.roleItems(), draft.recommendedBoots(), draft.runes(), spells, draft.skills(), draft.evolutions(), draft.troll());
     }
 
     private static int roleItem(List<Integer> preferred, List<Integer> required, Random random) {
@@ -379,7 +428,35 @@ public final class BraveryService {
         );
 
         return new BraveryBuild(ENGINE_VERSION, seed, patch, chaos, pick.champion(), pick.role(), draft.items(), runes,
-            draft.spells(), keys(draft.skills()), draft.evolutions() == null ? null : keys(draft.evolutions()), source);
+            draft.spells(), keys(draft.skills()), draft.evolutions() == null ? null : keys(draft.evolutions()), source, draft.troll());
+    }
+
+    private static List<Build> lowestWinrate(List<Build> variants) {
+        List<Build> ordered = new ArrayList<>(variants);
+        ordered.sort(Comparator.comparingDouble(Build::winrate).thenComparing((Build build) -> build.coreBuilds().getFirst().id()));
+        return ordered.subList(0, (ordered.size() + 1) / 2);
+    }
+
+    private static RuneSignature randomRunes(BraveryCatalog catalog, Random random) {
+        int primaryId = draw(catalog.styles(), random);
+        List<Integer> secondaryStyles = new ArrayList<>(catalog.styles());
+        secondaryStyles.remove(Integer.valueOf(primaryId));
+        int secondaryId = draw(secondaryStyles, random);
+
+        BraveryCatalog.RuneStyle primary = catalog.runeStyles().get(primaryId);
+        int keystone = draw(primary.rows().getFirst(), random);
+        return new RuneSignature(primaryId, keystone, primaryRunes(primary, random), secondaryId,
+            secondaryRunes(catalog.runeStyles().get(secondaryId), random), shards(random));
+    }
+
+    private static List<Integer> randomSpells(BraveryCatalog catalog, Random random) {
+        List<Integer> pool = new ArrayList<>();
+        for (Integer spell : catalog.spells()) {
+            if (spell != BraveryRules.SMITE)
+                pool.add(spell);
+        }
+        int first = pool.remove(index(pool.size(), random));
+        return List.of(first, draw(pool, random));
     }
 
     private static List<Integer> withBoots(List<Integer> legendaries, Integer boots, Random random) {

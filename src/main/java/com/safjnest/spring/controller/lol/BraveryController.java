@@ -65,7 +65,7 @@ public class BraveryController {
 
         ChaosLevel chaos = ParseUtils.valueOf(value.trim().toUpperCase(Locale.ROOT), ChaosLevel.class);
         if (chaos == null)
-            throw LolApiParameters.invalid("chaos", "must be one of: STANDARD, SPICY, EXTREME, UNHINGED");
+            throw LolApiParameters.invalid("chaos", "must be one of: STANDARD, SPICY, EXTREME, UNHINGED, TROLL");
         return chaos;
     }
 

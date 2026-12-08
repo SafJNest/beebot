@@ -19,6 +19,28 @@ public final class BraveryRules {
 
     public static final Set<Integer> NO_BOOTS_CHAMPIONS = Set.of(CASSIOPEIA);
 
+    public static final String FORTRESS = "Fortress";
+    public static final String GLASS_CANNON = "Glass Cannon";
+    public static final String BUDGET = "Budget";
+    public static final int BUDGET_SIZE = 8;
+    public static final int MIN_THEME_SIZE = 5;
+    public static final int TANKY_DEFENSE = 6;
+
+    public static final Set<String> PHYSICAL_TAGS = Set.of("Damage", "CriticalStrike", "AttackSpeed", "ArmorPenetration", "OnHit");
+    public static final Set<String> MAGIC_TAGS = Set.of("SpellDamage", "MagicPenetration");
+    public static final Set<String> DEFENSE_TAGS = Set.of("Health", "Armor", "SpellBlock");
+
+    public static final Map<String, Set<String>> TAG_THEMES = Map.of(
+        "Full Vampire", Set.of("LifeSteal", "SpellVamp"),
+        "All On-Hit", Set.of("OnHit"),
+        "Active Only", Set.of("Active"),
+        "Tenacity God", Set.of("Tenacity"),
+        "Full MR", Set.of("SpellBlock"),
+        "Full Armor", Set.of("Armor"),
+        "Mana Hungry", Set.of("Mana"),
+        "Slow Everything", Set.of("Slow")
+    );
+
     public static final Set<Integer> EXCLUDED = Set.of();
 
     private static final Map<String, Set<Integer>> EXCLUSIVE_GROUPS = Map.of(

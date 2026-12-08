@@ -154,7 +154,7 @@ final class IodidMcpTools {
 
         add(inputs, "generate_bravery_build",
             PATCH, CHAMPION, ROLE,
-            choice("chaos", "STANDARD keeps a published build, SPICY shuffles it, EXTREME uses the champion's worst items, UNHINGED is fully random.",
+            choice("chaos", "STANDARD keeps a published build, SPICY shuffles a low win-rate build, EXTREME mixes the champion's worst items with anti-synergy items, UNHINGED is fully random, TROLL applies a theme or transplants another champion's build.",
                 names(Arrays.asList(ChaosLevel.values()))).documentedDefault("STANDARD"),
             integer("seed", "Seed for a reproducible build. Omit to generate one; it is returned.", 0, BraveryService.MAX_SEED));
 
