@@ -1,0 +1,485 @@
+package com.safjnest.lol.service;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.Set;
+import java.util.concurrent.ThreadLocalRandom;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.mongodb.MongoException;
+import com.safjnest.database.nosql.MongoDB;
+import com.safjnest.exception.Exception;
+import com.safjnest.lol.champion.RuneSignature;
+import com.safjnest.lol.model.BraveryBuild;
+import com.safjnest.lol.model.BraveryBuild.Source;
+import com.safjnest.lol.model.Build;
+import com.safjnest.lol.model.ChampionIndexable;
+import com.safjnest.lol.model.ChaosLevel;
+import com.safjnest.lol.utils.PatchUtils;
+
+import no.stelar7.api.r4j.basic.constants.types.lol.LaneType;
+
+public final class BraveryService {
+
+    public static final int ENGINE_VERSION = 1;
+    public static final long MAX_SEED = (1L << 53) - 1;
+
+    private static final Logger LOG = LoggerFactory.getLogger(BraveryService.class);
+    private static final List<LaneType> ROLES = List.of(LaneType.TOP, LaneType.JUNGLE, LaneType.MID, LaneType.BOT, LaneType.UTILITY);
+    private static final List<Integer> BASIC_SKILLS = List.of(1, 2, 3);
+    private static final List<String> SKILL_KEYS = List.of("Q", "W", "E", "R");
+    private static final List<Integer> SECONDARY_ROWS = List.of(1, 2, 3);
+    private static final long GENERATED_SEED_BOUND = 1L << 31;
+    private static final int BUILD_SIZE = 6;
+    private static final int WORST_POOL_SIZE = 10;
+    private static final int MAX_SKILL_POINTS = 5;
+
+    public record Options(Integer championId, LaneType role, ChaosLevel chaos, Long seed, String patch) {}
+
+    private record Pick(int champion, LaneType role) {}
+
+    private record Draft(
+        List<Integer> items,
+        Set<Integer> recommendedBoots,
+        RuneSignature runes,
+        List<Integer> spells,
+        List<Integer> skills,
+        List<Integer> evolutions
+    ) {}
+
+    private record Score(int id, int matches, int wins) {
+
+        double winrate() {
+            return matches == 0 ? 0 : (double) wins / matches;
+        }
+    }
+
+    private final ChampionService championService;
+
+    public BraveryService() {
+        this.championService = new ChampionService();
+    }
+
+    public BraveryBuild generate(Options options) {
+        String patch = options.patch() == null ? PatchUtils.getPatch() : options.patch();
+        long seed = options.seed() == null ? ThreadLocalRandom.current().nextLong(GENERATED_SEED_BOUND) : options.seed();
+        ChaosLevel chaos = options.chaos();
+
+        Random random = new Random(seed);
+        BraveryCatalog catalog = catalog(patch);
+        Pick pick = chaos.usesSnapshot() ? pickPlayed(options, patch, random) : pickAny(options, catalog, random);
+
+        String key = BraveryBuild.key(patch, ENGINE_VERSION, chaos, pick.champion(), pick.role(), seed);
+        BraveryBuild stored = findStored(key);
+        if (stored != null)
+            return stored;
+
+        BraveryBuild build = switch (chaos) {
+            case STANDARD -> assemble(seed, patch, chaos, pick, standard(draw(variants(pick, patch), random)), catalog, Source.STATISTICAL);
+            case SPICY -> assemble(seed, patch, chaos, pick, shuffle(standard(draw(variants(pick, patch), random)), pick, catalog, random), catalog, Source.STATISTICAL);
+            case EXTREME -> assemble(seed, patch, chaos, pick, shuffle(worst(variants(pick, patch), pick, catalog, random), pick, catalog, random), catalog, Source.STATISTICAL);
+            case UNHINGED -> assemble(seed, patch, chaos, pick, unhinged(pick, catalog, random), catalog, Source.RANDOM);
+        };
+
+        saveStored(build);
+        return build;
+    }
+
+    // ============================================================================
+
+    private Pick pickPlayed(Options options, String patch, Random random) {
+        List<ChampionIndexable> indexables = patch.equals(PatchUtils.getPatch())
+            ? championService.getIndexables()
+            : MongoDB.findChampionIndexables(patch);
+
+        List<Pick> pool = new ArrayList<>();
+        for (ChampionIndexable entry : indexables) {
+            if (entry.games() <= 0 || entry.role() == null)
+                continue;
+            if (options.championId() != null && entry.champion() != options.championId())
+                continue;
+            if (options.role() != null && entry.role() != options.role())
+                continue;
+
+            pool.add(new Pick(entry.champion(), entry.role()));
+        }
+        pool.sort(Comparator.comparingInt(Pick::champion).thenComparing(pick -> pick.role().name()));
+
+        if (pool.isEmpty())
+            throw unavailable(patch);
+        return draw(pool, random);
+    }
+
+    private static Pick pickAny(Options options, BraveryCatalog catalog, Random random) {
+        int champion = draw(catalog.champions(), random);
+        LaneType role = draw(ROLES, random);
+
+        return new Pick(
+            options.championId() == null ? champion : options.championId(),
+            options.role() == null ? role : options.role()
+        );
+    }
+
+    private List<Build> variants(Pick pick, String patch) {
+        ChampionService.StoredBuilds stored = ChampionService.findBuilds(
+            championService.resolveFilter(pick.champion(), patch, null, null, null, pick.role()));
+        if (stored == null || stored.snapshot() == null || stored.snapshot().builds().isEmpty())
+            throw unavailable(patch);
+
+        List<Build> variants = new ArrayList<>(stored.snapshot().builds());
+        variants.sort(Comparator.comparing((Build build) -> build.coreBuilds().getFirst().id()));
+        return variants;
+    }
+
+    private static Draft standard(Build variant) {
+        List<Integer> items = new ArrayList<>();
+        Set<Integer> boots = new LinkedHashSet<>();
+        for (Build.Option option : safe(variant.bootOptions()))
+            boots.add(option.itemId());
+
+        if (variant.supportItemOptions() != null && !variant.supportItemOptions().isEmpty())
+            items.add(variant.supportItemOptions().getFirst().itemId());
+        for (Integer item : variant.coreBuilds().getFirst().items()) {
+            if (!items.contains(item) && !boots.contains(item))
+                items.add(item);
+        }
+        for (List<Build.Option> slot : safe(variant.itemSlots())) {
+            for (Build.Option option : slot) {
+                int item = option.itemId();
+                if (item > 0 && !items.contains(item) && !boots.contains(item)) {
+                    items.add(item);
+                    break;
+                }
+            }
+        }
+
+        Integer selectedBoots = boots.isEmpty() ? null : boots.iterator().next();
+        int legendarySlots = selectedBoots == null ? BUILD_SIZE : BUILD_SIZE - 1;
+        for (Build.Option option : safe(variant.coreItems())) {
+            if (items.size() >= legendarySlots)
+                break;
+            if (!items.contains(option.itemId()) && !boots.contains(option.itemId()))
+                items.add(option.itemId());
+        }
+        if (items.size() > legendarySlots)
+            items = new ArrayList<>(items.subList(0, legendarySlots));
+        if (selectedBoots != null)
+            items.add(Math.min(1, items.size()), selectedBoots);
+
+        RuneSignature runes = variant.runeOptions().getFirst().configuration();
+        Build.SummonerSpellOption spells = variant.summonerSpellOptions().getFirst();
+        return new Draft(items, boots, runes, List.of(spells.getSpell1(), spells.getSpell2()),
+            skills(variant), evolutions(variant));
+    }
+
+    private static Draft worst(List<Build> variants, Pick pick, BraveryCatalog catalog, Random random) {
+        Set<Integer> legal = new LinkedHashSet<>(catalog.legendaries());
+        legal.addAll(catalog.supportItems());
+        Set<Integer> bootSet = catalog.bootSet();
+
+        Map<Integer, Score> items = new HashMap<>();
+        Set<Integer> recommendedBoots = new LinkedHashSet<>();
+        Build.RuneOption worstRunes = null;
+        Build.SummonerSpellOption worstSpells = null;
+        for (Build variant : variants) {
+            for (Build.Option option : safe(variant.coreItems()))
+                merge(items, option);
+            for (List<Build.Option> slot : safe(variant.itemSlots())) {
+                for (Build.Option option : slot)
+                    merge(items, option);
+            }
+            for (Build.Option option : safe(variant.supportItemOptions()))
+                merge(items, option);
+            if (!safe(variant.bootOptions()).isEmpty())
+                recommendedBoots.add(variant.bootOptions().getFirst().itemId());
+
+            for (Build.RuneOption option : safe(variant.runeOptions())) {
+                if (worstRunes == null || worse(option.winrate(), option.matches(), option.id(), worstRunes.winrate(), worstRunes.matches(), worstRunes.id()))
+                    worstRunes = option;
+            }
+            for (Build.SummonerSpellOption option : safe(variant.summonerSpellOptions())) {
+                if (worstSpells == null || worse(option.winrate(), option.matches(), option.id(), worstSpells.winrate(), worstSpells.matches(), worstSpells.id()))
+                    worstSpells = option;
+            }
+        }
+
+        List<Score> ranked = new ArrayList<>();
+        for (Score score : items.values()) {
+            if (legal.contains(score.id()) && !bootSet.contains(score.id()))
+                ranked.add(score);
+        }
+        ranked.sort(Comparator.comparingDouble(Score::winrate).thenComparingInt(Score::matches).thenComparingInt(Score::id));
+
+        List<Integer> pool = new ArrayList<>();
+        for (int index = 0; index < Math.min(WORST_POOL_SIZE, ranked.size()); index++)
+            pool.add(ranked.get(index).id());
+
+        int legendarySlots = BraveryRules.NO_BOOTS_CHAMPIONS.contains(pick.champion()) ? BUILD_SIZE : BUILD_SIZE - 1;
+        List<Integer> build = fill(new ArrayList<>(), pool, legendarySlots, catalog, random);
+        build = fill(build, catalog.legendaries(), legendarySlots, catalog, random);
+
+        Build first = variants.getFirst();
+        RuneSignature runes = worstRunes == null ? first.runeOptions().getFirst().configuration() : worstRunes.configuration();
+        Build.SummonerSpellOption spells = worstSpells == null ? first.summonerSpellOptions().getFirst() : worstSpells;
+        return new Draft(build, recommendedBoots, runes, List.of(spells.getSpell1(), spells.getSpell2()),
+            skills(first), evolutions(first));
+    }
+
+    private static Draft shuffle(Draft source, Pick pick, BraveryCatalog catalog, Random random) {
+        RuneSignature original = source.runes();
+        BraveryCatalog.RuneStyle primary = catalog.runeStyles().get(original.primaryTree());
+        BraveryCatalog.RuneStyle secondary = catalog.runeStyles().get(original.secondaryTree());
+        RuneSignature runes = new RuneSignature(original.primaryTree(), original.keystone(), primaryRunes(primary, random),
+            original.secondaryTree(), secondaryRunes(secondary, random), shards(random));
+
+        Set<Integer> bootSet = catalog.bootSet();
+        Integer boots = null;
+        if (!BraveryRules.NO_BOOTS_CHAMPIONS.contains(pick.champion())) {
+            List<Integer> pool = new ArrayList<>();
+            for (Integer item : catalog.boots()) {
+                if (!source.recommendedBoots().contains(item))
+                    pool.add(item);
+            }
+            boots = draw(pool.isEmpty() ? catalog.boots() : pool, random);
+        }
+
+        List<Integer> legendaries = new ArrayList<>();
+        for (Integer item : source.items()) {
+            if (!bootSet.contains(item))
+                legendaries.add(item);
+        }
+        List<Integer> items = withBoots(permute(legendaries, random), boots, random);
+
+        return new Draft(items, source.recommendedBoots(), runes, source.spells(),
+            permute(source.skills(), random), source.evolutions() == null ? null : permute(source.evolutions(), random));
+    }
+
+    private static Draft unhinged(Pick pick, BraveryCatalog catalog, Random random) {
+        Integer boots = BraveryRules.NO_BOOTS_CHAMPIONS.contains(pick.champion()) ? null : draw(catalog.boots(), random);
+
+        List<Integer> pool = new ArrayList<>(catalog.legendaries());
+        pool.addAll(catalog.supportItems());
+        pool.sort(Integer::compare);
+        List<Integer> legendaries = fill(new ArrayList<>(), pool, boots == null ? BUILD_SIZE : BUILD_SIZE - 1, catalog, random);
+
+        int primaryId = draw(catalog.styles(), random);
+        List<Integer> secondaryStyles = new ArrayList<>(catalog.styles());
+        secondaryStyles.remove(Integer.valueOf(primaryId));
+        int secondaryId = draw(secondaryStyles, random);
+
+        BraveryCatalog.RuneStyle primary = catalog.runeStyles().get(primaryId);
+        int keystone = draw(primary.rows().getFirst(), random);
+        RuneSignature runes = new RuneSignature(primaryId, keystone, primaryRunes(primary, random), secondaryId,
+            secondaryRunes(catalog.runeStyles().get(secondaryId), random), shards(random));
+
+        List<Integer> spellPool = new ArrayList<>(catalog.spells());
+        int firstSpell = spellPool.remove(index(spellPool.size(), random));
+        int secondSpell = draw(spellPool, random);
+
+        List<Integer> items = withBoots(legendaries, boots, random);
+        return new Draft(items, Set.of(), runes, List.of(firstSpell, secondSpell), permute(BASIC_SKILLS, random), null);
+    }
+
+    private static BraveryBuild assemble(long seed, String patch, ChaosLevel chaos, Pick pick, Draft draft,
+            BraveryCatalog catalog, Source source) {
+        RuneSignature signature = draft.runes();
+        RuneSignature runes = new RuneSignature(
+            signature.primaryTree(),
+            signature.keystone(),
+            byRow(signature.primaryRunes(), catalog.runeStyles().get(signature.primaryTree())),
+            signature.secondaryTree(),
+            byRow(signature.secondaryRunes(), catalog.runeStyles().get(signature.secondaryTree())),
+            signature.statShards()
+        );
+
+        return new BraveryBuild(ENGINE_VERSION, seed, patch, chaos, pick.champion(), pick.role(), draft.items(), runes,
+            draft.spells(), keys(draft.skills()), draft.evolutions() == null ? null : keys(draft.evolutions()), source);
+    }
+
+    private static List<Integer> withBoots(List<Integer> legendaries, Integer boots, Random random) {
+        List<Integer> items = new ArrayList<>(legendaries);
+        if (boots == null)
+            return items;
+
+        if (items.size() >= BUILD_SIZE)
+            items = new ArrayList<>(items.subList(0, BUILD_SIZE - 1));
+        items.add(index(items.size() + 1, random), boots);
+        return items;
+    }
+
+    private static List<Integer> primaryRunes(BraveryCatalog.RuneStyle style, Random random) {
+        List<Integer> runes = new ArrayList<>();
+        for (int row = 1; row < style.rows().size(); row++)
+            runes.add(draw(style.rows().get(row), random));
+        return runes;
+    }
+
+    private static List<Integer> byRow(List<Integer> runes, BraveryCatalog.RuneStyle style) {
+        if (style == null)
+            return runes;
+
+        List<Integer> ordered = new ArrayList<>(runes);
+        ordered.sort(Comparator.comparingInt((Integer rune) -> rowOf(style, rune)));
+        return ordered;
+    }
+
+    private static int rowOf(BraveryCatalog.RuneStyle style, int rune) {
+        for (int row = 0; row < style.rows().size(); row++) {
+            if (style.rows().get(row).contains(rune))
+                return row;
+        }
+        return Integer.MAX_VALUE;
+    }
+
+    private static List<Integer> secondaryRunes(BraveryCatalog.RuneStyle style, Random random) {
+        List<Integer> rows = new ArrayList<>(SECONDARY_ROWS);
+        int firstRow = rows.remove(index(rows.size(), random));
+        int secondRow = draw(rows, random);
+
+        int upper = Math.min(firstRow, secondRow);
+        int lower = Math.max(firstRow, secondRow);
+        return List.of(draw(style.rows().get(upper), random), draw(style.rows().get(lower), random));
+    }
+
+    private static List<Integer> shards(Random random) {
+        List<Integer> shards = new ArrayList<>();
+        for (List<Integer> row : BraveryRules.SHARDS)
+            shards.add(draw(row, random));
+        return shards;
+    }
+
+    private static List<Integer> skills(Build variant) {
+        if (variant.skillOrders() == null || variant.skillOrders().isEmpty())
+            return BASIC_SKILLS;
+
+        List<Integer> order = variant.skillOrders().getFirst().order();
+        int[] points = new int[SKILL_KEYS.size() + 1];
+        List<Integer> priority = new ArrayList<>();
+        for (Integer slot : order) {
+            if (slot == null || !BASIC_SKILLS.contains(slot))
+                continue;
+
+            points[slot]++;
+            if (points[slot] == MAX_SKILL_POINTS && !priority.contains(slot))
+                priority.add(slot);
+        }
+
+        List<Integer> remaining = new ArrayList<>();
+        for (Integer slot : BASIC_SKILLS) {
+            if (!priority.contains(slot))
+                remaining.add(slot);
+        }
+        remaining.sort(Comparator.comparingInt((Integer slot) -> -points[slot]).thenComparingInt(order::indexOf));
+        priority.addAll(remaining);
+        return priority;
+    }
+
+    private static List<Integer> evolutions(Build variant) {
+        if (variant.skillEvolutions() == null || variant.skillEvolutions().order().isEmpty())
+            return null;
+
+        List<Integer> order = new ArrayList<>();
+        for (Integer slot : variant.skillEvolutions().order()) {
+            if (slot != null && slot >= 1 && slot <= SKILL_KEYS.size() && !order.contains(slot))
+                order.add(slot);
+        }
+        return order.isEmpty() ? null : order;
+    }
+
+    private static List<String> keys(List<Integer> slots) {
+        List<String> keys = new ArrayList<>();
+        for (Integer slot : slots)
+            keys.add(SKILL_KEYS.get(slot - 1));
+        return keys;
+    }
+
+    private static List<Integer> fill(List<Integer> build, List<Integer> pool, int size, BraveryCatalog catalog, Random random) {
+        List<Integer> remaining = new ArrayList<>(pool);
+        while (build.size() < size && !remaining.isEmpty()) {
+            int item = remaining.remove(index(remaining.size(), random));
+            if (BraveryRules.canAdd(build, item, catalog))
+                build.add(item);
+        }
+        return build;
+    }
+
+    private static void merge(Map<Integer, Score> scores, Build.Option option) {
+        int id = option.itemId();
+        if (id <= 0)
+            return;
+
+        Score current = scores.get(id);
+        scores.put(id, current == null
+            ? new Score(id, option.matches(), option.wins())
+            : new Score(id, current.matches() + option.matches(), current.wins() + option.wins()));
+    }
+
+    private static boolean worse(double winrate, int matches, String id, double otherWinrate, int otherMatches, String otherId) {
+        if (winrate != otherWinrate)
+            return winrate < otherWinrate;
+        if (matches != otherMatches)
+            return matches < otherMatches;
+        return id.compareTo(otherId) < 0;
+    }
+
+    private static <T> List<T> permute(List<T> values, Random random) {
+        List<T> result = new ArrayList<>(values);
+        for (int index = result.size() - 1; index > 0; index--) {
+            int swap = index(index + 1, random);
+            T value = result.get(index);
+            result.set(index, result.get(swap));
+            result.set(swap, value);
+        }
+        return result;
+    }
+
+    private static <T> T draw(List<T> pool, Random random) {
+        return pool.get(index(pool.size(), random));
+    }
+
+    private static int index(int size, Random random) {
+        return (int) Math.floorMod(random.nextLong(), (long) size);
+    }
+
+    private static <T> List<T> safe(List<T> values) {
+        return values == null ? List.of() : values;
+    }
+
+    private static BraveryCatalog catalog(String patch) {
+        try {
+            return BraveryCatalog.forPatch(patch);
+        } catch (RuntimeException failure) {
+            throw new Exception(Exception.Type.UNAVAILABLE, "bravery_catalog_unavailable",
+                "Static data for patch " + patch + " is unavailable", failure, null);
+        }
+    }
+
+    private static BraveryBuild findStored(String key) {
+        try {
+            return MongoDB.findBraveryBuild(key);
+        } catch (MongoException failure) {
+            LOG.warn("[Bravery] lookup key=" + key + " reason=" + failure.getMessage());
+            return null;
+        }
+    }
+
+    private static void saveStored(BraveryBuild build) {
+        try {
+            MongoDB.saveBraveryBuild(build);
+        } catch (MongoException failure) {
+            LOG.warn("[Bravery] save key=" + build.key() + " reason=" + failure.getMessage());
+        }
+    }
+
+    private static Exception unavailable(String patch) {
+        return new Exception(Exception.Type.NOT_FOUND, "bravery_build_unavailable",
+            "No published champion build is available for patch " + patch);
+    }
+}

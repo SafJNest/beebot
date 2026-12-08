@@ -58,6 +58,7 @@ import com.mongodb.bulk.BulkWriteResult;
 import com.safjnest.App;
 import com.safjnest.database.sql.QueryRecord;
 import com.safjnest.database.sql.QueryRecordParser;
+import com.safjnest.lol.model.BraveryBuild;
 import com.safjnest.lol.model.Build;
 import com.safjnest.lol.model.ChampionBuildSnapshot;
 import com.safjnest.lol.model.statistics.ChampionStatsDocument;
@@ -117,8 +118,8 @@ public final class MongoDB {
     private static final String COMPRESSED_STORAGE_ENGINE_CONFIG = "block_compressor=zstd";
     private static final String MATCH_INDEX_COLLECTION = "match_index";
     private static final Logger CHAMPION_INPUT_LOG = LoggerFactory.getLogger("ChampionInput");
-    private static final int CHAMPION_MATCH_BATCH_SIZE = 2_000;
-    private static final int CHAMPION_EVENT_BATCH_SIZE = 1_000;
+    private static final int CHAMPION_MATCH_BATCH_SIZE = 10_000;
+    private static final int CHAMPION_EVENT_BATCH_SIZE = 5_000;
     private static final List<String> CHAMPION_BUILD_PARTICIPANT_PROJECTION_FIELDS = List.of(
             "participants.id", "participants.puuid", "participants.champion", "participants.lane", "participants.win",
             "participants.boots", "participants.subTeamPlacement",
@@ -130,6 +131,7 @@ public final class MongoDB {
     private static final String AGGREGATES_COLLECTION = "aggregates";
     private static final String COMPETITIVE_COLLECTION = "competitive";
     private static final String PROFILE_RECORDS_COLLECTION = "profile_records";
+    private static final String BRAVERY_COLLECTION = "bravery_build";
     private static final List<String> INDEXABLE_PROFILE_RANKS = List.of(
             TierDivisionType.MASTER_I.name(),
             TierDivisionType.GRANDMASTER_I.name(),
@@ -785,6 +787,27 @@ public final class MongoDB {
 
     public static List<ChampionIndexable> findChampionIndexables(String patch) {
         return MongoAnalytics.findChampionIndexables(patch);
+    }
+
+    public static BraveryBuild findBraveryBuild(String key) {
+        Document document = braveryBuilds().find(Filters.eq("_id", key)).first();
+        if (document == null)
+            return null;
+
+        document.remove("_id");
+        document.remove("createdAt");
+        return JsonCodec.fromDocument(document, BraveryBuild.class);
+    }
+
+    public static void saveBraveryBuild(BraveryBuild build) {
+        Document document = JsonCodec.toDocument(build);
+        document.put("_id", build.key());
+        document.put("createdAt", System.currentTimeMillis());
+        braveryBuilds().replaceOne(Filters.eq("_id", build.key()), document, new ReplaceOptions().upsert(true));
+    }
+
+    private static MongoCollection<Document> braveryBuilds() {
+        return database().getCollection(BRAVERY_COLLECTION);
     }
 
     public static String getSummonerNameById(String puuid, LeagueShard shard) {

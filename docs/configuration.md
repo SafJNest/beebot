@@ -279,9 +279,10 @@ Ally pick rates divide by `stats.overview.picks`.
 
 Older Arena snapshots are recomputed on demand through the existing build job.
 
-The champion reader holds up to 2,000 match IDs per group and requests event
-cursor batches of up to 1,000 documents. Its logs report Mongo cursor time, event
-validation and parse time, input consumption time and timeline coverage.
+The champion reader holds up to 10,000 match IDs per group and requests event
+cursor batches of up to 5,000 documents. Build delta and discovery pages contain
+up to 1,000 match changes. Its logs report Mongo cursor time, event validation
+and parse time, input consumption time and timeline coverage.
 
 ## Cloudflare and media
 
