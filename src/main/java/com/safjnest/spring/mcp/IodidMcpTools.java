@@ -15,7 +15,9 @@ import java.util.Map;
 
 import org.springframework.ai.mcp.annotation.provider.tool.SyncStatelessMcpToolProvider;
 
+import com.safjnest.lol.model.ChaosLevel;
 import com.safjnest.lol.model.record.RecordMetric;
+import com.safjnest.lol.service.BraveryService;
 import com.safjnest.lol.utils.GameQueueTypeUtils;
 import com.safjnest.lol.utils.LaneTypeUtils;
 import com.safjnest.lol.utils.LeagueShardUtils;
@@ -62,6 +64,7 @@ final class IodidMcpTools {
         IodidMcpPlayers players = new IodidMcpPlayers(champions);
         IodidMcpCatalog catalog = new IodidMcpCatalog(players);
         IodidMcpMatches matches = new IodidMcpMatches();
+        IodidMcpBravery bravery = new IodidMcpBravery();
         Map<String, List<Parameter>> inputs = new LinkedHashMap<>();
 
         add(inputs, "search",
@@ -149,7 +152,13 @@ final class IodidMcpTools {
             patches(4), minGames(100), limit("Maximum champion-role rows returned per patch.", 10, 20),
             sort("Rank changes by pick-rate or win-rate gain, descending.", "pickrate_delta", "winrate_delta"));
 
-        SyncStatelessMcpToolProvider provider = new SyncStatelessMcpToolProvider(List.of(catalog, champions, players, matches));
+        add(inputs, "generate_bravery_build",
+            PATCH, CHAMPION, ROLE,
+            choice("chaos", "STANDARD keeps a published build, SPICY shuffles it, EXTREME uses the champion's worst items, UNHINGED is fully random.",
+                names(Arrays.asList(ChaosLevel.values()))).documentedDefault("STANDARD"),
+            integer("seed", "Seed for a reproducible build. Omit to generate one; it is returned.", 0, BraveryService.MAX_SEED));
+
+        SyncStatelessMcpToolProvider provider = new SyncStatelessMcpToolProvider(List.of(catalog, champions, players, matches, bravery));
         Map<String, SyncToolSpecification> specifications = new LinkedHashMap<>();
         for (SyncToolSpecification spec : provider.getToolSpecifications()) {
             if (specifications.putIfAbsent(spec.tool().name(), spec) != null)

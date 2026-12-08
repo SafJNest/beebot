@@ -28,7 +28,7 @@ import no.stelar7.api.r4j.basic.constants.types.lol.LaneType;
 
 public final class BraveryService {
 
-    public static final int ENGINE_VERSION = 3;
+    public static final int ENGINE_VERSION = 4;
     public static final long MAX_SEED = (1L << 53) - 1;
 
     private static final Logger LOG = LoggerFactory.getLogger(BraveryService.class);
@@ -39,6 +39,7 @@ public final class BraveryService {
     private static final long GENERATED_SEED_BOUND = 1L << 31;
     private static final int BUILD_SIZE = 6;
     private static final int WORST_POOL_SIZE = 10;
+    private static final int NEVER_PLAYED_SLOTS = 3;
     private static final int MAX_SKILL_POINTS = 5;
 
     public record Options(Integer championId, LaneType role, ChaosLevel chaos, Long seed, String patch) {}
@@ -84,8 +85,8 @@ public final class BraveryService {
 
         Draft draft = switch (chaos) {
             case STANDARD -> standard(draw(variants(pick, patch), random));
-            case SPICY -> shuffle(standard(draw(variants(pick, patch), random)), pick, catalog, random);
-            case EXTREME -> shuffle(worst(variants(pick, patch), pick, catalog, random), pick, catalog, random);
+            case SPICY -> shuffle(standard(draw(variants(pick, patch), random)), pick, catalog, false, random);
+            case EXTREME -> shuffle(worst(variants(pick, patch), pick, catalog, random), pick, catalog, true, random);
             case UNHINGED -> unhinged(pick, catalog, random);
         };
         Source source = chaos.usesSnapshot() ? Source.STATISTICAL : Source.RANDOM;
@@ -200,7 +201,6 @@ public final class BraveryService {
         Map<Integer, Score> items = new HashMap<>();
         Set<Integer> recommendedBoots = new LinkedHashSet<>();
         Build.RuneOption worstRunes = null;
-        Build.SummonerSpellOption worstSpells = null;
         for (Build variant : variants) {
             for (Build.Option option : safe(variant.coreItems()))
                 merge(items, option);
@@ -217,10 +217,6 @@ public final class BraveryService {
                 if (worstRunes == null || worse(option.winrate(), option.matches(), option.id(), worstRunes.winrate(), worstRunes.matches(), worstRunes.id()))
                     worstRunes = option;
             }
-            for (Build.SummonerSpellOption option : safe(variant.summonerSpellOptions())) {
-                if (worstSpells == null || worse(option.winrate(), option.matches(), option.id(), worstSpells.winrate(), worstSpells.matches(), worstSpells.id()))
-                    worstSpells = option;
-            }
         }
 
         List<Score> ranked = new ArrayList<>();
@@ -234,22 +230,37 @@ public final class BraveryService {
         for (int index = 0; index < Math.min(WORST_POOL_SIZE, ranked.size()); index++)
             pool.add(ranked.get(index).id());
 
+        List<Integer> neverPlayed = new ArrayList<>();
+        for (Integer item : catalog.legendaries()) {
+            if (!items.containsKey(item))
+                neverPlayed.add(item);
+        }
+
         int legendarySlots = BraveryRules.NO_BOOTS_CHAMPIONS.contains(pick.champion()) ? BUILD_SIZE : BUILD_SIZE - 1;
-        List<Integer> build = fill(new ArrayList<>(), pool, legendarySlots, catalog, random);
+        List<Integer> build = fill(new ArrayList<>(), neverPlayed, NEVER_PLAYED_SLOTS, catalog, random);
+        build = fill(build, pool, legendarySlots, catalog, random);
         build = fill(build, catalog.legendaries(), legendarySlots, catalog, random);
+
+        List<Integer> spellPool = new ArrayList<>();
+        for (Integer spell : catalog.spells()) {
+            if (spell != BraveryRules.SMITE)
+                spellPool.add(spell);
+        }
+        int firstSpell = spellPool.remove(index(spellPool.size(), random));
+        int secondSpell = draw(spellPool, random);
 
         Build first = variants.getFirst();
         RuneSignature runes = worstRunes == null ? first.runeOptions().getFirst().configuration() : worstRunes.configuration();
-        Build.SummonerSpellOption spells = worstSpells == null ? first.summonerSpellOptions().getFirst() : worstSpells;
-        return new Draft(build, List.of(), recommendedBoots, runes, List.of(spells.getSpell1(), spells.getSpell2()),
+        return new Draft(build, List.of(), recommendedBoots, runes, List.of(firstSpell, secondSpell),
             skills(first), evolutions(first));
     }
 
-    private static Draft shuffle(Draft source, Pick pick, BraveryCatalog catalog, Random random) {
+    private static Draft shuffle(Draft source, Pick pick, BraveryCatalog catalog, boolean rerollKeystone, Random random) {
         RuneSignature original = source.runes();
         BraveryCatalog.RuneStyle primary = catalog.runeStyles().get(original.primaryTree());
         BraveryCatalog.RuneStyle secondary = catalog.runeStyles().get(original.secondaryTree());
-        RuneSignature runes = new RuneSignature(original.primaryTree(), original.keystone(), primaryRunes(primary, random),
+        int keystone = rerollKeystone ? draw(primary.rows().getFirst(), random) : original.keystone();
+        RuneSignature runes = new RuneSignature(original.primaryTree(), keystone, primaryRunes(primary, random),
             original.secondaryTree(), secondaryRunes(secondary, random), shards(random));
 
         Set<Integer> bootSet = catalog.bootSet();
