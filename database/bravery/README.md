@@ -68,6 +68,23 @@ runes or spells are listed as `NEEDS_REVIEW` and are never rewritten. Ability
 changes cannot be detected from Data Dragon, so patch notes still need a manual
 pass for the champions they touch.
 
-Future publication to R2 (`bravery/catalog/manifest.json` and
-`bravery/catalog/champions/<championId>.json`) should export only `APPROVED`
-builds; drafts and pending builds stay in the repository.
+## Runtime storage
+
+The engine reads troll builds from Mongo `bravery_build`, the collection of the
+generated builds, as documents with `kind: "TROLL"` and `_id` equal to the build
+id. Troll builds ignore the patch: `patch` records the patch they were last
+validated on. `!test migrate bravery-troll [force]` imports the R2 copy of this
+catalog once; R2 is not written anymore.
+
+## Community submissions
+
+`POST /api/lol/bravery/troll-builds/submissions` validates a build on the current
+patch and stores it as `PENDING` in `bravery_troll_submission` with a `reviewId`.
+`supportItem` is required with `UTILITY` and `jungleItem` with `JUNGLE`; neither
+may appear in `items`, and Smite is added by the engine for `JUNGLE`. The bot
+posts the review embed with Approve and Reject in `braveryReviewChannelId`.
+`PATCH /api/beebot/bravery/troll-builds/submissions/{reviewId}` makes the same
+decision over HTTP for Beebot owners. Accepted builds are revalidated on the
+current patch and saved as `APPROVED` troll builds; rejected ones keep the
+optional reason. `GET /api/lol/bravery/troll-builds` lists `APPROVED` builds and
+`PATCH /api/beebot/bravery/troll-builds/{buildId}` updates a build after a patch.

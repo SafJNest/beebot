@@ -36,6 +36,7 @@ bot:
     activity: "{0}help"
     ownerId: "123456789012345678"
     coOwnersIds: []
+    braveryReviewChannelId: "123456789012345678"
     helpWord: help
     maxPrime: 10
     maxFreePlaylists: 5
@@ -52,6 +53,7 @@ bot:
     activity: "{0}help"
     ownerId: "123456789012345678"
     coOwnersIds: []
+    braveryReviewChannelId: "123456789012345678"
     helpWord: help
     maxPrime: 10
     maxFreePlaylists: 5

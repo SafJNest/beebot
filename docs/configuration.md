@@ -106,6 +106,14 @@ the optional fallback for instances without R2. See [R2 credentials](https://dev
   application. Check the current MongoDB code and deployment before applying
   operator commands.
 - R2 object keys are described in [database/r2/README.md](../database/r2/README.md).
+- Bravery troll builds live in Mongo `bravery_build` with `kind: "TROLL"`,
+  beside the generated builds. `!test migrate bravery-troll [force]` copies the
+  catalog from R2 `bravery/<patch>/<championId>/*.json` once. It keeps the newest
+  patch of each build id and skips ids already in Mongo unless `force` is given.
+  Community submissions wait in `bravery_troll_submission`. Apply
+  [bravery-troll-v1.mongosh.js](../database/nosql/mongo/bravery-troll-v1.mongosh.js)
+  on the selected database. Set `braveryReviewChannelId` in the bot profile to
+  the private channel that receives the review embeds.
 
 ## Champion refresh diagnostics
 

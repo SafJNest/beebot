@@ -64,7 +64,9 @@ import com.safjnest.bot.events.*;
 import com.safjnest.config.BotSettings;
 import com.safjnest.bot.model.customemoji.CustomEmojiHandler;
 import com.safjnest.bot.model.guild.GuildData;
+import com.safjnest.lol.message.BraveryReviewHandler;
 import com.safjnest.lol.message.LeagueEventHandler;
+import com.safjnest.lol.service.BraveryTrollService;
 import com.safjnest.lol.tracker.TrackerScheduler;
 import com.safjnest.status.log.BotLogger;
 import com.safjnest.utils.AutomatedActionTimer;
@@ -230,6 +232,10 @@ public class Bot {
         jda.addEventListener(new EventModalInteractionHandler());
         jda.addEventListener(new EventComponentsHandler());
         jda.addEventListener(new LeagueEventHandler());
+
+        BraveryReviewHandler bravery = new BraveryReviewHandler();
+        jda.addEventListener(bravery);
+        BraveryTrollService.notifier(bravery);
     }
 
 

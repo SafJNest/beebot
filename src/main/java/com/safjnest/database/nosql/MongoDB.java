@@ -44,10 +44,12 @@ import com.mongodb.client.model.Aggregates;
 import com.mongodb.client.model.BulkWriteOptions;
 import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.Facet;
+import com.mongodb.client.model.FindOneAndUpdateOptions;
 import com.mongodb.client.model.Projections;
 import com.mongodb.client.model.ReplaceOneModel;
 import com.mongodb.client.model.Sorts;
 import com.mongodb.client.model.ReplaceOptions;
+import com.mongodb.client.model.ReturnDocument;
 import com.mongodb.client.model.UpdateOneModel;
 import com.mongodb.client.model.UpdateOptions;
 import com.mongodb.client.model.Updates;
@@ -65,6 +67,9 @@ import com.safjnest.lol.model.statistics.ChampionStatsDocument;
 import com.safjnest.lol.model.statistics.shared.ChampionStatsScope;
 import com.safjnest.lol.model.ChampionIndexable;
 import com.safjnest.lol.model.ProfileIndexable;
+import com.safjnest.lol.model.TrollBuild;
+import com.safjnest.lol.model.TrollBuildPage;
+import com.safjnest.lol.model.TrollSubmission;
 import com.safjnest.config.MongoSettings;
 import com.safjnest.config.Settings;
 import com.safjnest.lol.model.competitive.CompetitiveEntry;
@@ -132,6 +137,7 @@ public final class MongoDB {
     private static final String COMPETITIVE_COLLECTION = "competitive";
     private static final String PROFILE_RECORDS_COLLECTION = "profile_records";
     private static final String BRAVERY_COLLECTION = "bravery_build";
+    private static final String TROLL_SUBMISSION_COLLECTION = "bravery_troll_submission";
     private static final List<String> INDEXABLE_PROFILE_RANKS = List.of(
             TierDivisionType.MASTER_I.name(),
             TierDivisionType.GRANDMASTER_I.name(),
@@ -806,8 +812,127 @@ public final class MongoDB {
         braveryBuilds().replaceOne(Filters.eq("_id", build.key()), document, new ReplaceOptions().upsert(true));
     }
 
+    public static List<TrollBuild> findTrollBuilds(int champion) {
+        List<TrollBuild> builds = new ArrayList<>();
+        for (Document document : braveryBuilds().find(Filters.and(Filters.eq("kind", TrollBuild.KIND), Filters.eq("championId", champion)))
+                .sort(Sorts.ascending("_id"))) {
+            TrollBuild build = trollBuild(document);
+            if (build != null)
+                builds.add(build);
+        }
+        return builds;
+    }
+
+    public static TrollBuild findTrollBuild(String id) {
+        return trollBuild(braveryBuilds().find(Filters.and(Filters.eq("_id", id), Filters.eq("kind", TrollBuild.KIND))).first());
+    }
+
+    public static void saveTrollBuild(TrollBuild build) {
+        Document document = JsonCodec.toDocument(build);
+        document.remove("id");
+        document.put("_id", build.id());
+        document.put("kind", TrollBuild.KIND);
+        braveryBuilds().replaceOne(Filters.eq("_id", build.id()), document, new ReplaceOptions().upsert(true));
+    }
+
+    public static List<TrollBuild> findTrollBuildPage(TrollBuildPage.Query query) {
+        List<TrollBuild> builds = new ArrayList<>();
+        for (Document document : braveryBuilds().find(trollBuildFilter(query))
+                .sort(Sorts.orderBy(Sorts.descending("updatedAt"), Sorts.ascending("_id")))
+                .skip((query.page() - 1) * query.limit()).limit(query.limit())) {
+            TrollBuild build = trollBuild(document);
+            if (build != null)
+                builds.add(build);
+        }
+        return builds;
+    }
+
+    public static long countTrollBuilds(TrollBuildPage.Query query) {
+        return braveryBuilds().countDocuments(trollBuildFilter(query));
+    }
+
+    public static void insertTrollSubmission(TrollSubmission submission) {
+        Document document = JsonCodec.toDocument(submission);
+        document.remove("reviewId");
+        document.put("_id", submission.reviewId());
+        trollSubmissions().insertOne(document);
+    }
+
+    public static TrollSubmission findTrollSubmission(String reviewId) {
+        return trollSubmission(trollSubmissions().find(Filters.eq("_id", reviewId)).first());
+    }
+
+    public static TrollSubmission decideTrollSubmission(String reviewId, TrollSubmission.Status status, long decidedAt,
+            String decidedBy, String reason) {
+        Bson update = Updates.combine(Updates.set("status", status.name()), Updates.set("decidedAt", decidedAt),
+            Updates.set("decidedBy", decidedBy), Updates.set("rejectionReason", reason));
+        Document document = trollSubmissions().findOneAndUpdate(
+            Filters.and(Filters.eq("_id", reviewId), Filters.eq("status", TrollSubmission.Status.PENDING.name())),
+            update, new FindOneAndUpdateOptions().returnDocument(ReturnDocument.AFTER));
+        return trollSubmission(document);
+    }
+
+    public static void updateTrollSubmissionBuild(String reviewId, TrollBuild build) {
+        trollSubmissions().updateOne(Filters.eq("_id", reviewId), Updates.set("build", JsonCodec.toDocument(build)));
+    }
+
+    public static void markTrollSubmissionPublished(String reviewId, long publishedAt) {
+        trollSubmissions().updateOne(Filters.eq("_id", reviewId), Updates.set("publishedAt", publishedAt));
+    }
+
+    public static void attachTrollSubmissionMessage(String reviewId, String messageId) {
+        trollSubmissions().updateOne(Filters.eq("_id", reviewId), Updates.set("discordMessageId", messageId));
+    }
+
+    public static long countPendingTrollSubmissions(String email) {
+        Bson pending = Filters.eq("status", TrollSubmission.Status.PENDING.name());
+        return trollSubmissions().countDocuments(email == null ? pending : Filters.and(pending, Filters.eq("email", email)));
+    }
+
+    public static boolean trollFingerprintTaken(String fingerprint) {
+        return trollSubmissions().find(Filters.and(Filters.eq("fingerprint", fingerprint),
+                Filters.in("status", TrollSubmission.Status.PENDING.name(), TrollSubmission.Status.ACCEPTED.name())))
+            .projection(Projections.include("_id")).first() != null;
+    }
+
     private static MongoCollection<Document> braveryBuilds() {
         return database().getCollection(BRAVERY_COLLECTION);
+    }
+
+    private static MongoCollection<Document> trollSubmissions() {
+        return database().getCollection(TROLL_SUBMISSION_COLLECTION);
+    }
+
+    private static Bson trollBuildFilter(TrollBuildPage.Query query) {
+        List<Bson> filters = new ArrayList<>();
+        filters.add(Filters.eq("kind", TrollBuild.KIND));
+        filters.add(Filters.eq("status", TrollBuild.APPROVED));
+        if (query.championId() != null)
+            filters.add(Filters.eq("championId", query.championId()));
+        if (query.role() != null)
+            filters.add(Filters.eq("roles", query.role().name()));
+        if (query.puuid() != null) {
+            filters.add(Filters.eq("summoner.puuid", query.puuid()));
+            filters.add(Filters.eq("summoner.region", query.region().name()));
+        }
+        return Filters.and(filters);
+    }
+
+    private static TrollBuild trollBuild(Document document) {
+        if (document == null)
+            return null;
+
+        document.put("id", document.remove("_id"));
+        document.remove("kind");
+        return JsonCodec.fromDocument(document, TrollBuild.class);
+    }
+
+    private static TrollSubmission trollSubmission(Document document) {
+        if (document == null)
+            return null;
+
+        document.put("reviewId", document.remove("_id"));
+        return JsonCodec.fromDocument(document, TrollSubmission.class);
     }
 
     public static String getSummonerNameById(String puuid, LeagueShard shard) {

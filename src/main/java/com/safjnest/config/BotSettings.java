@@ -23,6 +23,7 @@ public class BotSettings {
     private String activity;
     private String ownerId;
     private List<String> coOwnersIds;
+    private String braveryReviewChannelId;
     private String helpWord;
     private Integer maxPrime;
     private Integer maxFreePlaylists;

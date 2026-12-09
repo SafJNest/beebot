@@ -19,10 +19,10 @@ import com.safjnest.exception.Exception;
 import com.safjnest.lol.champion.RuneSignature;
 import com.safjnest.lol.model.BraveryBuild;
 import com.safjnest.lol.model.BraveryBuild.Source;
-import com.safjnest.lol.service.BraveryCurated.CuratedBuild;
 import com.safjnest.lol.model.Build;
 import com.safjnest.lol.model.ChampionIndexable;
 import com.safjnest.lol.model.ChaosLevel;
+import com.safjnest.lol.model.TrollBuild;
 import com.safjnest.lol.utils.PatchUtils;
 
 import no.stelar7.api.r4j.basic.constants.types.lol.LaneType;
@@ -88,7 +88,7 @@ public final class BraveryService {
         BraveryCatalog catalog = catalog(patch);
         Pick pick = chaos.usesSnapshot() ? pickPlayed(options, patch, random) : pickAny(options, catalog, random);
         if (chaos == ChaosLevel.TROLL && options.role() == null)
-            pick = curatedRole(pick, patch, random);
+            pick = curatedRole(pick, random);
 
         String key = BraveryBuild.key(patch, ENGINE_VERSION, chaos, pick.champion(), pick.role(), seed);
         BraveryBuild stored = findStored(key);
@@ -159,8 +159,8 @@ public final class BraveryService {
         );
     }
 
-    private static Pick curatedRole(Pick pick, String patch, Random random) {
-        List<LaneType> roles = BraveryCurated.roles(patch, pick.champion());
+    private static Pick curatedRole(Pick pick, Random random) {
+        List<LaneType> roles = BraveryCurated.roles(pick.champion());
         if (roles.isEmpty())
             return pick;
 
@@ -315,7 +315,7 @@ public final class BraveryService {
     }
 
     private Draft troll(Pick pick, String patch, BraveryCatalog catalog, Random random) {
-        List<CuratedBuild> curated = BraveryCurated.forRole(patch, pick.champion(), pick.role());
+        List<TrollBuild> curated = BraveryCurated.forRole(pick.champion(), pick.role());
         if (!curated.isEmpty())
             return curated(draw(curated, random));
 
@@ -330,10 +330,10 @@ public final class BraveryService {
         };
     }
 
-    private static Draft curated(CuratedBuild build) {
+    private static Draft curated(TrollBuild build) {
         List<Integer> evolutions = build.evolutionOrder() == null ? null : slots(build.evolutionOrder());
 
-        return new Draft(build.items(), build.items(), Set.of(), build.runes().signature(), build.summonerSpells(),
+        return new Draft(build.items(), build.roleItems(), Set.of(), build.runes(), build.summonerSpells(),
             slots(build.skillOrder()), evolutions, new BraveryBuild.Troll(CURATED, build.name()));
     }
 

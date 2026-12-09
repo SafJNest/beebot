@@ -30,6 +30,7 @@ import com.safjnest.bot.Bot;
 import com.safjnest.bot.cache.managers.GuildCache;
 import com.safjnest.bot.cache.managers.SoundCache;
 import com.safjnest.bot.cache.managers.UserCache;
+import com.safjnest.lol.message.BraveryReviewMessage;
 import com.safjnest.lol.message.LeagueMessage;
 import com.safjnest.sound.model.Sound;
 import com.safjnest.sound.model.Tag;
@@ -113,6 +114,10 @@ public class EventButtonHandler extends ListenerAdapter {
         }
 
         else if (buttonId.startsWith(LeagueMessage.BUTTON_ID_PREFIX + "-")) {
+            return;
+        }
+
+        else if (buttonId.startsWith(BraveryReviewMessage.PREFIX)) {
             return;
         }
 

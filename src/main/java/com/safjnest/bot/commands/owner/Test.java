@@ -73,7 +73,7 @@ public class Test extends Command {
     );
     private static final List<String> AUDIT_OPERATIONS = List.of("mastery-records");
     private static final List<String> MIGRATION_OPERATIONS = List.of(
-        "fix-tracked", "rankprogress [runId]"
+        "fix-tracked", "rankprogress [runId]", "bravery-troll [force]"
     );
 
     public Test() {
