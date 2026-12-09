@@ -21,6 +21,7 @@ import org.slf4j.LoggerFactory;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.mongodb.MongoException;
+import com.safjnest.config.Settings;
 import com.safjnest.exception.Exception;
 import com.safjnest.lol.queue.scheduler.ComputeScheduler.ChampionWork;
 
@@ -463,7 +464,7 @@ public class ChampionService {
             boolean stats, boolean forceFull, Job<?> job, List<Filter> combinations) {
         for (Filter filter : builds)
             job.trackItem(filter.toKey());
-        int batchSize = ChampionBuildRefresh.FILTER_BATCH_SIZE;
+        int batchSize = Settings.get().runtime().championRefresh().filterBatchSize();
         int batchCount = (builds.size() + batchSize - 1) / batchSize;
         int firstBatch = 0;
         boolean complete = true;

@@ -26,7 +26,6 @@ import no.stelar7.api.r4j.basic.constants.types.lol.GameQueueType;
 
 final class ChampionBuildRefresh implements AutoCloseable {
 
-    static final int FILTER_BATCH_SIZE = 12;
     static final int DELTA_PAGE_SIZE = 1_000;
     private static final long FULL = -1;
     private static final Logger LOG = LoggerFactory.getLogger(ChampionBuildRefresh.class);

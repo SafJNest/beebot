@@ -292,6 +292,22 @@ cursor batches of up to 5,000 documents. Build delta and discovery pages contain
 up to 1,000 match changes. Its logs report Mongo cursor time, event validation
 and parse time, input consumption time and timeline coverage.
 
+Under `runtime.championRefresh`, `filterBatchSize` defaults to 24 and accepts
+1–48. `timelineStreaming` defaults to true and decodes the JSON sections used
+by the current build or statistics pass. `timelineWorkers` defaults to 2 and
+accepts 1–4. The value 1 prepares timelines on the champion worker itself.
+Parallel preparation keeps at most eight timelines pending. The champion
+worker reads MongoDB and consumes the prepared results in cursor order.
+
+To compare rebuilds, use the same test snapshot and patch for each FULL run
+and change one setting at a time. Start with 12, 24 and 48 filters with one
+worker and streaming disabled. Then compare streaming on and off at the
+chosen batch size, followed by one versus two workers. Compare parsed events,
+job duration, peak heap and API latency. With parallel preparation, parsing
+and validation timers sum the work across workers. Use `batchWallMs` or
+`totalWallMs` for elapsed scan time. `preparationWaitMs` measures time the
+champion worker spent waiting for prepared results.
+
 ## Cloudflare and media
 
 - Use the same R2 bucket and CDN base URL for sound audio and covers. The

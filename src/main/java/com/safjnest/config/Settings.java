@@ -36,14 +36,22 @@ public record Settings(Runtime runtime, Api api, BotSettings bot, ServiceSetting
 
         public Runtime {
             if (championRefresh == null)
-                championRefresh = new ChampionRefresh(null, null, null);
+                championRefresh = new ChampionRefresh(null, null, null, null, null, null);
         }
     }
 
-    public record ChampionRefresh(Boolean enabled, String time, String zone) {
+    public record ChampionRefresh(Boolean enabled, String time, String zone, Integer filterBatchSize,
+            Integer timelineWorkers, Boolean timelineStreaming) {
         public ChampionRefresh {
             time = time == null ? "23:00" : LocalTime.parse(time).toString();
             zone = zone == null ? ZoneId.systemDefault().getId() : ZoneId.of(zone).getId();
+            filterBatchSize = filterBatchSize == null ? 24 : filterBatchSize;
+            timelineWorkers = timelineWorkers == null ? 2 : timelineWorkers;
+            timelineStreaming = timelineStreaming == null || timelineStreaming;
+            if (filterBatchSize < 1 || filterBatchSize > 48)
+                throw new IllegalArgumentException("Champion filter batch size must be between 1 and 48");
+            if (timelineWorkers < 1 || timelineWorkers > 4)
+                throw new IllegalArgumentException("Champion timeline workers must be between 1 and 4");
         }
 
         public boolean enabledIn(boolean testing) {

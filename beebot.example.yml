@@ -10,6 +10,9 @@ runtime:
   championRefresh:
     time: "23:00"
     zone: Europe/Rome
+    filterBatchSize: 24
+    timelineWorkers: 2
+    timelineStreaming: true
 
 api:
   # Port used by embedded Tomcat. Match the port in the reverse proxy.
