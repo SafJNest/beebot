@@ -1,5 +1,22 @@
 # MongoDB indexes and analytics storage
 
+## Bravery public IDs
+
+Bravery build URLs use MongoDB ObjectIds. Generated builds keep their
+deterministic `patch|engine|chaos|champion|role|seed` value in the unique
+`generationKey` field, so repeating the same generation returns the same
+public ID.
+
+Before deploying code that uses ObjectId build IDs, stop Beebot, select the
+configured Mongo database for that environment, and run the migration. It
+converts string IDs in `bravery_build`, updates linked troll submissions, and
+creates the unique generation-key index. The script can be rerun safely if
+interrupted.
+
+```javascript
+load("database/nosql/mongo/bravery-public-ids-v1.mongosh.js")
+```
+
 ## Index baseline
 
 The [index script](beebot-index-alignment-v1.mongosh.js) declares the 37

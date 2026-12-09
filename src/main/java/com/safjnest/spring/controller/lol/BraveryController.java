@@ -70,6 +70,11 @@ public class BraveryController {
         return ResponseEntity.ok(build);
     }
 
+    @GetMapping("/bravery/{buildId}")
+    public Object braveryBuild(@PathVariable("buildId") String buildId) {
+        return braveryService.findById(buildId);
+    }
+
     @GetMapping("/bravery/troll-builds")
     public TrollBuildPage trollBuilds(
             @RequestParam(value = "role", required = false) String roleValue,

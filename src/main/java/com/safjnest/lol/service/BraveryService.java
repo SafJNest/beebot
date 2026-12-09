@@ -107,7 +107,13 @@ public final class BraveryService {
         Source source = curated ? Source.CURATED : statistical ? Source.STATISTICAL : Source.RANDOM;
         BraveryBuild build = assemble(seed, patch, chaos, pick, enforceRole(draft, pick, catalog, random), catalog, source);
 
-        saveStored(build);
+        return saveStored(build);
+    }
+
+    public Object findById(String id) {
+        Object build = MongoDB.findBraveryBuildById(id);
+        if (build == null)
+            throw new Exception(Exception.Type.NOT_FOUND, "bravery_build_not_found", "Bravery build not found");
         return build;
     }
 
@@ -452,7 +458,8 @@ public final class BraveryService {
         );
 
         return new BraveryBuild(ENGINE_VERSION, seed, patch, chaos, pick.champion(), pick.role(), draft.items(), runes,
-            draft.spells(), keys(draft.skills()), draft.evolutions() == null ? null : keys(draft.evolutions()), source, draft.troll());
+            draft.spells(), keys(draft.skills()), draft.evolutions() == null ? null : keys(draft.evolutions()), source,
+            draft.troll(), null);
     }
 
     private static List<Build> lowestWinrate(List<Build> variants) {
@@ -667,11 +674,13 @@ public final class BraveryService {
         }
     }
 
-    private static void saveStored(BraveryBuild build) {
+    private static BraveryBuild saveStored(BraveryBuild build) {
         try {
-            MongoDB.saveBraveryBuild(build);
+            return MongoDB.saveBraveryBuild(build);
         } catch (MongoException failure) {
             LOG.warn("[Bravery] save key=" + build.key() + " reason=" + failure.getMessage());
+            throw new Exception(Exception.Type.UNAVAILABLE, "bravery_store_unavailable",
+                "Unable to save the generated build", failure, null);
         }
     }
 

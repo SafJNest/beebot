@@ -19,14 +19,15 @@ import java.security.NoSuchAlgorithmException;
 import java.util.regex.Pattern;
 
 import org.bson.Document;
+import org.bson.conversions.Bson;
 import org.bson.types.Binary;
 import org.bson.types.ObjectId;
-import org.bson.conversions.Bson;
 import org.json.JSONObject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.mongodb.MongoCommandException;
+import com.mongodb.MongoException;
 import com.mongodb.MongoClientSettings;
 import com.mongodb.ReadConcern;
 import com.mongodb.ReadPreference;
@@ -796,20 +797,51 @@ public final class MongoDB {
     }
 
     public static BraveryBuild findBraveryBuild(String key) {
-        Document document = braveryBuilds().find(Filters.eq("_id", key)).first();
-        if (document == null)
-            return null;
-
-        document.remove("_id");
-        document.remove("createdAt");
-        return JsonCodec.fromDocument(document, BraveryBuild.class);
+        return braveryBuild(braveryBuilds().find(Filters.eq("generationKey", key)).first());
     }
 
-    public static void saveBraveryBuild(BraveryBuild build) {
-        Document document = JsonCodec.toDocument(build);
-        document.put("_id", build.key());
-        document.put("createdAt", System.currentTimeMillis());
-        braveryBuilds().replaceOne(Filters.eq("_id", build.key()), document, new ReplaceOptions().upsert(true));
+    public static Object findBraveryBuildById(String id) {
+        if (id == null || !ObjectId.isValid(id))
+            return null;
+
+        Document document = braveryBuilds().find(Filters.eq("_id", new ObjectId(id))).first();
+        if (document == null)
+            return null;
+        if (TrollBuild.KIND.equals(document.getString("kind"))) {
+            TrollBuild build = trollBuild(document);
+            return build != null && TrollBuild.APPROVED.equals(build.status()) ? build : null;
+        }
+        return braveryBuild(document);
+    }
+
+    public static BraveryBuild saveBraveryBuild(BraveryBuild build) {
+        MongoCollection<Document> collection = braveryBuilds();
+        String key = build.key();
+        Document existing = collection.find(Filters.eq("generationKey", key)).first();
+        ObjectId id;
+        if (existing == null)
+            id = new ObjectId();
+        else if (existing.get("_id") instanceof ObjectId objectId)
+            id = objectId;
+        else
+            throw new IllegalStateException("Bravery build _id is not an ObjectId for generationKey=" + key);
+
+        BraveryBuild stored = build.withId(id.toHexString());
+        Document document = JsonCodec.toDocument(stored);
+        document.remove("id");
+        document.put("_id", id);
+        document.put("generationKey", key);
+        Object createdAt = existing == null ? null : existing.get("createdAt");
+        document.put("createdAt", createdAt == null ? System.currentTimeMillis() : createdAt);
+        try {
+            collection.replaceOne(Filters.eq("generationKey", key), document, new ReplaceOptions().upsert(true));
+            return stored;
+        } catch (MongoException failure) {
+            Document concurrent = collection.find(Filters.eq("generationKey", key)).first();
+            if (concurrent == null || !(concurrent.get("_id") instanceof ObjectId concurrentId))
+                throw failure;
+            return build.withId(concurrentId.toHexString());
+        }
     }
 
     public static List<TrollBuild> findTrollBuilds(int champion) {
@@ -824,15 +856,19 @@ public final class MongoDB {
     }
 
     public static TrollBuild findTrollBuild(String id) {
-        return trollBuild(braveryBuilds().find(Filters.and(Filters.eq("_id", id), Filters.eq("kind", TrollBuild.KIND))).first());
+        if (id == null || !ObjectId.isValid(id))
+            return null;
+        return trollBuild(braveryBuilds().find(Filters.and(Filters.eq("_id", new ObjectId(id)),
+            Filters.eq("kind", TrollBuild.KIND))).first());
     }
 
     public static void saveTrollBuild(TrollBuild build) {
         Document document = JsonCodec.toDocument(build);
         document.remove("id");
-        document.put("_id", build.id());
+        ObjectId id = new ObjectId(build.id());
+        document.put("_id", id);
         document.put("kind", TrollBuild.KIND);
-        braveryBuilds().replaceOne(Filters.eq("_id", build.id()), document, new ReplaceOptions().upsert(true));
+        braveryBuilds().replaceOne(Filters.eq("_id", id), document, new ReplaceOptions().upsert(true));
     }
 
     public static List<TrollBuild> findTrollBuildPage(TrollBuildPage.Query query) {
@@ -922,9 +958,22 @@ public final class MongoDB {
         if (document == null)
             return null;
 
-        document.put("id", document.remove("_id"));
+        Object id = document.remove("_id");
+        document.put("id", id instanceof ObjectId objectId ? objectId.toHexString() : String.valueOf(id));
         document.remove("kind");
+        document.remove("migrationSourceId");
         return JsonCodec.fromDocument(document, TrollBuild.class);
+    }
+
+    private static BraveryBuild braveryBuild(Document document) {
+        if (document == null)
+            return null;
+
+        Object id = document.remove("_id");
+        document.put("id", id instanceof ObjectId objectId ? objectId.toHexString() : String.valueOf(id));
+        document.remove("generationKey");
+        document.remove("createdAt");
+        return JsonCodec.fromDocument(document, BraveryBuild.class);
     }
 
     private static TrollSubmission trollSubmission(Document document) {

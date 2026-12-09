@@ -1,9 +1,7 @@
 package com.safjnest.lol.service;
 
-import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -18,6 +16,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.mongodb.MongoException;
+import org.bson.types.ObjectId;
 import com.safjnest.database.nosql.MongoDB;
 import com.safjnest.exception.Exception;
 import com.safjnest.exception.Exception.Type;
@@ -34,9 +33,6 @@ public final class BraveryTrollService {
 
     private static final Logger LOG = LoggerFactory.getLogger(BraveryTrollService.class);
     private static final String REVIEWER_PREFIX = "discord:";
-    private static final String FALLBACK_SLUG = "community";
-    private static final int MAX_SLUG = 40;
-    private static final int REVIEW_SUFFIX = 8;
     private static final Set<String> STATUSES = Set.of("DRAFT", "PENDING_REVIEW", "APPROVED", "REJECTED", "ARCHIVED");
     private static final Set<String> EDITABLE = Set.of("status", "roles", "summonerSpells", "starter", "items",
         "supportItem", "jungleItem", "runes", "skillOrder", "evolutionOrder", "roleOverrides", "troll", "summoner");
@@ -81,7 +77,7 @@ public final class BraveryTrollService {
             throw new Exception(Type.CONFLICT, "bravery_submission_duplicate", "This troll build was already submitted");
 
         String reviewId = UUID.randomUUID().toString();
-        TrollBuild build = draft.withReview(buildId(draft.name(), reviewId), null, draft.patch(), reviewId, null, now);
+        TrollBuild build = draft.withReview(new ObjectId().toHexString(), null, draft.patch(), reviewId, null, now);
         TrollSubmission submission = TrollSubmission.pending(reviewId, email, fingerprint, build, now);
         MongoDB.insertTrollSubmission(submission);
 
@@ -249,14 +245,4 @@ public final class BraveryTrollService {
         }
     }
 
-    private static String buildId(String name, String reviewId) {
-        String ascii = Normalizer.normalize(name == null ? "" : name, Normalizer.Form.NFD).replaceAll("\\p{M}", "");
-        String slug = ascii.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "-").replaceAll("(^-+|-+$)", "");
-        if (slug.length() > MAX_SLUG)
-            slug = slug.substring(0, MAX_SLUG).replaceAll("-+$", "");
-        if (slug.isEmpty())
-            slug = FALLBACK_SLUG;
-
-        return slug + "-" + reviewId.replace("-", "").substring(0, REVIEW_SUFFIX);
-    }
 }

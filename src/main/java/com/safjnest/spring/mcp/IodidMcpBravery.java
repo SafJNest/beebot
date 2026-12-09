@@ -53,7 +53,6 @@ public final class IodidMcpBravery {
     // ============================================================================
 
     private static String url(BraveryBuild build) {
-        return SITE + "/bravery?champion=" + build.championId() + "&role=" + build.role() + "&chaos=" + build.chaos()
-            + "&seed=" + build.seed() + "&patch=" + build.patch();
+        return SITE + "/bravery/" + build.id();
     }
 }

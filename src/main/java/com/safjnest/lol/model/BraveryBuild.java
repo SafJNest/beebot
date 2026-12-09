@@ -20,7 +20,8 @@ public record BraveryBuild(
     List<String> skillOrder,
     @JsonInclude(JsonInclude.Include.ALWAYS) List<String> evolutionOrder,
     Source source,
-    @JsonInclude(JsonInclude.Include.NON_NULL) Troll troll
+    @JsonInclude(JsonInclude.Include.NON_NULL) Troll troll,
+    String id
 ) {
 
     public enum Source { STATISTICAL, RANDOM, CURATED }
@@ -36,6 +37,11 @@ public record BraveryBuild(
 
     public String key() {
         return key(patch, engineVersion, chaos, championId, role, seed);
+    }
+
+    public BraveryBuild withId(String value) {
+        return new BraveryBuild(engineVersion, seed, patch, chaos, championId, role, items, runes, summonerSpells,
+            skillOrder, evolutionOrder, source, troll, value);
     }
 
     public static String key(String patch, int engineVersion, ChaosLevel chaos, int championId, LaneType role, long seed) {
