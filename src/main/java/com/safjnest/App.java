@@ -1,6 +1,10 @@
 package com.safjnest;
 
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+
 import com.safjnest.bot.Bot;
+import com.safjnest.bot.Chronos;
 import com.safjnest.bot.audio.SoundFiles;
 import com.safjnest.config.Settings;
 import com.safjnest.database.R2;
@@ -11,6 +15,7 @@ import com.safjnest.lol.queue.scheduler.RiotScheduler;
 import com.safjnest.lol.queue.scheduler.SyncScheduler;
 import com.safjnest.lol.service.LeaderboardService;
 import com.safjnest.lol.service.MatchService;
+import com.safjnest.lol.service.StaticDataService;
 import com.safjnest.spring.SpringServer;
 import com.safjnest.status.SystemMetricsSampler;
 import com.safjnest.status.log.BotLogger;
@@ -21,6 +26,7 @@ public final class App {
 
     private static Bot bot;
     private static SpringServer springServer;
+    private static ScheduledFuture<?> staticDataRefresh;
 
     private App() { }
 
@@ -34,6 +40,8 @@ public final class App {
         R2.configure(r2);
         SoundFiles.configure(r2);
 
+        StaticDataService.warmUp();
+        staticDataRefresh = Chronos.scheduleWithFixedDelay(StaticDataService::refresh, 1, 1, TimeUnit.HOURS);
         springServer = startSpring(settings.api());
 
         TwitchClient.init();
@@ -61,6 +69,9 @@ public final class App {
 
     public static void shutdown() {
         BotLogger.trace("Shutting down the bot");
+
+        if (staticDataRefresh != null)
+            staticDataRefresh.cancel(false);
 
         if (springServer != null) {
             try {

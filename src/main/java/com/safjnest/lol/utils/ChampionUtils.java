@@ -1,11 +1,12 @@
 package com.safjnest.lol.utils;
 
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.stream.Collectors;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.safjnest.bot.model.customemoji.CustomEmojiHandler;
 import com.safjnest.lol.service.StaticDataService;
 
@@ -14,22 +15,23 @@ import no.stelar7.api.r4j.pojo.lol.staticdata.champion.StaticChampion;
 
 public class ChampionUtils {
 
-  private static Map<Integer, StaticChampion> champions = new HashMap<>();
+  private static final Cache<String, Map<Integer, StaticChampion>> CHAMPIONS =
+      Caffeine.newBuilder().maximumSize(8).build();
 
-  static {
-    champions = StaticDataService.getChampions()
+  public static Map<Integer, StaticChampion> getChampions() {
+    return getChampions(StaticDataService.currentVersion());
+  }
+
+  public static Map<Integer, StaticChampion> getChampions(String version) {
+    return CHAMPIONS.get(version, release -> StaticDataService.getChampions(release)
         .entrySet()
         .stream()
         .filter(entry -> !entry.getValue().getKey().startsWith("Jade_"))
-        .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
-  }
-
-  public static Map<Integer, StaticChampion> getChampions() {
-    return champions;
+        .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue)));
   }
 
   public static StaticChampion getChampion(int id) {
-    return champions.get(id);
+    return getChampions().get(id);
   }
 
   public static StaticChampion getChampion(String name) {
@@ -40,7 +42,7 @@ public class ChampionUtils {
     if (name == null || name.isBlank()) return null;
 
     String normalized = sanitizeChampionName(name).toLowerCase(Locale.ROOT);
-    for (StaticChampion champion : champions.values()) {
+    for (StaticChampion champion : getChampions().values()) {
       String championName = sanitizeChampionName(champion.getName()).toLowerCase(Locale.ROOT);
       if (championName.equals(normalized)) return champion;
     }
@@ -48,7 +50,7 @@ public class ChampionUtils {
   }
 
   public static List<String> getChampionsNames() {
-    return champions.values().stream().map(champion -> champion.getName()).collect(Collectors.toList());
+    return getChampions().values().stream().map(champion -> champion.getName()).collect(Collectors.toList());
   }
 
   /**
@@ -70,14 +72,14 @@ public class ChampionUtils {
     }
 
   public static Emoji getEmojiByChampion(int championId) {
-      StaticChampion champion = champions.get(championId);
+      StaticChampion champion = getChampions().get(championId);
       long emojiId = Long.parseLong(CustomEmojiHandler.getEmojiId(champion.getName()));
       return Emoji.fromCustom(champion.getName(), emojiId, false);
   }
 
   public static String getFormattedEmojiByChampion(int champion) {
       if (champion == -1) return CustomEmojiHandler.getFormattedEmoji("0");
-      return CustomEmojiHandler.getFormattedEmoji(champions.get(champion).getName());
+      return CustomEmojiHandler.getFormattedEmoji(getChampions().get(champion).getName());
   }
 
   public static String getChampionProfilePic(int championId) {

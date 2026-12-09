@@ -8,7 +8,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Base64;
-import java.util.Enumeration;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -48,6 +47,7 @@ public final class IodidMcpServlet extends HttpServlet {
     private static final List<String> LEGACY_VERSIONS = List.of(LEGACY_VERSION, "2025-06-18", "2025-03-26");
     private static final List<String> VERSIONS = List.of(MODERN_VERSION, LEGACY_VERSION, "2025-06-18", "2025-03-26");
     private static final Set<String> HOSTS = Set.of("mcp.iodid.xyz", "localhost", "127.0.0.1", "::1", "[::1]");
+    private static final String HTTP_METHODS = "POST, OPTIONS";
     private static final String META_PREFIX = "io.modelcontextprotocol/";
     private static final Map<String, Object> SERVER = Map.of("name", "iodid", "title", "Iodid", "version", "1.0.0",
         "websiteUrl", IodidMcpResponse.SITE);
@@ -95,16 +95,24 @@ public final class IodidMcpServlet extends HttpServlet {
             response.setStatus(404);
             return;
         }
-        Enumeration<String> origins = request.getHeaders("Origin");
-        if (origins.hasMoreElements() && (!"https://mcp.iodid.xyz".equals(origins.nextElement()) || origins.hasMoreElements())) {
-            response.setStatus(403);
+
+        response.setHeader("Access-Control-Allow-Origin", "*");
+
+        String method = request.getMethod();
+        if ("OPTIONS".equals(method)) {
+            response.setHeader("Access-Control-Allow-Methods", HTTP_METHODS);
+            response.setHeader("Access-Control-Allow-Headers", "content-type, accept, mcp-protocol-version, mcp-session-id");
+            response.setHeader("Access-Control-Max-Age", "86400");
+            response.setStatus(HttpServletResponse.SC_NO_CONTENT);
             return;
         }
-        if (!"POST".equals(request.getMethod())) {
-            response.setHeader("Allow", "POST");
+        if (!"POST".equals(method)) {
+            response.setHeader("Allow", HTTP_METHODS);
             response.setStatus(405);
             return;
         }
+        response.setHeader("Access-Control-Expose-Headers", "mcp-session-id");
+
         if (!takeRequest()) {
             response.setHeader("Retry-After", "1");
             error(response, 429, null, -32000, "MCP rate limit exceeded", null);

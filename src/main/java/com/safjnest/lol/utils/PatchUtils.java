@@ -3,13 +3,8 @@ package com.safjnest.lol.utils;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.json.simple.JSONArray;
-import org.json.simple.parser.JSONParser;
-
-import com.safjnest.utils.HttpUtils;
-import com.safjnest.utils.ParseUtils;
-import com.safjnest.database.redis.RedisKey;
 import com.safjnest.lol.service.StaticDataService;
+import com.safjnest.utils.ParseUtils;
 
 import net.dv8tion.jda.api.interactions.commands.OptionType;
 import net.dv8tion.jda.api.interactions.commands.build.OptionData;
@@ -17,15 +12,8 @@ import net.dv8tion.jda.api.interactions.commands.Command.Choice;
 
 public class PatchUtils {
 
-	private static final List<String> FALLBACK_PATCHES = List.of("16.18", "16.17", "16.16");
-
-	private static final class PatchCatalog {
-		private static final List<String> patches = fetchPatches();
-	}
-
 	public static String getPatch() {
-		List<String> patches = getPatches();
-		return patches.isEmpty() ? null : patches.get(0);
+		return patchMajor(StaticDataService.currentVersion());
 	}
 
 	public static String getPreviousPatch() {
@@ -34,7 +22,7 @@ public class PatchUtils {
 	}
 
 	public static List<String> getPatches() {
-		return PatchCatalog.patches;
+		return StaticDataService.getVersions().stream().map(PatchUtils::patchMajor).toList();
 	}
 
 	public static List<String> getRecentPatches(int count) {
@@ -91,27 +79,4 @@ public class PatchUtils {
 		return value == null ? 0 : value;
 	}
 
-	private static List<String> fetchPatches() {
-		try {
-			String json = StaticDataService.getText(RedisKey.DDRAGON_VERSIONS, "versions",
-				() -> {
-					try {
-						return HttpUtils.readUrl("https://ddragon.leagueoflegends.com/api/versions.json");
-					} catch (java.io.IOException exception) {
-						throw new IllegalStateException(exception);
-					}
-				});
-			JSONArray file = (JSONArray) new JSONParser().parse(json);
-			List<String> result = new ArrayList<>();
-			for (Object v : file) {
-				String patch = patchMajor((String) v);
-				if (patch != null) result.add(patch);
-			}
-			if (result.isEmpty()) throw new IllegalStateException("ddragon versions.json returned no patches");
-			return result;
-		} catch (Exception exception) {
-			exception.printStackTrace();
-			return FALLBACK_PATCHES;
-		}
-	}
 }

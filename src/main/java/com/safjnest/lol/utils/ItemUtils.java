@@ -1,6 +1,5 @@
 package com.safjnest.lol.utils;
 
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -22,18 +21,11 @@ public class ItemUtils {
   private static final int ARENA_OVERLORDS_BLOODMAIL = 447111;
   private static final int ARENA_PRISMATIC_COST = 2750;
   private static final int ARENA_PRISMATIC_SELL = 1100;
-  private static volatile Map<Integer, Item> items;
 
   private ItemUtils() {}
 
   public static Map<Integer, Item> getItems() {
-    if (items == null) synchronized (ItemUtils.class) {
-      if (items == null) {
-        Map<Integer, Item> loadedItems = StaticDataService.getItems();
-        items = loadedItems == null ? new HashMap<>() : loadedItems;
-      }
-    }
-    return items;
+    return StaticDataService.getItems();
   }
 
   public static Item getItem(int id) {

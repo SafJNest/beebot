@@ -3,7 +3,6 @@ package com.safjnest.lol;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
-import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
@@ -29,7 +28,6 @@ import com.safjnest.bot.model.UserData;
 import com.safjnest.bot.model.customemoji.CustomEmojiHandler;
 import com.safjnest.bot.model.guild.GuildData;
 import com.safjnest.database.nosql.MongoDB;
-import com.safjnest.database.redis.RedisKey;
 import com.safjnest.lol.model.Augment;
 import com.safjnest.lol.model.rune.PageRunes;
 import com.safjnest.lol.model.rune.Rune;
@@ -39,13 +37,13 @@ import com.safjnest.lol.model.summoner.Summoner;
 import com.safjnest.lol.service.MasteryService;
 import com.safjnest.lol.service.RankService;
 import com.safjnest.lol.service.SummonerService;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.safjnest.lol.service.StaticDataService;
 import com.safjnest.lol.utils.ChampionUtils;
 import com.safjnest.lol.utils.GameQueueTypeUtils;
 import com.safjnest.lol.utils.LeagueMessageUtils;
 import com.safjnest.lol.utils.LeagueShardUtils;
-import com.safjnest.lol.utils.PatchUtils;
-import com.safjnest.utils.HttpUtils;
 import com.safjnest.utils.SafJNest;
 import com.safjnest.config.Settings;
 
@@ -73,26 +71,24 @@ import no.stelar7.api.r4j.pojo.shared.RiotAccount;
 
     private static R4J riotApi;
 
-    private static String patch;
+    private static final Cache<String, HashMap<String, PageRunes>> RUNES =
+        Caffeine.newBuilder().maximumSize(8).build();
 
-    private static String runesURL;
-
-    private static HashMap<String, PageRunes> runesHandler = new HashMap<String, PageRunes>();
     private static ArrayList<Augment> augments = new ArrayList<>();
 
     static {
 
         LeagueHandler.riotApi = new R4J(new APICredentials(Settings.get().services().getRiot().getKey()));
         DataCall.setCacheProvider(EmptyCacheProvider.INSTANCE);
-        LeagueHandler.patch = PatchUtils.getPatch() + ".1";
-        LeagueHandler.runesURL = "https://ddragon.leagueoflegends.com/cdn/" + LeagueHandler.patch + "/data/en_US/runesReforged.json";
-
-        loadRunes();
         loadAugments();
     }
 
     public static HashMap<String, PageRunes> getRunesHandler() {
-        return runesHandler;
+        return getRunesHandler(StaticDataService.currentVersion());
+    }
+
+    public static HashMap<String, PageRunes> getRunesHandler(String version) {
+        return RUNES.get(version, LeagueHandler::loadRunes);
     }
 
     public static boolean isMatchDBCached(String gameId) {
@@ -170,52 +166,39 @@ import no.stelar7.api.r4j.pojo.shared.RiotAccount;
 //  █████▄▄██  ▀██████▀    ███    █▀  ████████▀          ▄████▀     ███    █▀    █▀    ▀█   █▀    ████████▀   ▄████████▀
 //  ▀
 
-    /**
-     * Load all the runes data into {@link #runesHandler runesHandler}
-     */
-    private static void loadRunes(){
-        try {
-            String json = StaticDataService.getText(RedisKey.DDRAGON_RUNES, PatchUtils.getPatch(),
-                () -> {
-                    try {
-                        return HttpUtils.readUrl(runesURL);
-                    } catch (IOException exception) {
-                        throw new IllegalStateException(exception);
-                    }
-                });
-            JSONParser parser = new JSONParser();
-            JSONArray file = (JSONArray) parser.parse(json);
+    private static HashMap<String, PageRunes> loadRunes(String version) {
+        HashMap<String, PageRunes> runesHandler = new HashMap<>();
 
-            for(int i = 0; i < 5; i++){
-                JSONObject page = (JSONObject)file.get(i);
-                runesHandler.put(String.valueOf(page.get("id")), new PageRunes(
-                    String.valueOf(page.get("id")),
-                    String.valueOf(page.get("id")),
-                    String.valueOf(page.get("key")),
-                    String.valueOf(page.get("icon")),
-                    String.valueOf(page.get("name"))
-                ));
-                JSONArray slots = (JSONArray)page.get("slots");
-                for(int j=0; j<slots.size(); j++) {
-                    JSONObject rowRunes = (JSONObject)slots.get(j);
-                    JSONArray runes = (JSONArray)rowRunes.get("runes");
-                    for(int k = 0; k < runes.size(); k++) {
-                        JSONObject rune = (JSONObject)runes.get(k);
-                        Rune r = new Rune(
-                            String.valueOf(rune.get("id")),
-                            String.valueOf(rune.get("key")),
-                            String.valueOf(rune.get("icon")),
-                            String.valueOf(rune.get("name")),
-                            String.valueOf(rune.get("shortDesc")),
-                            String.valueOf(rune.get("longDesc"))
-                        );
-                        runesHandler.get(String.valueOf(page.get("id"))).insertRune(r.getId(), r);
-                    }
+        JSONArray file = StaticDataService.getRunePages(version);
+
+        for (Object value : file) {
+            JSONObject page = (JSONObject) value;
+            runesHandler.put(String.valueOf(page.get("id")), new PageRunes(
+                String.valueOf(page.get("id")),
+                String.valueOf(page.get("id")),
+                String.valueOf(page.get("key")),
+                String.valueOf(page.get("icon")),
+                String.valueOf(page.get("name"))
+            ));
+            JSONArray slots = (JSONArray)page.get("slots");
+            for(int j=0; j<slots.size(); j++) {
+                JSONObject rowRunes = (JSONObject)slots.get(j);
+                JSONArray runes = (JSONArray)rowRunes.get("runes");
+                for(int k = 0; k < runes.size(); k++) {
+                    JSONObject rune = (JSONObject)runes.get(k);
+                    Rune r = new Rune(
+                        String.valueOf(rune.get("id")),
+                        String.valueOf(rune.get("key")),
+                        String.valueOf(rune.get("icon")),
+                        String.valueOf(rune.get("name")),
+                        String.valueOf(rune.get("shortDesc")),
+                        String.valueOf(rune.get("longDesc"))
+                    );
+                    runesHandler.get(String.valueOf(page.get("id"))).insertRune(r.getId(), r);
                 }
             }
-        } catch (Exception e) {
-            e.printStackTrace();
         }
+        return runesHandler;
     }
 
     private static void loadAugments() {
@@ -373,11 +356,11 @@ import no.stelar7.api.r4j.pojo.shared.RiotAccount;
 //
 
     public static String getSummonerProfilePic(Summoner s){
-        return "https://ddragon.leagueoflegends.com/cdn/"+patch+"/img/profileicon/"+s.icon()+".png";
+        return "https://ddragon.leagueoflegends.com/cdn/"+StaticDataService.currentVersion()+"/img/profileicon/"+s.icon()+".png";
     }
 
     public static String getSummonerProfilePic(int id){
-        return "https://ddragon.leagueoflegends.com/cdn/"+patch+"/img/profileicon/"+id+".png";
+        return "https://ddragon.leagueoflegends.com/cdn/"+StaticDataService.currentVersion()+"/img/profileicon/"+id+".png";
     }
 
 //     ▄████████ ███▄▄▄▄       ███        ▄████████ ▄██   ▄
@@ -561,7 +544,7 @@ import no.stelar7.api.r4j.pojo.shared.RiotAccount;
 //    ███    ███
 
     public static String getFatherRune(String son){
-        for(PageRunes page : runesHandler.values()){
+        for(PageRunes page : getRunesHandler().values()){
             for(String id : page.getRunes().keySet()){
                 if(id.equals(son))
                     return page.getName();
@@ -571,7 +554,7 @@ import no.stelar7.api.r4j.pojo.shared.RiotAccount;
     }
 
     public static String getFatherRune(int son){
-        for(PageRunes page : runesHandler.values()){
+        for(PageRunes page : getRunesHandler().values()){
             for(String id : page.getRunes().keySet()){
                 if(id.equals(String.valueOf(son)))
                     return page.getName();
@@ -581,7 +564,7 @@ import no.stelar7.api.r4j.pojo.shared.RiotAccount;
     }
 
     public static String getFatherRuneById(int son){
-        return runesHandler.get(String.valueOf(son)).getName();
+        return getRunesHandler().get(String.valueOf(son)).getName();
     }
 
     public static String convertRuneRootToId(String name) {

@@ -1,17 +1,27 @@
 package com.safjnest.lol.service;
 
-import java.util.Map;
+import java.io.IOException;
 import java.util.List;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.Map;
 import java.util.function.Supplier;
 
+import org.json.simple.JSONArray;
+import org.json.simple.parser.JSONParser;
+import org.json.simple.parser.ParseException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.safjnest.database.redis.RedisClient;
 import com.safjnest.database.redis.RedisKey;
 import com.safjnest.lol.LeagueHandler;
 import com.safjnest.lol.model.rune.PageRunes;
 import com.safjnest.lol.model.rune.Rune;
+import com.safjnest.lol.utils.ChampionUtils;
 import com.safjnest.lol.utils.PatchUtils;
+import com.safjnest.utils.HttpUtils;
 import com.safjnest.utils.JsonCodec;
 
 import no.stelar7.api.r4j.pojo.lol.staticdata.champion.StaticChampion;
@@ -20,20 +30,78 @@ import no.stelar7.api.r4j.pojo.lol.staticdata.summonerspell.StaticSummonerSpell;
 
 public final class StaticDataService {
 
+    private static final Logger LOG = LoggerFactory.getLogger(StaticDataService.class);
+    private static final String VERSIONS_KEY = "versions";
+    private static final String VERSIONS_URL = "https://ddragon.leagueoflegends.com/api/versions.json";
+    private static final String RUNES_URL = "https://ddragon.leagueoflegends.com/cdn/%s/data/en_US/runesReforged.json";
+    private static final int CACHED_RELEASES = 8;
+    private static final TypeReference<List<String>> VERSIONS_TYPE = new TypeReference<>() {};
     private static final TypeReference<Map<Integer, Item>> ITEMS_TYPE = new TypeReference<>() {};
     private static final TypeReference<Map<Integer, StaticChampion>> CHAMPIONS_TYPE = new TypeReference<>() {};
     private static final TypeReference<Map<Integer, StaticSummonerSpell>> SUMMONER_SPELLS_TYPE = new TypeReference<>() {};
-    private static final Map<String, Map<Integer, Item>> PATCH_ITEMS = new ConcurrentHashMap<>();
-    private static Map<Integer, Item> items;
+    private static final Cache<String, Map<Integer, Item>> ITEMS = Caffeine.newBuilder().maximumSize(CACHED_RELEASES).build();
+    private static final Cache<String, Map<Integer, StaticChampion>> CHAMPIONS = Caffeine.newBuilder().maximumSize(CACHED_RELEASES).build();
+    private static final Cache<String, Map<Integer, StaticSummonerSpell>> SPELLS = Caffeine.newBuilder().maximumSize(CACHED_RELEASES).build();
+    private static final Cache<String, JSONArray> RUNES = Caffeine.newBuilder().maximumSize(CACHED_RELEASES).build();
 
     private StaticDataService() {
     }
 
-    public static Map<Integer, Item> getItems() {
-        if (items == null) {
-            items = get(RedisKey.DDRAGON_ITEMS, ITEMS_TYPE, () -> LeagueHandler.getRiotApi().getDDragonAPI().getItems());
+    public static void warmUp() {
+        try {
+            warmUpAndPublish(getVersions());
+        } catch (RuntimeException failure) {
+            LOG.warn("Could not preload League static data", failure);
         }
-        return items;
+    }
+
+    public static void refresh() {
+        try {
+            synchronized (StaticDataService.class) {
+                warmUpAndPublish(fetchVersions());
+            }
+        } catch (RuntimeException failure) {
+            LOG.warn("Could not refresh League static data", failure);
+        }
+    }
+
+    public static List<String> getVersions() {
+        String key = RedisKey.DDRAGON_VERSIONS.of(VERSIONS_KEY);
+        List<String> versions = RedisClient.get(key, VERSIONS_TYPE);
+        if (versions != null && !versions.isEmpty())
+            return versions;
+
+        synchronized (StaticDataService.class) {
+            versions = RedisClient.get(key, VERSIONS_TYPE);
+            if (versions != null && !versions.isEmpty())
+                return versions;
+
+            versions = fetchVersions();
+            RedisClient.setCached(RedisKey.DDRAGON_VERSIONS, JsonCodec.toJson(versions), VERSIONS_KEY);
+            return versions;
+        }
+    }
+
+    public static String currentVersion() {
+        return getVersions().getFirst();
+    }
+
+    public static String resolveVersion(String patch) {
+        if (patch == null)
+            return currentVersion();
+        if (!patch.matches("[0-9]+\\.[0-9]+(?:\\.[0-9]+)*"))
+            throw new IllegalArgumentException("Valid Data Dragon patch required");
+        if (!patch.equals(PatchUtils.patchMajor(patch)))
+            return patch;
+
+        for (String version : getVersions())
+            if (patch.equals(PatchUtils.patchMajor(version)))
+                return version;
+        throw new IllegalArgumentException("Unknown Data Dragon patch " + patch);
+    }
+
+    public static Map<Integer, Item> getItems() {
+        return getItems(null);
     }
 
     public static Item getItem(int id) {
@@ -41,26 +109,17 @@ public final class StaticDataService {
     }
 
     public static Map<Integer, Item> getItems(String patch) {
-        if (patch == null) return getItems();
-        return PATCH_ITEMS.computeIfAbsent(patch, requested -> {
-            Map<Integer, Item> loaded = get(RedisKey.DDRAGON_ITEMS, requested, ITEMS_TYPE, () -> {
-                var api = LeagueHandler.getRiotApi().getDDragonAPI();
-                String version = resolveItemVersion(requested,
-                    requested.equals(PatchUtils.patchMajor(requested)) ? api.getVersions() : List.of());
-                Map<Integer, Item> result = api.getItems(version, "en_US");
-                if (result == null || result.isEmpty())
-                    throw new IllegalStateException("Missing item catalog for patch " + requested);
-                return result;
-            });
-            if (loaded == null || loaded.isEmpty())
-                throw new IllegalStateException("Missing item catalog for patch " + requested);
-            return Map.copyOf(loaded);
-        });
+        return ITEMS.get(resolveVersion(patch), version -> get(RedisKey.DDRAGON_ITEMS, version, ITEMS_TYPE,
+            () -> LeagueHandler.getRiotApi().getDDragonAPI().getItems(version, "en_US")));
     }
 
     public static Map<Integer, StaticChampion> getChampions() {
-        return get(RedisKey.DDRAGON_CHAMPIONS, CHAMPIONS_TYPE,
-            () -> LeagueHandler.getRiotApi().getDDragonAPI().getChampions());
+        return getChampions(currentVersion());
+    }
+
+    public static Map<Integer, StaticChampion> getChampions(String version) {
+        return CHAMPIONS.get(version, release -> get(RedisKey.DDRAGON_CHAMPIONS, release, CHAMPIONS_TYPE,
+            () -> LeagueHandler.getRiotApi().getDDragonAPI().getChampions(release, "en_US")));
     }
 
     public static StaticChampion getChampion(int id) {
@@ -71,59 +130,96 @@ public final class StaticDataService {
         String key = Integer.toString(id);
         for (PageRunes page : LeagueHandler.getRunesHandler().values()) {
             Rune rune = page.getRune(key);
-            if (rune != null) {
+            if (rune != null)
                 return rune.getName();
-            }
         }
         return null;
     }
 
     public static Map<Integer, StaticSummonerSpell> getSummonerSpells() {
-        return get(RedisKey.DDRAGON_SUMMONER_SPELLS, SUMMONER_SPELLS_TYPE,
-            () -> LeagueHandler.getRiotApi().getDDragonAPI().getSummonerSpells());
+        return getSummonerSpells(currentVersion());
+    }
+
+    public static Map<Integer, StaticSummonerSpell> getSummonerSpells(String version) {
+        return SPELLS.get(version, release -> get(RedisKey.DDRAGON_SUMMONER_SPELLS, release, SUMMONER_SPELLS_TYPE,
+            () -> LeagueHandler.getRiotApi().getDDragonAPI().getSummonerSpells(release, "en_US")));
     }
 
     public static StaticSummonerSpell getSummonerSpell(int id) {
         return getSummonerSpells().get(id);
     }
 
-    public static String getText(RedisKey key, String version, Supplier<String> loader) {
-        String redisKey = key.of(version);
-        String cached = RedisClient.get(redisKey);
-        if (cached != null) return cached;
+    public static JSONArray getRunePages(String version) {
+        return RUNES.get(version, release -> {
+            JSONArray cached = parseRunePages(RedisClient.get(RedisKey.DDRAGON_RUNES.of(release)));
+            if (cached != null)
+                return cached;
 
-        String value = loader.get();
-        if (value != null) RedisClient.setCached(key, value, version);
-        return value;
+            String json = readUrl(RUNES_URL.formatted(release));
+            JSONArray pages = parseRunePages(json);
+            if (pages == null)
+                throw new IllegalStateException("Invalid rune catalog for version " + release);
+            RedisClient.setCached(RedisKey.DDRAGON_RUNES, json, release);
+            return pages;
+        });
     }
 
     // ============================================================================
 
-    static String resolveItemVersion(String requested, List<String> versions) {
-        if (requested == null || !requested.matches("[0-9]+\\.[0-9]+(?:\\.[0-9]+)*"))
-            throw new IllegalArgumentException("Valid item catalog patch required");
-        if (!requested.equals(PatchUtils.patchMajor(requested))) return requested;
-        if (versions != null) for (String version : versions)
-            if (requested.equals(PatchUtils.patchMajor(version))) return version;
-        throw new IllegalArgumentException("Unknown item catalog patch " + requested);
+    private static void warmUpAndPublish(List<String> versions) {
+        String version = versions.getFirst();
+        BraveryCatalog.forVersion(version);
+        ChampionUtils.getChampions(version);
+        LeagueHandler.getRunesHandler(version);
+        LeagueHandler.getAugments();
+
+        RedisClient.expire(RedisKey.DDRAGON_ITEMS, version);
+        RedisClient.expire(RedisKey.DDRAGON_CHAMPIONS, version);
+        RedisClient.expire(RedisKey.DDRAGON_SUMMONER_SPELLS, version);
+        RedisClient.expire(RedisKey.DDRAGON_RUNES, version);
+        if (!RedisClient.setCached(RedisKey.DDRAGON_VERSIONS, JsonCodec.toJson(versions), VERSIONS_KEY))
+            LOG.warn("Could not publish League versions to Redis");
     }
 
-    private static <T> T get(RedisKey key, TypeReference<T> type, DataLoader<T> loader) {
-        return get(key, PatchUtils.getPatch(), type, loader);
+    private static JSONArray parseRunePages(String json) {
+        if (json == null)
+            return null;
+
+        try {
+            if (new JSONParser().parse(json) instanceof JSONArray pages && !pages.isEmpty())
+                return pages;
+        } catch (ParseException ignored) {
+        }
+        return null;
     }
 
-    private static <T> T get(RedisKey key, String version, TypeReference<T> type, DataLoader<T> loader) {
-        String redisKey = key.of(version);
-        T cached = RedisClient.get(redisKey, type);
-        if (cached != null) return cached;
-
-        T data = loader.load();
-        if (data != null) RedisClient.setCached(key, JsonCodec.toJson(data), version);
-        return data;
+    private static List<String> fetchVersions() {
+        List<String> versions = JsonCodec.fromJson(readUrl(VERSIONS_URL), VERSIONS_TYPE);
+        if (versions == null || versions.isEmpty() || versions.getFirst() == null
+                || !versions.getFirst().matches("[0-9]+\\.[0-9]+\\.[0-9]+"))
+            throw new IllegalStateException("Data Dragon returned an invalid version list");
+        return versions;
     }
 
-    @FunctionalInterface
-    private interface DataLoader<T> {
-        T load();
+    private static String readUrl(String url) {
+        try {
+            return HttpUtils.readUrl(url);
+        } catch (IOException failure) {
+            throw new IllegalStateException("Could not read " + url, failure);
+        }
+    }
+
+    private static <T> Map<Integer, T> get(RedisKey key, String version, TypeReference<Map<Integer, T>> type,
+            Supplier<Map<Integer, T>> loader) {
+        Map<Integer, T> cached = RedisClient.get(key.of(version), type);
+        if (cached != null && !cached.isEmpty())
+            return Map.copyOf(cached);
+
+        Map<Integer, T> data = loader.get();
+        if (data == null || data.isEmpty())
+            throw new IllegalStateException("Missing Data Dragon catalog for " + key + " and version " + version);
+
+        RedisClient.setCached(key, JsonCodec.toJson(data), version);
+        return Map.copyOf(data);
     }
 }

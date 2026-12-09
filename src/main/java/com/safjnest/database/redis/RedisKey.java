@@ -25,7 +25,7 @@ public enum RedisKey {
     DDRAGON_CHAMPIONS("r4j:static:champions:%s", Duration.ofDays(1)),
     DDRAGON_SUMMONER_SPELLS("r4j:static:summoner-spells:%s", Duration.ofDays(1)),
     DDRAGON_RUNES("r4j:static:runes:%s", Duration.ofDays(1)),
-    DDRAGON_VERSIONS("r4j:static:versions:%s", Duration.ofDays(1)),
+    DDRAGON_VERSIONS("r4j:static:versions:%s", Duration.ZERO),
 
     MATCH_DETAIL("los:%s:%s:match:%s:detail", Duration.ofHours(6)),
     SUMMONER_DATA("los:%s:%s:summoner:%s:data", Duration.ofHours(1)),
@@ -83,7 +83,8 @@ public enum RedisKey {
 
     public int ttlSeconds() {
         return switch (this) {
-            case PROFILE_REFRESH_RESULT, R4J_MATCH_LIST, LEADERBOARD_COUNT_LOCK, CONTEXTUAL_LEADERBOARD_BUILD ->
+            case DDRAGON_ITEMS, DDRAGON_CHAMPIONS, DDRAGON_SUMMONER_SPELLS, DDRAGON_RUNES,
+                PROFILE_REFRESH_RESULT, R4J_MATCH_LIST, LEADERBOARD_COUNT_LOCK, CONTEXTUAL_LEADERBOARD_BUILD ->
                 Math.toIntExact(ttl.toSeconds());
             default -> ttl.isZero() ? 0 : TEMPORARY_CACHE_TTL_SECONDS;
         };

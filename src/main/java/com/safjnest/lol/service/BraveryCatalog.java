@@ -1,6 +1,5 @@
 package com.safjnest.lol.service;
 
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -9,17 +8,15 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 
 import org.json.simple.JSONArray;
 import org.json.simple.JSONObject;
-import org.json.simple.parser.JSONParser;
-import org.json.simple.parser.ParseException;
 
-import com.safjnest.database.redis.RedisKey;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.safjnest.lol.utils.ItemUtils;
-import com.safjnest.utils.HttpUtils;
+import com.safjnest.lol.utils.PatchUtils;
 import com.safjnest.utils.ParseUtils;
 
 import no.stelar7.api.r4j.pojo.lol.staticdata.champion.Info;
@@ -53,8 +50,7 @@ public record BraveryCatalog(
     private static final String CLASSIC = "CLASSIC";
     private static final String SPELL_BLOCK = "SpellBlock";
     private static final String ARMOR = "Armor";
-    private static final String RUNES_URL = "https://ddragon.leagueoflegends.com/cdn/%s.1/data/en_US/runesReforged.json";
-    private static final Map<String, BraveryCatalog> CATALOGS = new ConcurrentHashMap<>();
+    private static final Cache<String, BraveryCatalog> CATALOGS = Caffeine.newBuilder().maximumSize(8).build();
 
     public record RuneStyle(int id, List<List<Integer>> rows) {
 
@@ -64,7 +60,11 @@ public record BraveryCatalog(
     }
 
     public static BraveryCatalog forPatch(String patch) {
-        return CATALOGS.computeIfAbsent(patch, BraveryCatalog::load);
+        return forVersion(StaticDataService.resolveVersion(patch));
+    }
+
+    static BraveryCatalog forVersion(String version) {
+        return CATALOGS.get(version, BraveryCatalog::load);
     }
 
     public List<Integer> antiSynergy(int champion) {
@@ -73,9 +73,9 @@ public record BraveryCatalog(
 
     // ============================================================================
 
-    private static BraveryCatalog load(String patch) {
-        Map<Integer, Item> items = StaticDataService.getItems(patch);
-        Map<Integer, StaticChampion> staticChampions = StaticDataService.getChampions();
+    private static BraveryCatalog load(String version) {
+        Map<Integer, Item> items = StaticDataService.getItems(version);
+        Map<Integer, StaticChampion> staticChampions = StaticDataService.getChampions(version);
 
         List<Integer> legendaries = new ArrayList<>();
         List<Integer> boots = new ArrayList<>();
@@ -109,7 +109,7 @@ public record BraveryCatalog(
         }
 
         List<Integer> spells = new ArrayList<>();
-        for (StaticSummonerSpell spell : StaticDataService.getSummonerSpells().values()) {
+        for (StaticSummonerSpell spell : StaticDataService.getSummonerSpells(version).values()) {
             if (spell.getModes() != null && spell.getModes().contains(CLASSIC))
                 spells.add(spell.getId());
         }
@@ -147,10 +147,10 @@ public record BraveryCatalog(
             antiSynergy.put(entry.getKey(), sorted(pool));
         }
 
-        Map<Integer, RuneStyle> runeStyles = loadRunes(patch);
+        Map<Integer, RuneStyle> runeStyles = loadRunes(version);
 
         return new BraveryCatalog(
-            patch,
+            PatchUtils.patchMajor(version),
             sorted(staticChampions.keySet()),
             Map.copyOf(championNames),
             legendaries,
@@ -244,39 +244,25 @@ public record BraveryCatalog(
         return Set.copyOf(result);
     }
 
-    private static Map<Integer, RuneStyle> loadRunes(String patch) {
-        String json = StaticDataService.getText(RedisKey.DDRAGON_RUNES, patch, () -> {
-            try {
-                return HttpUtils.readUrl(RUNES_URL.formatted(patch));
-            } catch (IOException exception) {
-                throw new IllegalStateException(exception);
-            }
-        });
-        if (json == null)
-            throw new IllegalStateException("Missing rune catalog for patch " + patch);
+    private static Map<Integer, RuneStyle> loadRunes(String version) {
+        JSONArray pages = StaticDataService.getRunePages(version);
+        Map<Integer, RuneStyle> styles = new HashMap<>();
+        for (Object pageValue : pages) {
+            JSONObject page = (JSONObject) pageValue;
+            int styleId = ((Number) page.get("id")).intValue();
+            JSONArray slots = (JSONArray) page.get("slots");
 
-        try {
-            Map<Integer, RuneStyle> styles = new HashMap<>();
-            JSONArray pages = (JSONArray) new JSONParser().parse(json);
-            for (Object pageValue : pages) {
-                JSONObject page = (JSONObject) pageValue;
-                int styleId = ((Number) page.get("id")).intValue();
-                JSONArray slots = (JSONArray) page.get("slots");
-
-                List<List<Integer>> rows = new ArrayList<>();
-                for (Object slotValue : slots) {
-                    JSONArray runes = (JSONArray) ((JSONObject) slotValue).get("runes");
-                    List<Integer> row = new ArrayList<>();
-                    for (Object runeValue : runes)
-                        row.add(((Number) ((JSONObject) runeValue).get("id")).intValue());
-                    rows.add(sorted(row));
-                }
-                styles.put(styleId, new RuneStyle(styleId, rows));
+            List<List<Integer>> rows = new ArrayList<>();
+            for (Object slotValue : slots) {
+                JSONArray runes = (JSONArray) ((JSONObject) slotValue).get("runes");
+                List<Integer> row = new ArrayList<>();
+                for (Object runeValue : runes)
+                    row.add(((Number) ((JSONObject) runeValue).get("id")).intValue());
+                rows.add(sorted(row));
             }
-            return styles;
-        } catch (ParseException exception) {
-            throw new IllegalStateException("Invalid rune catalog for patch " + patch, exception);
+            styles.put(styleId, new RuneStyle(styleId, rows));
         }
+        return styles;
     }
 
     private static List<Integer> sorted(Iterable<Integer> values) {
