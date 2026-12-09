@@ -18,8 +18,6 @@ api:
   lolBearerToken: "replace-with-lol-bearer-token"
   # Enable only when Cloudflare verifies API access before consulting the cache.
   lolCloudflareCache: false
-  mcp:
-    bearerToken: "replace-with-mcp-bearer-token"
   # Include this block when using Discord OAuth. Keep the same key across restarts.
   discord:
     clientId: "123456789012345678"

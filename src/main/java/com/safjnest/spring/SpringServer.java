@@ -61,7 +61,7 @@ public class SpringServer {
         registerFilter(context, "lolCors", LOL_API_MAPPING, lolCors());
         registerFilter(context, "lolBearerAuth", LOL_API_MAPPING, new LolBearerAuthFilter(api.lolBearerToken()));
         registerDispatcher(context, auth, api);
-        Wrapper mcp = Tomcat.addServlet(context, "iodidMcp", new IodidMcpServlet(api.mcp()));
+        Wrapper mcp = Tomcat.addServlet(context, "iodidMcp", new IodidMcpServlet());
         mcp.setLoadOnStartup(LOAD_ON_STARTUP);
         context.addServletMappingDecoded("/mcp", "iodidMcp");
 

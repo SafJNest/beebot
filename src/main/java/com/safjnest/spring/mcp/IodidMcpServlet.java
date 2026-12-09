@@ -6,7 +6,6 @@ import static com.safjnest.spring.mcp.IodidMcpResponse.toolFailure;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.Enumeration;
@@ -31,8 +30,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.node.NullNode;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
-import com.safjnest.config.Settings;
-
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -46,7 +43,6 @@ public final class IodidMcpServlet extends HttpServlet {
     private static final int MAX_REQUEST_BYTES = 16 * 1024;
     private static final int MAX_DATA_BYTES = 128 * 1024;
     private static final int REQUESTS_PER_BURST = 12;
-    private static final String PLACEHOLDER = "replace-with-mcp-bearer-token";
     private static final String LEGACY_VERSION = "2025-11-25";
     private static final String MODERN_VERSION = "2026-07-28";
     private static final List<String> LEGACY_VERSIONS = List.of(LEGACY_VERSION, "2025-06-18", "2025-03-26");
@@ -69,21 +65,18 @@ public final class IodidMcpServlet extends HttpServlet {
         .build();
 
     private final IodidMcpTools tools;
-    private final byte[] expectedToken;
     private final ThreadPoolExecutor workers;
     private final Duration callTimeout;
     private double availableRequests = REQUESTS_PER_BURST;
     private long lastRefill = System.nanoTime();
 
-    public IodidMcpServlet(Settings.Mcp config) {
-        this(config == null ? null : config.bearerToken(), Duration.ofSeconds(8), 4, null);
+    public IodidMcpServlet() {
+        this(Duration.ofSeconds(8), 4, null);
     }
 
-    IodidMcpServlet(String token, Duration callTimeout, int concurrency, IodidMcpTools tools) {
-        this.expectedToken = token == null || token.isBlank() || PLACEHOLDER.equals(token)
-            ? null : token.getBytes(StandardCharsets.UTF_8);
+    IodidMcpServlet(Duration callTimeout, int concurrency, IodidMcpTools tools) {
         this.callTimeout = callTimeout;
-        this.tools = expectedToken != null && tools == null ? new IodidMcpTools() : tools;
+        this.tools = tools == null ? new IodidMcpTools() : tools;
         this.workers = new ThreadPoolExecutor(concurrency, concurrency, 0, TimeUnit.SECONDS, new SynchronousQueue<>(),
             Thread.ofPlatform().daemon().name("iodid-mcp-", 1).factory());
     }
@@ -97,12 +90,6 @@ public final class IodidMcpServlet extends HttpServlet {
     @Override
     protected void service(HttpServletRequest request, HttpServletResponse response) throws IOException {
         response.setHeader("Cache-Control", "no-store");
-        if (!authorized(request)) {
-            response.setHeader("WWW-Authenticate", "Bearer");
-            response.setStatus(401);
-            return;
-        }
-
         String host = request.getServerName();
         if (host == null || !HOSTS.contains(host.toLowerCase(java.util.Locale.ROOT))) {
             response.setStatus(404);
@@ -303,16 +290,6 @@ public final class IodidMcpServlet extends HttpServlet {
             TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
         return fields("content", List.of(Map.of("type", "text", "text", new String(json, StandardCharsets.UTF_8))),
             "structuredContent", data, "isError", failed);
-    }
-
-    private boolean authorized(HttpServletRequest request) {
-        Enumeration<String> headers = request.getHeaders("Authorization");
-        if (expectedToken == null || !headers.hasMoreElements())
-            return false;
-        String authorization = headers.nextElement();
-        if (headers.hasMoreElements() || !authorization.regionMatches(true, 0, "Bearer ", 0, 7))
-            return false;
-        return MessageDigest.isEqual(expectedToken, authorization.substring(7).stripLeading().getBytes(StandardCharsets.UTF_8));
     }
 
     private synchronized boolean takeRequest() {
