@@ -65,6 +65,7 @@ final class IodidMcpTools {
         IodidMcpCatalog catalog = new IodidMcpCatalog(players);
         IodidMcpMatches matches = new IodidMcpMatches();
         IodidMcpBravery bravery = new IodidMcpBravery();
+        IodidMcpStaticData staticData = new IodidMcpStaticData();
         Map<String, List<Parameter>> inputs = new LinkedHashMap<>();
 
         add(inputs, "search",
@@ -74,6 +75,11 @@ final class IodidMcpTools {
         add(inputs, "get_metadata",
             CHAMPION_QUEUE, RANK, REGION, array("patches", "Up to six patches to check for coverage. Defaults to the six most recent catalog patches.", PATCH, 1, 6),
             include("include", "Optional stored dataset coverage. The catalog is always returned.", List.of("coverage"), List.of("coverage"), 0));
+        add(inputs, "get_static_data",
+            choice("dataset", "Riot Data Dragon catalog to read.", IodidMcpStaticData.DATASETS).requiredValue(),
+            PATCH, text("query", "Filter by exact numeric ID or part of the name.", 80),
+            integer("offset", "Zero-based offset into the filtered catalog.", 0, 10000).documentedDefault(0),
+            limit("Catalog entries per page.", IodidMcpStaticData.DEFAULT_LIMIT, 25));
 
         add(inputs, "get_champion_stats", CHAMPION_SCOPE,
             CHAMPION.requiredValue(), minGames(1), include("include", "Additional stored statistic sections.", List.of("roles", "powerCurve", "trend", "damageProfile"), List.of(), 0));
@@ -158,7 +164,7 @@ final class IodidMcpTools {
                 names(Arrays.asList(ChaosLevel.values()))).documentedDefault("STANDARD"),
             integer("seed", "Seed for a reproducible build. Omit to generate one; it is returned.", 0, BraveryService.MAX_SEED));
 
-        SyncStatelessMcpToolProvider provider = new SyncStatelessMcpToolProvider(List.of(catalog, champions, players, matches, bravery));
+        SyncStatelessMcpToolProvider provider = new SyncStatelessMcpToolProvider(List.of(catalog, champions, players, matches, bravery, staticData));
         Map<String, SyncToolSpecification> specifications = new LinkedHashMap<>();
         for (SyncToolSpecification spec : provider.getToolSpecifications()) {
             if (specifications.putIfAbsent(spec.tool().name(), spec) != null)
