@@ -6,6 +6,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -158,6 +159,29 @@ public final class MongoDB {
             AGGREGATES_COLLECTION, COMPETITIVE_COLLECTION, "migration_runs");
 
     private record TimelineWrite(boolean matched, boolean changed) {}
+
+    private static final class ChampionInputTiming {
+        private long utf8;
+        private long checksum;
+        private long jsonParse;
+        private long timelineValidation;
+        private long buildConsume;
+        private long statsConsume;
+        private long release;
+
+        private void consume(ChampionRawMatch match, Consumer<ChampionRawMatch> builds, Consumer<ChampionRawMatch> stats) {
+            if (builds != null) {
+                long started = System.nanoTime();
+                builds.accept(match);
+                buildConsume += System.nanoTime() - started;
+            }
+            if (stats != null) {
+                long started = System.nanoTime();
+                stats.accept(match);
+                statsConsume += System.nanoTime() - started;
+            }
+        }
+    }
 
     private static void ensureCollections(MongoDatabase database) {
         List<String> existing = database.listCollectionNames().into(new ArrayList<>());
@@ -1871,7 +1895,7 @@ public final class MongoDB {
 
     static Map<Long, Long> countChampionDays(ClientSession snapshot, Filter filter) {
         long dayMillis = TimeConstant.DAY;
-        List<Bson> pipeline = List.of(Aggregates.match(championMatchFilter(filter, null)),
+        List<Bson> pipeline = List.of(Aggregates.match(championMatchFilter(filter)),
             Aggregates.group(new Document("$subtract", List.of("$timeStart",
                 new Document("$mod", List.of("$timeStart", dayMillis)))), Accumulators.sum("games", 1L)));
         MongoCollection<Document> matches = matches();
@@ -1886,32 +1910,35 @@ public final class MongoDB {
         return result;
     }
 
-    static void forEachChampionRawMatchEventBatch(ClientSession snapshot, Filter filter, boolean withBuild, Job<?> job,
-            List<String> matchIds, List<Integer> champions, List<Long> days, Consumer<ChampionRawMatch> consumer) {
+    static void forEachChampionRawMatchEventBatch(ClientSession snapshot, Filter source, List<Filter> buildFilters, Job<?> job,
+            List<String> matchIds, List<Long> days, Consumer<ChampionRawMatch> builds, Consumer<ChampionRawMatch> stats) {
         if (matchIds != null && matchIds.isEmpty()) return;
-        Bson predicate = championMatchFilter(filter, null);
+        Filter filter = stats == null && buildFilters.size() == 1 ? buildFilters.getFirst() : source;
+        Bson predicate = championMatchFilter(filter, stats == null && buildFilters.size() > 1 ? buildFilters : List.of());
         if (matchIds != null)
             predicate = Filters.and(predicate, Filters.in("_id", matchIds));
-        if (!champions.isEmpty())
-            predicate = Filters.and(predicate, Filters.in("participants.champion", champions));
         if (!days.isEmpty()) {
             List<Bson> ranges = days.stream().map(day -> Filters.and(Filters.gte("timeStart", day),
                 Filters.lt("timeStart", day + TimeConstant.DAY))).toList();
             predicate = Filters.and(predicate, ranges.size() == 1 ? ranges.getFirst() : Filters.or(ranges));
         }
         List<String> ids = new ArrayList<>(CHAMPION_MATCH_BATCH_SIZE);
-        boolean arena = withBuild && filter.queue() == GameQueueType.CHERRY;
         long pid = job == null ? 0 : job.pid();
+        long championCount = buildFilters.stream().mapToInt(Filter::champion).distinct().count();
         String context = "[ChampionInput] pid=" + pid + " work="
-            + (filter.champion() == 0 ? (withBuild ? "STATS+BUILD" : "STATS") : "BUILD")
-            + " patch=" + filter.patch() + " queue=" + filter.queue() + " filter=" + filter.toKey();
+            + (stats == null ? "BUILD" : builds == null ? "STATS" : "STATS+BUILD")
+            + " patch=" + filter.patch() + " queue=" + filter.queue() + " filter=" + filter.toKey()
+            + " mode=" + (matchIds != null ? "DELTA" : days.isEmpty() ? "FULL" : "DAYS")
+            + " filterCount=" + buildFilters.size() + " championCount=" + championCount;
         int batch = 0;
         long seen = 0;
         long idsRead = 0;
+        long started = System.nanoTime();
         try {
             if (job != null)
                 job.phase("READ_MATCH_IDS");
-            CHAMPION_INPUT_LOG.info("{} phase=READ_MATCH_IDS", context);
+            CHAMPION_INPUT_LOG.info("{} phase=READ_MATCH_IDS buildFilters={}", context,
+                buildFilters.stream().map(Filter::toKey).toList());
             long idsStarted = System.nanoTime();
             try (MongoCursor<Document> cursor = findMatchSource(matches(), snapshot, predicate).projection(Projections.include("_id"))
                     .batchSize(CHAMPION_MATCH_BATCH_SIZE).iterator()) {
@@ -1922,7 +1949,7 @@ public final class MongoDB {
                     if (ids.size() < CHAMPION_MATCH_BATCH_SIZE) continue;
                     seen += ids.size();
                     idsRead += System.nanoTime() - idsStarted;
-                    processChampionRawMatchEventBatch(snapshot, ids, withBuild, arena, job, consumer, context, ++batch, seen);
+                    processChampionRawMatchEventBatch(snapshot, ids, filter.queue(), job, builds, stats, context, ++batch, seen);
                     ids.clear();
                     if (job != null)
                         job.phase("READ_MATCH_IDS");
@@ -1931,11 +1958,13 @@ public final class MongoDB {
                 idsRead += System.nanoTime() - idsStarted;
                 if (!ids.isEmpty()) {
                     seen += ids.size();
-                    processChampionRawMatchEventBatch(snapshot, ids, withBuild, arena, job, consumer, context, ++batch, seen);
+                    processChampionRawMatchEventBatch(snapshot, ids, filter.queue(), job, builds, stats, context, ++batch, seen);
                 }
             }
-            CHAMPION_INPUT_LOG.info("{} outcome=INPUT_DONE batches={} selected={} mongoMatchIdsMs={}",
-                context, batch, seen, idsRead / 1_000_000);
+            long wall = System.nanoTime() - started;
+            CHAMPION_INPUT_LOG.info("{} outcome=INPUT_DONE batches={} selected={} mongoMatchIdsMs={} totalWallMs={} matchesPerSecond={}",
+                context, batch, seen, idsRead / 1_000_000, wall / 1_000_000,
+                Math.round(seen * 1_000_000_000.0 / Math.max(wall, 1)));
         } catch (RuntimeException | Error failure) {
             CHAMPION_INPUT_LOG.warn("{} outcome=FAILED batch={} phase={}", context, batch,
                 job == null ? "INPUT" : job.phase(), failure);
@@ -1943,9 +1972,11 @@ public final class MongoDB {
         }
     }
 
-    private static void processChampionRawMatchEventBatch(ClientSession snapshot, List<String> ids, boolean withBuild, boolean arena, Job<?> job,
-            Consumer<ChampionRawMatch> consumer, String context, int batch, long seen) {
+    private static void processChampionRawMatchEventBatch(ClientSession snapshot, List<String> ids, GameQueueType queue,
+            Job<?> job, Consumer<ChampionRawMatch> builds, Consumer<ChampionRawMatch> stats, String context, int batch, long seen) {
+        long batchStarted = System.nanoTime();
         Map<String, Document> matchesById = new HashMap<>();
+        boolean arena = builds != null && queue == GameQueueType.CHERRY;
         String progress = context + " batch=" + batch + " selected=" + seen;
         String readEvents = "READ_EVENTS batch=" + batch;
         String prepareInput = "PREPARE_INPUT batch=" + batch;
@@ -1954,88 +1985,80 @@ public final class MongoDB {
             job.phase("READ_MATCHES batch=" + batch);
         CHAMPION_INPUT_LOG.info("{} phase=READ_MATCHES ids={}", progress, ids.size());
         long matchesStarted = System.nanoTime();
-        try {
-            try (MongoCursor<Document> cursor = findMatchSource(matches(), snapshot, Filters.in("_id", ids))
-                    .projection(withBuild ? championRawWithBuildProjection() : championRawProjection())
-                    .batchSize(CHAMPION_MATCH_BATCH_SIZE).iterator()) {
-                while (cursor.hasNext()) {
-                    Document match = cursor.next();
-                    matchesById.put(match.getString("_id"), match);
-                }
+        try (MongoCursor<Document> cursor = findMatchSource(matches(), snapshot, Filters.in("_id", ids))
+                .projection(builds != null ? championRawWithBuildProjection() : championRawProjection())
+                .batchSize(CHAMPION_MATCH_BATCH_SIZE).iterator()) {
+            while (cursor.hasNext()) {
+                Document match = cursor.next();
+                matchesById.put(match.getString("_id"), match);
             }
-            int matches = matchesById.size();
-            long matchRead = System.nanoTime() - matchesStarted;
-            long eventRead = 0;
-            long prepare = 0;
-            long consume = 0;
-            long eventBytes = 0;
-            int events = 0;
-            int unusable = 0;
-            if (job != null)
-                job.phase(readEvents);
-            CHAMPION_INPUT_LOG.info("{} phase=READ_EVENTS matches={}", progress, matches);
-            long readStarted = System.nanoTime();
-            try (MongoCursor<Document> cursor = findMatchSource(matchEvents(), snapshot, Filters.in("_id", ids))
-                    .projection(Projections.include("_id", "data", "encoding", "uncompressedBytes", "checksum"))
-                    .batchSize(CHAMPION_EVENT_BATCH_SIZE).iterator()) {
-                while (cursor.hasNext()) {
-                    Document event = cursor.next();
-                    eventRead += System.nanoTime() - readStarted;
-                    Document match = matchesById.remove(event.getString("_id"));
-                    JSONObject timeline = null;
-                    try {
-                        if (match != null) {
-                            long started = System.nanoTime();
-                            if (job != null)
-                                job.phase(prepareInput);
-                            String data = decodeMatchEventsJson(event);
-                            timeline = MatchupTimelineUtils.eventObject(data);
-                            if (arena && timeline == null)
-                                throw new IllegalStateException("Invalid Arena timeline JSON for " + event.getString("_id"));
-                            boolean usable = MatchupTimelineUtils.hasTimeline(timeline);
-                            eventBytes += event.getInteger("uncompressedBytes", 0);
-                            events++;
-                            if (!usable)
-                                unusable++;
-                            prepare += System.nanoTime() - started;
-                            started = System.nanoTime();
-                            if (job != null)
-                                job.phase(processInput);
-                            consumer.accept(new ChampionRawMatch(match, timeline, usable));
-                            consume += System.nanoTime() - started;
-                        }
-                    } finally {
-                        MatchMemoryUtils.release(timeline);
-                        MatchMemoryUtils.release(match);
-                        event.clear();
-                    }
-                    if (job != null)
-                        job.phase(readEvents);
-                    readStarted = System.nanoTime();
-                }
-                eventRead += System.nanoTime() - readStarted;
-            }
-            int missing = matchesById.size();
-            if (job != null)
-                job.phase(processInput);
-            long started = System.nanoTime();
-            for (Document match : matchesById.values()) {
-                try {
-                    consumer.accept(new ChampionRawMatch(match, null, false));
-                } finally {
-                    MatchMemoryUtils.release(match);
-                }
-            }
-            consume += System.nanoTime() - started;
-            matchesById.clear();
-            CHAMPION_INPUT_LOG.info("{} outcome=OK matches={} missingMatches={} events={} missingEvents={} unusableEvents={} "
-                    + "eventBytes={} mongoMatchesMs={} mongoEventsMs={} validateParseMs={} consumeMs={}",
-                progress, matches, ids.size() - matches, events, missing, unusable, eventBytes,
-                matchRead / 1_000_000, eventRead / 1_000_000, prepare / 1_000_000, consume / 1_000_000);
-        } finally {
-            if (!matchesById.isEmpty())
-                MatchMemoryUtils.release(matchesById);
         }
+        int matches = matchesById.size();
+        long matchRead = System.nanoTime() - matchesStarted;
+        long eventRead = 0;
+        long eventBytes = 0;
+        int events = 0;
+        int unusable = 0;
+        ChampionInputTiming timing = new ChampionInputTiming();
+        if (job != null)
+            job.phase(readEvents);
+        CHAMPION_INPUT_LOG.info("{} phase=READ_EVENTS matches={}", progress, matches);
+        long readStarted = System.nanoTime();
+        try (MongoCursor<Document> cursor = findMatchSource(matchEvents(), snapshot, Filters.in("_id", ids))
+                .projection(Projections.include("_id", "data", "encoding", "uncompressedBytes", "checksum"))
+                .batchSize(CHAMPION_EVENT_BATCH_SIZE).iterator()) {
+            while (cursor.hasNext()) {
+                Document event = cursor.next();
+                eventRead += System.nanoTime() - readStarted;
+                Document match = matchesById.remove(event.getString("_id"));
+                try {
+                    if (match != null) {
+                        if (job != null)
+                            job.phase(prepareInput);
+                        String data = decodeMatchEventsJson(event, timing);
+                        long started = System.nanoTime();
+                        JSONObject timeline = MatchupTimelineUtils.eventObject(data);
+                        timing.jsonParse += System.nanoTime() - started;
+                        if (arena && timeline == null)
+                            throw new IllegalStateException("Invalid Arena timeline JSON for " + event.getString("_id"));
+                        started = System.nanoTime();
+                        boolean usable = MatchupTimelineUtils.hasTimeline(timeline);
+                        timing.timelineValidation += System.nanoTime() - started;
+                        eventBytes += event.getInteger("uncompressedBytes", 0);
+                        events++;
+                        if (!usable)
+                            unusable++;
+                        if (job != null)
+                            job.phase(processInput);
+                        timing.consume(new ChampionRawMatch(match, timeline, usable), builds, stats);
+                    }
+                } finally {
+                    long started = System.nanoTime();
+                    // The consumers keep aggregates, while the cursor can still hold the raw document.
+                    event.clear();
+                    timing.release += System.nanoTime() - started;
+                }
+                if (job != null)
+                    job.phase(readEvents);
+                readStarted = System.nanoTime();
+            }
+            eventRead += System.nanoTime() - readStarted;
+        }
+        int missing = matchesById.size();
+        if (job != null)
+            job.phase(processInput);
+        for (Document match : matchesById.values())
+            timing.consume(new ChampionRawMatch(match, null, false), builds, stats);
+        long prepare = timing.utf8 + timing.checksum + timing.jsonParse + timing.timelineValidation;
+        long consume = timing.buildConsume + timing.statsConsume;
+        CHAMPION_INPUT_LOG.info("{} outcome=OK matches={} missingMatches={} events={} missingEvents={} unusableEvents={} "
+                + "eventBytes={} mongoMatchesMs={} mongoEventsMs={} validateParseMs={} consumeMs={} utf8Ms={} checksumMs={} "
+                + "jsonParseMs={} timelineValidationMs={} buildConsumeMs={} statsConsumeMs={} releaseMs={} batchWallMs={}",
+            progress, matches, ids.size() - matches, events, missing, unusable, eventBytes,
+            matchRead / 1_000_000, eventRead / 1_000_000, prepare / 1_000_000, consume / 1_000_000,
+            timing.utf8 / 1_000_000, timing.checksum / 1_000_000, timing.jsonParse / 1_000_000,
+            timing.timelineValidation / 1_000_000, timing.buildConsume / 1_000_000, timing.statsConsume / 1_000_000,
+            timing.release / 1_000_000, (System.nanoTime() - batchStarted) / 1_000_000);
     }
 
 
@@ -3428,15 +3451,26 @@ public final class MongoDB {
     }
 
     private static String decodeMatchEventsJson(Document document) {
+        return decodeMatchEventsJson(document, null);
+    }
+
+    private static String decodeMatchEventsJson(Document document, ChampionInputTiming timing) {
         if (document == null) return "";
         String encoding = document.getString("encoding");
         if (!"json".equals(encoding)) throw new IllegalStateException("Unsupported match event encoding=" + encoding + " id=" + document.get("_id"));
         String data = document.getString("data");
         int size = document.getInteger("uncompressedBytes", 0);
         if (data == null || size < 0) throw new IllegalStateException("Invalid match events id=" + document.get("_id"));
+        long started = timing == null ? 0 : System.nanoTime();
         byte[] decoded = data.getBytes(StandardCharsets.UTF_8);
+        if (timing != null)
+            timing.utf8 += System.nanoTime() - started;
         if (decoded.length != size) throw new IllegalStateException("Match event size mismatch id=" + document.get("_id"));
-        if (!sha256(decoded).equals(document.getString("checksum"))) throw new IllegalStateException("Match event checksum mismatch id=" + document.get("_id"));
+        started = timing == null ? 0 : System.nanoTime();
+        boolean valid = sha256(decoded).equals(document.getString("checksum"));
+        if (timing != null)
+            timing.checksum += System.nanoTime() - started;
+        if (!valid) throw new IllegalStateException("Match event checksum mismatch id=" + document.get("_id"));
         return data;
     }
 
@@ -3450,7 +3484,7 @@ public final class MongoDB {
 
     private static String sha256(byte[] value) {
         try {
-            return hex(MessageDigest.getInstance("SHA-256").digest(value));
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value));
         } catch (NoSuchAlgorithmException exception) {
             throw new IllegalStateException("SHA-256 is not available", exception);
         }
@@ -3464,12 +3498,6 @@ public final class MongoDB {
         } catch (NoSuchAlgorithmException exception) {
             throw new IllegalStateException("SHA-256 is not available", exception);
         }
-    }
-
-    private static String hex(byte[] value) {
-        StringBuilder result = new StringBuilder(value.length * 2);
-        for (byte item : value) result.append(String.format("%02x", item));
-        return result.toString();
     }
 
     private static void traceRead(String operation, String details) {
@@ -3659,23 +3687,39 @@ public final class MongoDB {
                 "_id", "region", "queue", "rank", "lastUpdate", "timeStart", "timeEnd", "patch", "patchMajor", "participants");
     }
 
-    private static Bson championMatchFilter(Filter filter, String puuid) {
-        List<Bson> filters = new ArrayList<>();
-        LaneType lane = filter != null && filter.lane() != null
-            && (filter.queue() == null || GameQueueTypeUtils.hasLane(filter.queue())) ? filter.lane() : null;
-        Bson participant = matchParticipantFilter(puuid, filter == null ? 0 : filter.champion(), lane);
-        if (participant != null) filters.add(participant);
-        if (filter != null) {
-            if (filter.region() != null) filters.add(Filters.eq("region", filter.region().name()));
-            if (filter.queue() != null) filters.add(Filters.eq("queue", filter.queue().name()));
-            if (filter.patch() != null) {
-                filters.add(patchMajorFilter(filter.patch()));
-                if (filter.queue() == GameQueueType.CHERRY && !filter.patch().equals(patchMajor(filter.patch())))
-                    filters.add(Filters.eq("patch", filter.patch()));
-            }
-            if (filter.rank() != null) filters.add(rankFilter(filter));
+    private static Bson championMatchFilter(Filter filter) {
+        return championMatchFilter(filter, List.of());
+    }
+
+    private static Bson championMatchFilter(Filter filter, List<Filter> buildFilters) {
+        List<Bson> filters = championScopeFilters(filter);
+        if (filter.queue() != null)
+            filters.add(Filters.eq("queue", filter.queue().name()));
+        if (filter.patch() != null) {
+            filters.add(patchMajorFilter(filter.patch()));
+            if (filter.queue() == GameQueueType.CHERRY && !filter.patch().equals(patchMajor(filter.patch())))
+                filters.add(Filters.eq("patch", filter.patch()));
+        }
+        if (!buildFilters.isEmpty()) {
+            // Region and rank belong to each branch, and champion and lane belong to the same participant.
+            List<Bson> scopes = buildFilters.stream().map(MongoDB::championScopeFilters).map(Filters::and).toList();
+            filters.add(Filters.or(scopes));
         }
         return filters.isEmpty() ? new Document() : Filters.and(filters);
+    }
+
+    private static List<Bson> championScopeFilters(Filter filter) {
+        List<Bson> filters = new ArrayList<>();
+        LaneType lane = filter.lane() != null
+            && (filter.queue() == null || GameQueueTypeUtils.hasLane(filter.queue())) ? filter.lane() : null;
+        Bson participant = matchParticipantFilter(null, filter.champion(), lane);
+        if (participant != null)
+            filters.add(participant);
+        if (filter.region() != null)
+            filters.add(Filters.eq("region", filter.region().name()));
+        if (filter.rank() != null)
+            filters.add(rankFilter(filter));
+        return filters;
     }
 
     private static Document championRawProjection() {
@@ -3770,7 +3814,7 @@ public final class MongoDB {
     static List<Filter> findChampionBuildRefreshFilters(ClientSession snapshot, Filter scope, List<String> matchIds) {
         if (matchIds != null && matchIds.isEmpty())
             return List.of();
-        Bson predicate = championMatchFilter(scope, null);
+        Bson predicate = championMatchFilter(scope);
         if (matchIds != null)
             predicate = Filters.and(predicate, Filters.in("_id", matchIds));
         Map<String, Filter> result = new LinkedHashMap<>();

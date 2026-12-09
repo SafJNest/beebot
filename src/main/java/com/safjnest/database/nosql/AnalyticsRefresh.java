@@ -130,9 +130,9 @@ public final class AnalyticsRefresh {
         }
 
         /** A null match ID list reads the full scope. An empty list reads nothing. */
-        public void readChampions(Filter filter, boolean withBuild, Job<?> job, List<String> matchIds,
-                List<Integer> champions, Consumer<MongoDB.ChampionRawMatch> consumer) {
-            MongoDB.forEachChampionRawMatchEventBatch(snapshot, filter, withBuild, job, matchIds, champions, List.of(), consumer);
+        public void readChampions(Filter source, List<Filter> buildFilters, Job<?> job, List<String> matchIds,
+                Consumer<MongoDB.ChampionRawMatch> builds, Consumer<MongoDB.ChampionRawMatch> stats) {
+            MongoDB.forEachChampionRawMatchEventBatch(snapshot, source, buildFilters, job, matchIds, List.of(), builds, stats);
         }
 
         public Map<Long, Long> countChampionDays(Filter filter) {
@@ -141,7 +141,7 @@ public final class AnalyticsRefresh {
 
         public void readChampionDays(Filter filter, List<Long> days, Job<?> job, Consumer<MongoDB.ChampionRawMatch> consumer) {
             if (!days.isEmpty())
-                MongoDB.forEachChampionRawMatchEventBatch(snapshot, filter, false, job, null, List.of(), days, consumer);
+                MongoDB.forEachChampionRawMatchEventBatch(snapshot, filter, List.of(), job, null, days, null, consumer);
         }
 
         @Override

@@ -137,12 +137,7 @@ final class ChampionBuildRefresh implements AutoCloseable {
         }
 
         if (stats != null || !fullBuilds.isEmpty()) {
-            read(stats != null, fullBuilds, null, job, match -> {
-                if (!fullBuilds.isEmpty())
-                    accept(match, FULL, job);
-                if (stats != null)
-                    stats.accept(match);
-            });
+            read(fullBuilds, null, job, fullBuilds.isEmpty() ? null : match -> accept(match, FULL, job), stats);
         }
         if (earliest != null)
             readDelta(earliest.run, earliest.window, job);
@@ -165,12 +160,12 @@ final class ChampionBuildRefresh implements AutoCloseable {
                 if (work.window != null && work.accepts(lastSequence))
                     buildWorks.add(work);
             if (!buildWorks.isEmpty()) {
-                read(false, buildWorks, List.copyOf(sequences.keySet()), job, match -> {
+                read(buildWorks, List.copyOf(sequences.keySet()), job, match -> {
                     Long sequence = sequences.get(match.document().getString("_id"));
                     if (sequence == null)
                         throw new IllegalStateException("Champion match returned outside the selected delta");
                     accept(match, sequence, job);
-                });
+                }, null);
             }
             if (changes.size() < DELTA_PAGE_SIZE)
                 break;
@@ -178,12 +173,10 @@ final class ChampionBuildRefresh implements AutoCloseable {
         }
     }
 
-    private void read(boolean stats, List<BuildWork> buildWorks,
-            List<String> ids, Job<?> job, Consumer<ChampionRawMatch> consumer) {
-        Filter filter = !stats && buildWorks.size() == 1 ? buildWorks.getFirst().filter : source;
-        List<Integer> champions = stats || filter.champion() != 0 ? List.of()
-            : buildWorks.stream().map(work -> work.filter.champion()).distinct().toList();
-        input.readChampions(filter, !buildWorks.isEmpty(), job, ids, champions, consumer);
+    private void read(List<BuildWork> buildWorks, List<String> ids, Job<?> job,
+            Consumer<ChampionRawMatch> builds, Consumer<ChampionRawMatch> stats) {
+        List<Filter> filters = buildWorks.stream().map(work -> work.filter).toList();
+        input.readChampions(source, filters, job, ids, builds, stats);
     }
 
     private void accept(ChampionRawMatch match, long sequence, Job<?> job) {
@@ -233,6 +226,7 @@ final class ChampionBuildRefresh implements AutoCloseable {
     boolean publish(Job<?> job, boolean trackFilters) {
         if (works.isEmpty())
             return true;
+        long started = System.nanoTime();
         Map<String, List<BuildWork>> checked = new LinkedHashMap<>();
         for (BuildWork work : works)
             if (work.failure == null && !work.shouldPublish())
@@ -274,6 +268,9 @@ final class ChampionBuildRefresh implements AutoCloseable {
                 success = false;
             }
         }
+        LOG.info("[ChampionBuild] pid={} patch={} queue={} filterCount={} publishMs={} success={}",
+            job == null ? 0 : job.pid(), source.patch(), source.queue(), works.size(),
+            (System.nanoTime() - started) / 1_000_000, success);
         return success;
     }
 

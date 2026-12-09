@@ -365,6 +365,7 @@ public final class ChampionAnalyzer {
             if (!rebuilt.isEmpty())
                 throw new IllegalStateException("Unexpected champion input days " + rebuilt.keySet());
 
+            long publishStarted = System.nanoTime();
             String matrixGeneration = matrix.generation();
             if (full || !replacements.isEmpty()) {
                 if (job != null)
@@ -381,6 +382,9 @@ public final class ChampionAnalyzer {
             LOG.info("[ChampionMatrix] patch={} queue={} days={} rebuiltDays={} games={}",
                 matrixScope.patch(), matrixScope.queue(), coverage.size(), replacements.size(), raw.totalGames());
             MatrixResult result = publishMatrixViews(matrixScope, matrixGeneration, raw, scopes, views, job);
+            LOG.info("[ChampionMatrix] pid={} patch={} queue={} publishMs={}",
+                job == null ? 0 : job.pid(), matrixScope.patch(), matrixScope.queue(),
+                (System.nanoTime() - publishStarted) / 1_000_000);
             return new MatrixResult(result.filters(), result.emptyFilters(), result.persistedChampions(),
                 builds.publish(job, nightly));
         }

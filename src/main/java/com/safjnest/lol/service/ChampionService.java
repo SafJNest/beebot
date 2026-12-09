@@ -463,13 +463,17 @@ public class ChampionService {
             boolean stats, boolean forceFull, Job<?> job, List<Filter> combinations) {
         for (Filter filter : builds)
             job.trackItem(filter.toKey());
+        int batchSize = ChampionBuildRefresh.FILTER_BATCH_SIZE;
+        int batchCount = (builds.size() + batchSize - 1) / batchSize;
         int firstBatch = 0;
         boolean complete = true;
         if (stats) {
             String key = ComputeScheduler.championStatsMatrixKey(patch, queue);
             job.trackItem(key);
             job.currentItem(key);
-            firstBatch = Math.min(ChampionBuildRefresh.FILTER_BATCH_SIZE, builds.size());
+            firstBatch = Math.min(batchSize, builds.size());
+            if (firstBatch > 0)
+                logBuildBatch(job, builds.getFirst(), 1, batchCount, firstBatch);
             try {
                 complete = refreshStatisticsMatrix(combinations, builds.subList(0, firstBatch), forceFull, true, job)
                     .buildsSucceeded();
@@ -490,11 +494,19 @@ public class ChampionService {
             }
             job.done(key);
         }
-        for (int start = firstBatch; start < builds.size(); start += ChampionBuildRefresh.FILTER_BATCH_SIZE) {
-            int end = Math.min(builds.size(), start + ChampionBuildRefresh.FILTER_BATCH_SIZE);
+        for (int start = firstBatch; start < builds.size(); start += batchSize) {
+            int end = Math.min(builds.size(), start + batchSize);
+            Filter first = builds.get(start);
+            job.currentItem(first.toKey());
+            logBuildBatch(job, first, start / batchSize + 1, batchCount, end - start);
             complete = refreshBuildBatch(builds.subList(start, end), forceFull, job) && complete;
         }
         return complete;
+    }
+
+    private static void logBuildBatch(Job<?> job, Filter first, int index, int count, int size) {
+        LOG.info("[ChampionRefresh] pid={} patch={} queue={} filterBatchIndex={} filterBatchCount={} filterCount={} firstFilter={}",
+            job.pid(), first.patch(), first.queue(), index, count, size, first.toKey());
     }
 
     private List<GameQueueType> refreshQueues(String patch, Set<GameQueueType> sources, List<Filter> stored) {
