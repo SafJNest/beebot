@@ -16,11 +16,15 @@ public final class CacheInvalidationService {
 
     public static void clearRedis(RedisKey key, Object... values) {
         if (key == null) return;
-        RedisClient.delete(key.of(values));
+        RedisClient.delete(key, values);
     }
 
     public static void clearRedis(List<String> keys) {
         RedisClient.delete(keys);
+    }
+
+    public static void clearRedis(RedisKey family, List<String> keys) {
+        RedisClient.delete(family, keys);
     }
 
     public static void clearMatchHistory(

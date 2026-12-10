@@ -37,7 +37,7 @@ public final class JsonCodec {
     public static <T> T fromJson(String json, Class<T> type) {
         if (json == null || json.isBlank()) return null;
         try {
-            return MAPPER.readValue(json, type);
+            return readJson(json, type);
         } catch (JsonProcessingException | RuntimeException exception) {
             return null;
         }
@@ -46,10 +46,18 @@ public final class JsonCodec {
     public static <T> T fromJson(String json, TypeReference<T> type) {
         if (json == null || json.isBlank()) return null;
         try {
-            return MAPPER.readValue(json, type);
+            return readJson(json, type);
         } catch (JsonProcessingException | RuntimeException exception) {
             return null;
         }
+    }
+
+    public static <T> T readJson(String json, Class<T> type) throws JsonProcessingException {
+        return MAPPER.readValue(json, type);
+    }
+
+    public static <T> T readJson(String json, TypeReference<T> type) throws JsonProcessingException {
+        return MAPPER.readValue(json, type);
     }
 
     public static Document toDocument(Object value) {

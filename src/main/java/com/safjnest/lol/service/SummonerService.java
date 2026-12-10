@@ -109,11 +109,12 @@ public final class SummonerService {
     }
 
     static boolean isMissing(String puuid, LeagueShard shard) {
-        return valid(puuid, shard) && RedisClient.get(RedisKey.R4J_SUMMONER_NOT_FOUND.of(shard.name(), puuid)) != null;
+        return valid(puuid, shard) && RedisClient.hasNegativeEntry(RedisKey.R4J_SUMMONER_NOT_FOUND, shard.name(), puuid);
     }
 
     static boolean isMissing(String name, String tag, LeagueShard shard) {
-        return valid(name, tag, shard) && RedisClient.get(accountNotFoundKey(name, tag, shard)) != null;
+        return valid(name, tag, shard) && RedisClient.hasNegativeEntry(RedisKey.R4J_ACCOUNT_BY_NAME_NOT_FOUND,
+            shard.name(), normalizeAccountPart(name), normalizeAccountPart(tag));
     }
 
     public static Summoner get(String puuid, LeagueShard shard) {

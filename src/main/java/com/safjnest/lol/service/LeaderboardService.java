@@ -78,7 +78,7 @@ public class LeaderboardService {
         String key = RedisKey.LEADERBOARD_PAGE.of(
             rankKey, selectedQueue.name(), selectedRegion, roleKey, otpKey, page, limit
         );
-        LeaderboardPage cached = RedisClient.get(key, LeaderboardPage.class);
+        LeaderboardPage cached = RedisClient.get(RedisKey.LEADERBOARD_PAGE, key, LeaderboardPage.class);
         if (cached != null) return ApiResult.ready(resolvePageRankings(cached));
 
         StoredPage stored = readPage(rank, selectedQueue, selectedRegion, role, otpChampionId, page, limit, true);
@@ -241,7 +241,7 @@ public class LeaderboardService {
         }
 
         ensureIndexesAsync(segments);
-        List<Long> positions = RedisClient.reverseRanks(keys, members);
+        List<Long> positions = RedisClient.reverseRanks(RedisKey.CONTEXTUAL_LEADERBOARD_SEGMENT, keys, members);
         for (int index = 0; index + 1 < positions.size(); index += 2) {
             RankTarget target = targets.get(index / 2);
             Map<GameQueueType, Rank> enriched = result.get(target.puuid());
@@ -283,12 +283,12 @@ public class LeaderboardService {
         for (var job : QueueHandler.snapshot()) builds.add(job.key());
         Map<String, Long> accesses = RedisClient.getHashLongs(RedisKey.CONTEXTUAL_LEADERBOARD_ACCESS.of());
         for (String key : RedisClient.members(RedisKey.CONTEXTUAL_LEADERBOARD_SEGMENTS.of())) {
-            if (!RedisClient.sortedSetExists(key)) continue;
+            if (!RedisClient.sortedSetExists(RedisKey.CONTEXTUAL_LEADERBOARD_SEGMENT, key)) continue;
             Long usage = RedisClient.memoryUsage(key);
             long used = usage == null ? 0 : usage;
             memory += used;
-            long ttl = RedisClient.ttl(key);
-            segments.add(new SegmentStatus(key, RedisClient.sortedSetCardinality(key), used, ttl == -1, ttl,
+            long ttl = RedisClient.ttl(RedisKey.CONTEXTUAL_LEADERBOARD_SEGMENT, key);
+            segments.add(new SegmentStatus(key, RedisClient.sortedSetCardinality(RedisKey.CONTEXTUAL_LEADERBOARD_SEGMENT, key), used, ttl == -1, ttl,
                 accesses.getOrDefault(key, 0L), builds.contains("leaderboard-index:" + key)));
         }
         return new IndexStatus(segments.size(), memory, List.copyOf(segments));
@@ -398,8 +398,8 @@ public class LeaderboardService {
         if (counts.isEmpty()) return -1;
         String key = RedisKey.CONTEXTUAL_LEADERBOARD_SEGMENT.of(
             queue.name(), LeagueShardUtils.leaderboardScope(shard), division.name());
-        if (!RedisClient.sortedSetExists(key)) return -1;
-        List<Long> ranks = RedisClient.reverseRanks(List.of(key), List.of(member(target.puuid(), queue, target.score())));
+        if (!RedisClient.sortedSetExists(RedisKey.CONTEXTUAL_LEADERBOARD_SEGMENT, key)) return -1;
+        List<Long> ranks = RedisClient.reverseRanks(RedisKey.CONTEXTUAL_LEADERBOARD_SEGMENT, List.of(key), List.of(member(target.puuid(), queue, target.score())));
         if (ranks.size() != 1 || ranks.get(0) == null) return -1;
         long before = ranks.get(0);
         Map<TierDivisionType, Long> tierCounts = new HashMap<>();
@@ -424,11 +424,11 @@ public class LeaderboardService {
             long cardinality = counts.getOrDefault(division, 0L);
             if (cardinality == 0) continue;
             String key = RedisKey.CONTEXTUAL_LEADERBOARD_SEGMENT.of(queue.name(), scope, division.name());
-            if (!RedisClient.sortedSetExists(key)) return null;
+            if (!RedisClient.sortedSetExists(RedisKey.CONTEXTUAL_LEADERBOARD_SEGMENT, key)) return null;
             long localStart = Math.max(0, pageStart - cursor);
             long localEnd = Math.min(cardinality - 1, pageEnd - cursor);
             if (localStart <= localEnd) {
-                List<byte[]> members = RedisClient.reverseRange(key, localStart, localEnd);
+                List<byte[]> members = RedisClient.reverseRange(RedisKey.CONTEXTUAL_LEADERBOARD_SEGMENT, key, localStart, localEnd);
                 if (members.size() != localEnd - localStart + 1) return null;
                 for (byte[] member : members) {
                     if (member == null || member.length != Long.BYTES + 16) return null;
@@ -515,10 +515,10 @@ public class LeaderboardService {
         for (String scope : scopes) {
             AggregateService.incrementHash(RedisKey.CONTEXTUAL_LEADERBOARD_COUNTS, tier.name(), delta, queue.name(), scope);
             String key = RedisKey.CONTEXTUAL_LEADERBOARD_SEGMENT.of(queue.name(), scope, tier.name());
-            if (!RedisClient.sortedSetExists(key)) continue;
-            if (delta > 0) RedisClient.addSortedSet(key, List.of(new RedisClient.SortedSetEntry(member(entry.puuid(), queue, entry.score()), entry.mmr())));
-            else RedisClient.removeSortedSetMember(key, member(entry.puuid(), queue, entry.score()));
-            RedisClient.expire(key, TierDivisionUtils.isHighElo(tier) ? 0 : RedisKey.CONTEXTUAL_LEADERBOARD_SEGMENT.ttlSeconds());
+            if (!RedisClient.sortedSetExists(RedisKey.CONTEXTUAL_LEADERBOARD_SEGMENT, key)) continue;
+            if (delta > 0) RedisClient.addSortedSet(RedisKey.CONTEXTUAL_LEADERBOARD_SEGMENT, key, List.of(new RedisClient.SortedSetEntry(member(entry.puuid(), queue, entry.score()), entry.mmr())));
+            else RedisClient.removeSortedSetMember(RedisKey.CONTEXTUAL_LEADERBOARD_SEGMENT, key, member(entry.puuid(), queue, entry.score()));
+            RedisClient.expire(RedisKey.CONTEXTUAL_LEADERBOARD_SEGMENT, key, TierDivisionUtils.isHighElo(tier) ? 0 : RedisKey.CONTEXTUAL_LEADERBOARD_SEGMENT.ttlSeconds());
             RedisClient.setHashLong(RedisKey.CONTEXTUAL_LEADERBOARD_ACCESS.of(), key, System.currentTimeMillis());
         }
     }
@@ -528,12 +528,12 @@ public class LeaderboardService {
         Map<RankSegment, String> keys = new LinkedHashMap<>();
         for (RankSegment segment : segments) keys.put(segment, RedisKey.CONTEXTUAL_LEADERBOARD_SEGMENT.of(
             GameQueueTypeUtils.canonicalQueue(segment.queue()).name(), LeagueShardUtils.leaderboardScope(segment.region()), segment.tier().name()));
-        Set<String> existing = RedisClient.existingSortedSets(new ArrayList<>(keys.values()));
+        Set<String> existing = RedisClient.existingSortedSets(RedisKey.CONTEXTUAL_LEADERBOARD_SEGMENT, new ArrayList<>(keys.values()));
         for (Map.Entry<RankSegment, String> entry : keys.entrySet()) {
             RankSegment segment = entry.getKey();
             String key = entry.getValue();
             if (existing.contains(key)) {
-                RedisClient.expire(key, TierDivisionUtils.isHighElo(segment.tier()) ? 0 : RedisKey.CONTEXTUAL_LEADERBOARD_SEGMENT.ttlSeconds());
+                RedisClient.expire(RedisKey.CONTEXTUAL_LEADERBOARD_SEGMENT, key, TierDivisionUtils.isHighElo(segment.tier()) ? 0 : RedisKey.CONTEXTUAL_LEADERBOARD_SEGMENT.ttlSeconds());
                 RedisClient.setHashLong(RedisKey.CONTEXTUAL_LEADERBOARD_ACCESS.of(), key, System.currentTimeMillis());
                 continue;
             }
@@ -548,14 +548,14 @@ public class LeaderboardService {
     private static void rebuildIndex(RankSegment segment) {
         String key = RedisKey.CONTEXTUAL_LEADERBOARD_SEGMENT.of(
             GameQueueTypeUtils.canonicalQueue(segment.queue()).name(), LeagueShardUtils.leaderboardScope(segment.region()), segment.tier().name());
-        if (!RedisClient.available() || RedisClient.sortedSetExists(key)) return;
+        if (!RedisClient.available() || RedisClient.sortedSetExists(RedisKey.CONTEXTUAL_LEADERBOARD_SEGMENT, key)) return;
         boolean built = RedisClient.buildSortedSet(RedisKey.CONTEXTUAL_LEADERBOARD_BUILD, new Object[] { java.util.UUID.randomUUID() },
             RedisKey.CONTEXTUAL_LEADERBOARD_SEGMENT,
             new Object[] { GameQueueTypeUtils.canonicalQueue(segment.queue()).name(), LeagueShardUtils.leaderboardScope(segment.region()), segment.tier().name() },
             entries -> MongoDB.forEachCompetitiveRankingSegment(segment.queue(), segment.tier(), segment.region(), entry ->
                 entries.accept(new RedisClient.SortedSetEntry(member(entry.puuid(), segment.queue(), entry.score()), entry.mmr()))));
         if (built) {
-            if (TierDivisionUtils.isHighElo(segment.tier())) RedisClient.expire(key, 0);
+            if (TierDivisionUtils.isHighElo(segment.tier())) RedisClient.expire(RedisKey.CONTEXTUAL_LEADERBOARD_SEGMENT, key, 0);
             RedisClient.addPersistentMember(RedisKey.CONTEXTUAL_LEADERBOARD_SEGMENTS.of(), key);
             RedisClient.setHashLong(RedisKey.CONTEXTUAL_LEADERBOARD_ACCESS.of(), key, System.currentTimeMillis());
         }

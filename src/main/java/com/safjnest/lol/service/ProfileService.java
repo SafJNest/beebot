@@ -12,6 +12,7 @@ import com.safjnest.database.nosql.AnalyticsRefresh.ProfileSection;
 import com.safjnest.database.nosql.MongoDB;
 import com.safjnest.database.redis.RedisClient;
 import com.safjnest.database.redis.RedisKey;
+import com.safjnest.observability.metrics.CacheMetrics.Lookup;
 import com.safjnest.lol.model.ActivityFilter;
 import com.safjnest.lol.model.ApiResult;
 import com.safjnest.lol.model.Filter;
@@ -61,7 +62,7 @@ public class ProfileService {
     public ApiResult<SummonerView> get(LeagueShard shard, String puuid, Filter filter) {
         if (shard == null || puuid == null || puuid.isBlank() || filter == null) return ApiResult.notFound();
         String key = RedisKey.SUMMONER_OVERVIEW.of(LeagueShardUtils.cacheRegion(shard), shard.name(), puuid);
-        SummonerView cached = RedisClient.get(key, SummonerView.class);
+        SummonerView cached = RedisClient.get(RedisKey.SUMMONER_OVERVIEW, key, SummonerView.class);
         Summoner profile = cached == null ? null : cached.summoner();
         if (profile == null || profile.puuid() == null || profile.puuid().isBlank())
             profile = SummonerService.find(puuid, shard);
@@ -90,8 +91,9 @@ public class ProfileService {
 
     public ProfileStatistics getStatistics(String puuid, LeagueShard shard, Filter filter) {
         if (puuid == null || shard == null || filter == null) return null;
-        ProfileStatistics statistics = RedisClient.get(statisticsKey(puuid, shard, filter), ProfileStatistics.class);
-        if (isCurrent(statistics)) return statistics;
+        ProfileStatistics statistics = RedisClient.getValidated(RedisKey.SUMMONER_STATISTICS,
+            statisticsKey(puuid, shard, filter), ProfileStatistics.class, ProfileService::statisticsLookup);
+        if (statistics != null) return statistics;
         statistics = MongoDB.findProfileStatistics(puuid, shard, filter);
         if (!isCurrent(statistics)) return null;
         cacheStatistics(puuid, shard, filter, statistics);
@@ -117,7 +119,7 @@ public class ProfileService {
             keys.add(key);
             puuidsByKey.put(key, puuid);
         }
-        for (Map.Entry<String, ProfileStatistics> entry : RedisClient.get(keys, ProfileStatistics.class).entrySet()) {
+        for (Map.Entry<String, ProfileStatistics> entry : RedisClient.getValidated(RedisKey.SUMMONER_STATISTICS, keys, ProfileStatistics.class, ProfileService::statisticsLookup).entrySet()) {
             String puuid = puuidsByKey.get(entry.getKey());
             if (puuid != null && isCurrent(entry.getValue())) result.put(puuid, entry.getValue());
         }
@@ -190,7 +192,7 @@ public class ProfileService {
 
     public ProfileMatchups getMatchups(LeagueShard shard, String puuid, Filter filter) {
         if (shard == null || puuid == null || puuid.isBlank() || filter == null) return null;
-        ProfileMatchups matchups = RedisClient.get(matchupsKey(puuid, shard, filter), ProfileMatchups.class);
+        ProfileMatchups matchups = RedisClient.get(RedisKey.SUMMONER_MATCHUPS, matchupsKey(puuid, shard, filter), ProfileMatchups.class);
         if (matchups != null && matchups.hasLeafMatchups()) return matchups;
         matchups = MongoDB.findProfileMatchups(puuid, shard, filter);
         if (matchups == null || !matchups.hasLeafMatchups()) return null;
@@ -316,12 +318,16 @@ public class ProfileService {
     }
 
     private static ProfileActivity readActivity(LeagueShard shard, String puuid, Filter filter) {
-        ProfileActivity activity = RedisClient.get(activityKey(puuid, shard, filter), ProfileActivity.class);
+        ProfileActivity activity = RedisClient.get(RedisKey.SUMMONER_ACTIVITY, activityKey(puuid, shard, filter), ProfileActivity.class);
         return activity == null ? MongoDB.findProfileActivity(puuid, shard, filter) : activity;
     }
 
     static void cacheMatchups(String puuid, LeagueShard shard, Filter filter, ProfileMatchups matchups) {
         RedisClient.set(RedisKey.SUMMONER_MATCHUPS, matchups, LeagueShardUtils.cacheRegion(shard), shard.name(), puuid, filter.toSummonerKey());
+    }
+
+    private static Lookup statisticsLookup(ProfileStatistics statistics) {
+        return isCurrent(statistics) ? Lookup.HIT : Lookup.STALE;
     }
 
     private static boolean isCurrent(ProfileStatistics statistics) {

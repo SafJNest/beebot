@@ -66,13 +66,12 @@ public final class StaticDataService {
     }
 
     public static List<String> getVersions() {
-        String key = RedisKey.DDRAGON_VERSIONS.of(VERSIONS_KEY);
-        List<String> versions = RedisClient.get(key, VERSIONS_TYPE);
+        List<String> versions = RedisClient.get(RedisKey.DDRAGON_VERSIONS, VERSIONS_TYPE, VERSIONS_KEY);
         if (versions != null && !versions.isEmpty())
             return versions;
 
         synchronized (StaticDataService.class) {
-            versions = RedisClient.get(key, VERSIONS_TYPE);
+            versions = RedisClient.get(RedisKey.DDRAGON_VERSIONS, VERSIONS_TYPE, VERSIONS_KEY);
             if (versions != null && !versions.isEmpty())
                 return versions;
 
@@ -151,7 +150,7 @@ public final class StaticDataService {
 
     public static JSONArray getRunePages(String version) {
         return RUNES.get(version, release -> {
-            JSONArray cached = parseRunePages(RedisClient.get(RedisKey.DDRAGON_RUNES.of(release)));
+            JSONArray cached = RedisClient.getParsed(RedisKey.DDRAGON_RUNES, StaticDataService::parseRunePages, release);
             if (cached != null)
                 return cached;
 
@@ -211,7 +210,7 @@ public final class StaticDataService {
 
     private static <T> Map<Integer, T> get(RedisKey key, String version, TypeReference<Map<Integer, T>> type,
             Supplier<Map<Integer, T>> loader) {
-        Map<Integer, T> cached = RedisClient.get(key.of(version), type);
+        Map<Integer, T> cached = RedisClient.get(key, type, version);
         if (cached != null && !cached.isEmpty())
             return Map.copyOf(cached);
 

@@ -32,6 +32,7 @@ import com.safjnest.database.nosql.MongoAnalytics;
 import com.safjnest.database.nosql.MongoDB;
 import com.safjnest.database.redis.RedisClient;
 import com.safjnest.database.redis.RedisKey;
+import com.safjnest.observability.metrics.CacheMetrics.Lookup;
 import com.safjnest.lol.arena.ArenaItemCatalog;
 import com.safjnest.lol.model.ApiResult;
 import com.safjnest.lol.model.Build;
@@ -153,6 +154,7 @@ public class ChampionService {
         MongoDB.ChampionPublication publication = publication(filter);
         Availability availability = availability(publication);
         if (availability.missing()) {
+            RedisClient.cacheBypass(RedisKey.CHAMPION_PAGE);
             return pending(filter, availability);
         }
 
@@ -167,11 +169,15 @@ public class ChampionService {
         }
 
         String key = RedisKey.CHAMPION_PAGE.of(filter.champion(), filter.pageKey());
-        CachedPage cached = RedisClient.get(key, CachedPage.class);
         boolean arena = filter.queue() == GameQueueType.CHERRY;
+        CachedPage cached = RedisClient.getValidated(RedisKey.CHAMPION_PAGE, key, CachedPage.class, value -> {
+            if (value.page() == null || value.page().stats() == null
+                    || (arena ? value.page().build() == null : value.page().builds() == null))
+                return Lookup.INVALID;
+            return availability.equals(value.availability()) ? Lookup.HIT : Lookup.STALE;
+        });
         ChampionView rawPage;
-        if (cached != null && availability.equals(cached.availability()) && cached.page() != null
-                && cached.page().stats() != null && (arena ? cached.page().build() != null : cached.page().builds() != null)) {
+        if (cached != null) {
             rawPage = cached.page();
         } else {
             ChampionData data = readData(filter, publication);
@@ -296,7 +302,7 @@ public class ChampionService {
         String key = tierListKey(base);
         ChampionTierList cached;
         try {
-            cached = RedisClient.get(key, ChampionTierList.class);
+            cached = RedisClient.get(RedisKey.CHAMPION_TIER_LIST, key, ChampionTierList.class);
         } catch (RuntimeException exception) {
             CacheInvalidationService.clearRedis(
                 RedisKey.CHAMPION_TIER_LIST, tierFilter(base, null).genericKey());
@@ -946,7 +952,7 @@ public class ChampionService {
         if (filters == null || filters.isEmpty()) return;
         Set<String> keys = new HashSet<>();
         for (Filter filter : filters) if (filter != null) keys.add(tierListKey(filter));
-        CacheInvalidationService.clearRedis(new ArrayList<>(keys));
+        CacheInvalidationService.clearRedis(RedisKey.CHAMPION_TIER_LIST, new ArrayList<>(keys));
     }
 
     private static boolean isStale(long lastUpdate) {

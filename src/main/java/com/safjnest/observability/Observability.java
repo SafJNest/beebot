@@ -17,6 +17,7 @@ import com.safjnest.config.Settings;
 import com.safjnest.lol.queue.Registry;
 import com.safjnest.lol.queue.Router;
 import com.safjnest.observability.metrics.JobMetrics;
+import com.safjnest.observability.metrics.CacheMetrics;
 import com.safjnest.observability.ops.OpsHandler;
 import com.safjnest.status.StatusService;
 import com.safjnest.observability.health.ComponentHealth;
@@ -50,7 +51,7 @@ public final class Observability {
     }
 
     private record Exporter(HttpServer server, ThreadPoolExecutor executor, ThreadPoolExecutor opsExecutor, PrometheusMeterRegistry registry,
-            JvmGcMetrics gcMetrics, MariaDbMetrics mariaDb) {}
+            JvmGcMetrics gcMetrics, MariaDbMetrics mariaDb, CacheMetrics cache) {}
 
     private static volatile Exporter exporter;
 
@@ -99,7 +100,8 @@ public final class Observability {
             ThreadPoolExecutor admin = opsExecutor;
             OpsHandler ops = new OpsHandler(new StatusService(jobs, router, HEALTH), opsToken);
             server.createContext("/ops/", exchange -> dispatchOps(exchange, admin, ops));
-            Exporter started = new Exporter(server, executor, opsExecutor, registry, gcMetrics, new MariaDbMetrics(registry));
+            Exporter started = new Exporter(server, executor, opsExecutor, registry, gcMetrics,
+                new MariaDbMetrics(registry), new CacheMetrics(registry));
             startDaemon(server);
             jobs.observe(jobMetrics, opsToken != null && !opsToken.isBlank());
             HEALTH.record(Component.EXPORTER, State.UP);
@@ -126,6 +128,11 @@ public final class Observability {
     public static MariaDbMetrics mariaDb() {
         Exporter current = exporter;
         return current == null ? null : current.mariaDb();
+    }
+
+    public static CacheMetrics cache() {
+        Exporter current = exporter;
+        return current == null ? null : current.cache();
     }
 
     public static ComponentHealth health() {
