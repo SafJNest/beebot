@@ -10,40 +10,28 @@
     <!-- Appender Configuration [Console] -->
     <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
         <encoder>
-            <pattern>%d{HH:mm:ss.SSS} [%thread] %highlight([%-5level]) %logger{25} traceId=%X{trace_id:--} - %msg%n</pattern>
+            <pattern>%d{HH:mm:ss.SSS} [%thread] %highlight([%-5level]) %logger{25} - %msg%n</pattern>
         </encoder>
     </appender>
 
     <!-- Appender Configuration [File] -->
     <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
         <encoder>
-            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %kvp - %msg%n</pattern>
+            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n</pattern>
         </encoder>
-        <file>beebot-http.log</file>
+        <file>client.log</file>
         <rollingPolicy class="ch.qos.logback.core.rolling.FixedWindowRollingPolicy">
-            <fileNamePattern>beebot-http.%i.log</fileNamePattern>
-            <maxIndex>5</maxIndex>
+            <fileNamePattern>client.%i.log</fileNamePattern>
         </rollingPolicy>
         <triggeringPolicy class="ch.qos.logback.core.rolling.SizeBasedTriggeringPolicy">
             <MaxFileSize>10MB</MaxFileSize>
         </triggeringPolicy>
     </appender>
 
-    <appender name="ASYNC_ACCESS" class="ch.qos.logback.classic.AsyncAppender">
-        <queueSize>1024</queueSize>
-        <discardingThreshold>0</discardingThreshold>
-        <neverBlock>true</neverBlock>
-        <appender-ref ref="FILE"/>
-    </appender>
-
-    <logger name="beebot.http.access" level="INFO" additivity="false">
-        <appender-ref ref="ASYNC_ACCESS"/>
-    </logger>
-
     <!-- Appender Configuration [BotLogger] -->
     <appender name="BOTLOGGER" class="ch.qos.logback.core.ConsoleAppender">
         <encoder>
-            <pattern>%colorLevel traceId=%X{trace_id:--} - %msg%n</pattern>
+            <pattern>%colorLevel - %msg%n</pattern>
         </encoder>
     </appender>
 

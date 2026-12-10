@@ -277,6 +277,7 @@ public final class IodidMcpServlet extends HttpServlet {
             IodidMcpTool.Arguments args = tool.arguments(input);
             AtomicReference<Map<String, Object>> progress = new AtomicReference<>();
             Future<Map<String, Object>> work = workers.submit(() -> ScopedValue.where(IodidMcpResponse.PROGRESS, progress)
+                .where(RequestObservation.MCP_REQUEST, observation)
                 .call(() -> tool.handler().apply(args)));
             try {
                 data = work.get(callTimeout.toNanos(), TimeUnit.NANOSECONDS);

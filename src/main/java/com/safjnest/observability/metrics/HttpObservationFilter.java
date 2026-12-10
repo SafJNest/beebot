@@ -149,11 +149,12 @@ public final class HttpObservationFilter implements Filter, ServletRequestListen
             .addKeyValue("method", result.method())
             .addKeyValue("route", result.route())
             .addKeyValue("status", result.status())
+            .addKeyValue("outcome", tag(result.outcome()))
             .addKeyValue("durationMs", TimeUnit.NANOSECONDS.toMillis(result.durationNanos()));
         if (result.traceId() != null)
             event.addKeyValue("traceId", result.traceId());
         if (result.jobPid() != null)
-            event.addKeyValue("jobPid", result.jobPid());
+            event.addKeyValue("firstJobPid", result.jobPid());
         if (result.mcp() != null && !"none".equals(result.mcp().tool()))
             event.addKeyValue("tool", result.mcp().tool());
         event.log("request completed");

@@ -17,7 +17,11 @@ import com.safjnest.database.redis.RedisKey;
 import com.safjnest.lol.model.summoner.Rank;
 import com.safjnest.lol.queue.QueueHandler;
 import com.safjnest.lol.queue.job.Job;
+import com.safjnest.lol.queue.job.JobOutcome;
 import com.safjnest.lol.queue.job.JobPriority;
+import com.safjnest.lol.queue.job.ProgressScope;
+import com.safjnest.lol.queue.job.ProgressUnit;
+import com.safjnest.lol.queue.job.WorkPhase;
 import com.safjnest.lol.queue.scheduler.RiotScheduler;
 import com.safjnest.lol.queue.scheduler.SyncScheduler;
 import com.safjnest.lol.tracker.TrackerScheduler;
@@ -161,17 +165,35 @@ public final class RankService {
         if (allEntries) BotLogger.info("[LPTracker] Pushing all entries");
         QueueHandler.background(SyncScheduler.class, null, "rank-entries", "RANK_ENTRIES", root -> {
             boolean resumeExisting = allEntries && hasRunningRankEntryCheckpoint();
-            for (LeagueShard shard : LeagueShardUtils.getActives()) {
-                if (highTiers.isEmpty() && allTiers.isEmpty()) continue;
+            List<LeagueShard> regions = highTiers.isEmpty() && allTiers.isEmpty()
+                ? List.of() : List.copyOf(LeagueShardUtils.getActives());
+            root.setWorkProgress(ProgressScope.GLOBAL, ProgressUnit.REGIONS, 0, (long) regions.size(), WorkPhase.FETCHING);
+            if (regions.isEmpty())
+                root.finishWorkProgress(ProgressScope.GLOBAL, ProgressUnit.REGIONS);
+            for (LeagueShard shard : regions) {
                 QueueHandler.background(SyncScheduler.class, shard, "rank-entries:" + shard.name(),
                     "rank entries region=" + shard.name(), regionTask -> {
+                        boolean completed = false;
+                        boolean failed = false;
                         for (TierDivisionType tier : highTiers) {
                             for (GameQueueType queue : List.of(GameQueueType.RANKED_SOLO_5X5, GameQueueType.RANKED_FLEX_SR)) {
-                                processTier(shard, tier, queue, 0, regionTask);
+                                boolean finished = processTier(shard, tier, queue, 0, regionTask);
+                                completed |= finished;
+                                failed |= !finished;
                             }
                         }
-                        if (!allTiers.isEmpty()) processAllEntryTiers(shard, allTiers, regionTask, resumeExisting);
-                        return null;
+                        if (!allTiers.isEmpty()) {
+                            boolean finished = processAllEntryTiers(shard, allTiers, regionTask, resumeExisting);
+                            completed |= finished;
+                            failed |= !finished;
+                        }
+                        if (failed)
+                            regionTask.reportOutcome(completed ? JobOutcome.PARTIAL : JobOutcome.FAILED);
+                        return regionTask.functionalOutcome() == JobOutcome.SUCCEEDED;
+                    }).whenComplete((result, failure) -> {
+                        if (Boolean.TRUE.equals(result)
+                                && root.advanceWorkProgress(ProgressScope.GLOBAL, ProgressUnit.REGIONS, 1) == regions.size())
+                            root.finishWorkProgress(ProgressScope.GLOBAL, ProgressUnit.REGIONS);
                     });
             }
             return null;
@@ -331,10 +353,16 @@ public final class RankService {
 
     private static boolean processTier(LeagueShard shard, TierDivisionType tier, GameQueueType queue,
             int firstPage, Job<?> task, boolean saveCheckpoint) {
+        ProgressScope scope = new ProgressScope(queue.name(), shard.name(), tier.name(), null, null);
+        long processed = 0;
         int consecutiveErrors = 0;
+        if (saveCheckpoint)
+            task.setWorkProgress(scope, ProgressUnit.PAGES, firstPage - 1L, null, WorkPhase.FETCHING);
         for (int page = firstPage; ; page++) {
             if (firstPage > 0) TrackerScheduler.awaitTracking(task);
             task.phase("FETCHING");
+            task.context(null, new ProgressScope(queue.name(), shard.name(), tier.name(), null, firstPage == 0 ? null : (long) page));
+            task.setWorkProgress(scope, ProgressUnit.ENTRIES, processed, null, WorkPhase.FETCHING);
             task.currentItem("tier=" + tier.name() + " queue=" + queue.name() + " page=" + page);
             List<LeagueEntry> entries;
             try {
@@ -343,15 +371,25 @@ public final class RankService {
                 BotLogger.error("[LPTracker] Failed to fetch page " + page + " of " + tier.name()
                     + " queue=" + queue.name() + " for region " + shard + " | " + failure);
                 if (firstPage == 0 || ++consecutiveErrors >= MAX_CONSECUTIVE_PAGE_ERRORS) return false;
+                task.retry();
                 page--;
                 continue;
             }
             consecutiveErrors = 0;
             if (firstPage > 0) BotLogger.info("[LPTracker] Start analyzing page " + page
                 + " of " + tier.name() + " for region " + shard + " | Entries: " + entries.size());
-            if (entries.isEmpty()) return true;
+            Long total = firstPage == 0 ? (long) entries.size() : null;
+            if (entries.isEmpty()) {
+                task.setWorkProgress(scope, ProgressUnit.ENTRIES, processed, total);
+                task.finishWorkProgress(scope, ProgressUnit.ENTRIES);
+                if (saveCheckpoint)
+                    task.finishWorkProgress(scope, ProgressUnit.PAGES);
+                return true;
+            }
             task.phase("PERSISTING");
+            task.setWorkProgress(scope, ProgressUnit.ENTRIES, processed, total, WorkPhase.PERSISTING);
             boolean pageFailed = false;
+            int attempts = 0;
             for (LeagueEntry entry : entries) {
                 if (firstPage > 0) {
                     TrackerScheduler.awaitTracking(task);
@@ -368,15 +406,27 @@ public final class RankService {
                     if (firstPage == 0) task.failed(item);
                     else pageFailed = true;
                 }
+                attempts++;
+                if (firstPage == 0 && attempts % 32 == 0)
+                    task.setWorkProgress(scope, ProgressUnit.ENTRIES, attempts, total);
             }
-            if (firstPage == 0) return true;
+            task.addPhysicalWork(scope, ProgressUnit.ENTRIES, attempts);
+            if (firstPage == 0) {
+                task.setWorkProgress(scope, ProgressUnit.ENTRIES, attempts, total);
+                task.finishWorkProgress(scope, ProgressUnit.ENTRIES);
+                return true;
+            }
             if (pageFailed) {
                 BotLogger.error("[LPTracker] Keeping checkpoint at page " + page + " of " + tier.name()
                     + " for region " + shard + " because one or more entries failed");
                 return false;
             }
-            if (saveCheckpoint) MongoDB.saveRankEntryCheckpoint(
-                shard, tier.name(), page + 1, RANK_ENTRY_CHECKPOINT_RUNNING);
+            if (saveCheckpoint) {
+                MongoDB.saveRankEntryCheckpoint(shard, tier.name(), page + 1, RANK_ENTRY_CHECKPOINT_RUNNING);
+                task.setWorkProgress(scope, ProgressUnit.PAGES, page, null, WorkPhase.PERSISTING);
+            }
+            processed += attempts;
+            task.setWorkProgress(scope, ProgressUnit.ENTRIES, processed, null);
         }
     }
 

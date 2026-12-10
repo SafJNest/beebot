@@ -1,14 +1,14 @@
 # BeeBot metrics contract
 
-## Task 1 — Exporter, JVM, pool and deployment identity
+## Exporter, JVM, pool and deployment identity
 
-The fixture and benchmark results in this document predate the post-Task 4
-simplification. The current simplification was compiled without running tests.
+Historical fixtures and benchmarks predate the observability perimeter revision.
+The verification column distinguishes existing contract coverage from work on this iteration.
 
 Metrics are available from the BeeBot origin on the configured loopback listener. Sample every 10 seconds. Series below use Prometheus names. Timer families export `_count`, `_sum` and `_max`. Their means use rates of counts and sums. A scrape reads process, JVM and in-memory pool state. Prometheus `up` measures
 scrape availability. Use Blackbox for HTTP availability and server exporters
 for MariaDB, Redis and MongoDB. MariaDB exposes the native Hikari pool metrics.
-JDBC tracing is deferred to supported OpenTelemetry Agent instrumentation.
+JDBC spans come from OpenTelemetry Agent. The isolated verification exercised H2. Real MariaDB coverage remains a canary check.
 
 | Series | Type and unit | Labels | Source and meaning | Grafana query | Verification |
 | --- | --- | --- | --- | --- | --- |
@@ -22,7 +22,6 @@ JDBC tracing is deferred to supported OpenTelemetry Agent instrumentation.
 | `jvm_gc_memory_{allocated,promoted}_bytes_total`, `jvm_gc_{live_data_size,max_data_size}_bytes`, `jvm_gc_cpu_time_ns_total` | Counters bytes/nanoseconds and gauges bytes | None | JDK GC listener allocation, promotion, long-lived heap, and CPU time attributable to GC. Availability depends on GC. | `rate(jvm_gc_memory_allocated_bytes_total[5m])` | Binder lifecycle and scrape |
 | `jvm_threads_{live,daemon,peak,states}_threads`, `jvm_threads_started_threads_total` | Gauges and counter, threads | `state` for states | JVM ThreadMXBean via Micrometer. No application or worker IDs. | `jvm_threads_live_threads` | Exporter scrape |
 | `jvm_classes_loaded_classes`, `jvm_classes_{loaded_count,unloaded}_classes_total` | Gauge and counter, classes | None | JVM class loader MXBean. | `jvm_classes_loaded_classes` | Exporter scrape |
-| `process_cpu_usage`, `system_cpu_usage`, `system_cpu_count`, `system_load_average_1m` and `process_cpu_time_ns_total` where supported | Gauge and counter, ratio/cores/nanoseconds as exposed by binders | None | Processor binder and platform MXBean. CPU usage is recent load, not a percent-point gauge. | `100 * process_cpu_usage` | Exporter scrape |
 | `hikaricp_connections`, `hikaricp_connections_{active,idle,pending,max,min}` | Gauge, connections/requesters | `pool` | Hikari tracker, actual open, in use, idle, waiters and configured maximum/minimum. | `hikaricp_connections_active / hikaricp_connections_max` | Saturated Hikari fixture |
 | `hikaricp_connections_{acquire,usage,creation}_seconds` | Timer, seconds | `pool` | Hikari acquisition, time borrowed, and connection creation. Usage is not SQL execution time. | `rate(hikaricp_connections_acquire_seconds_sum[5m]) / rate(hikaricp_connections_acquire_seconds_count[5m])` | Saturated Hikari fixture |
 | `hikaricp_connections_timeout_total` | Counter, timeouts | `pool` | Failed checkout at the pool timeout. | `increase(hikaricp_connections_timeout_total[5m])` | Saturated Hikari fixture |
@@ -37,7 +36,7 @@ beebot_build_info
   (changes(beebot_start_time_seconds[1m]) > 0)
 ```
 
-For worker or parser performance comparisons, use the configurations above as separate panels, aligned by time with the annotations. A working tree build reports `dirty="true"` when Git detects uncommitted changes. Git and Java version labels are confined to the build-info series. No scrape probes or retries are made from BeeBot to Prometheus or Grafana. Production dashboard provisioning follows in task 8.
+For worker or parser performance comparisons, use the configurations above as separate panels, aligned by time with the annotations. A working tree build reports `dirty="true"` when Git detects uncommitted changes. Git and Java version labels are confined to the build-info series. No scrape probes or retries are made from BeeBot to Prometheus or Grafana. Use these queries in the versioned origin dashboard and canary.
 
 ### Historical local cost check before simplification
 
@@ -52,7 +51,7 @@ BeeBot 10.0 packaged JAR, Java 26.0.2 on macOS, Hikari backed by one in-memory H
 
 The checkout loop isolates the exporter and Hikari hooks. It does not model real MariaDB RTT, full BeeBot traffic, SQL payloads or production CPU/GC behavior. The CPU delta is a baseline to compare against on the canary, not a live budget verdict.
 
-## Task 2 — HTTP, MCP and authentication
+## HTTP and MCP
 
 BeeBot origin only. Each family below is produced at request completion except occupancy gauges. MVC routes are the templates selected by Spring. MCP has the fixed route `/mcp`. An early rejection, a preflight resolved before MVC, or a request without a handler is `unmatched`. Methods use a fixed HTTP set plus `OTHER`, and status is the final numeric status observed by Tomcat. There are no raw URLs, IDs, origin headers, credentials, exception messages or request/response bodies in labels.
 
@@ -74,7 +73,7 @@ Histogram bucket upper bounds in seconds are **0.005, 0.01, 0.025, 0.05, 0.1, 0.
 
 Use HTTP 401/403 in `beebot_http_requests_total` for authentication failures.
 Origin and edge traffic bytes come from Apache, Cloudflare and infrastructure.
-The request attribute containing `RequestObservation` survives redispatch. Use that context and its completion snapshot when adding the Request History writer in Task 6. The request ID is internal and lazy. The current task does not persist or inject it in the wire response.
+The request attribute containing `RequestObservation` survives redispatch. Its once-only completion emits a structured access record. Trace ID, tool and first associated job PID are optional log fields. The internal request ID is lazy and stays outside the access log and wire response.
 
 ### Historical local HTTP/MCP replay before simplification
 
@@ -115,7 +114,7 @@ overhead remains unverified. The local HTTP P95 median grew 63.2% (+1.406 ms).
 The workload includes both client and server CPU. The canary measures the BeeBot
 process separately at equivalent load and checks latency and throughput.
 
-## Task 3 — Scheduler and shared job progress
+## Scheduler and shared job progress
 
 The only scheduler label values are `compute`, `riot`, `sync` and `other`.
 All live series are aggregated by scheduler and reset to zero once no matching
@@ -139,17 +138,17 @@ sequence, so transitions between the two samples can still occur.
 
 The job keeps active progress and completed aggregates until it finishes. It
 retains up to 16 completed group or batch details, evicting batches first.
-`progressDetailsEvicted` signals retention eviction. The job keeps only the
-identities of evicted details so retries cannot reopen committed scopes.
-`progressTruncated` signals the separate 48-row response limit. The response
-places aggregates before details. A key combines queue, region, tier, group,
+The Champion input slot holds only the latest batch and assigns fresh ordinals.
+`progressDetailsEvicted` signals retention eviction. Other evicted details keep
+their identities so a retry cannot reopen committed scopes.
+`progressTruncated` signals the separate 48-row response limit. Global
+aggregates and live scopes come first. A key combines queue, region, tier, group,
 batch and unit. Job lifecycle events continue when event metrics fail to record.
 Callers advance logical work separately from physical work. They close a scope
 once its logical work is committed. A total can be null. ETA needs a positive
 observed rate and a running, non-waiting scope. The 60-second threshold is a
 suspicion signal. An internal library wait is invisible unless its owner
-reports it. Redis, MongoDB, Champion and Tracking business telemetry remain
-separate tasks.
+reports it. Domain work units are described below.
 
 ### Historical local scheduler scrape
 
@@ -159,28 +158,21 @@ including 47 Task 3 series. The running gauge returned to zero. The two added
 series are the execution-completion and functional-outcome counters. Production
 totals vary with the scheduler categories, priorities and outcomes observed.
 
-## Task 4 — Redis and cache decisions
+## Cache decisions
 
 The family is the lowercase name of an explicitly supplied `RedisKey`. Legacy
 string callers use `other`. Keys, member values and payloads stay out of labels.
-Command timers cover a logical Redis invocation. A pipeline or transaction
-counts as one invocation. Sorted-set build timers cover Redis batches and
-publication, and exclude iteration of the data source. Pool acquisition and
-JSON conversion stay outside the command timer. Pool gauges sample the local Jedis
-pool without borrowing a connection or running a command.
+Redis exporter provides server command and network statistics. OpenTelemetry
+records supported Jedis commands. Application lookup outcomes are recorded at
+the point where they can be classified. JSON decode errors leave the Redis
+cooldown unchanged.
 
 | Series | Type and unit | Labels | Source and semantics | PromQL example | Verification |
 | --- | --- | --- | --- | --- | --- |
 | `beebot_cache_lookups_total` | Counter, entries | `family,outcome` | One final decision per GET or MGET entry. An unavailable MGET counts each requested entry as unavailable. HIT and STALE are mutually exclusive. | `sum by (family,outcome) (rate(beebot_cache_lookups_total[5m]))` | Corrupt JSON, MGET, validation, negative marker, bypass and unavailable pool |
-| `beebot_redis_command_duration_seconds` | Timer, seconds | `operation,family` | Time inside the borrowed-connection command path, including Redis reply handling. Count includes failed commands that ran. Cooldown, pool acquisition and JSON conversion are outside this timer. | `sum by (operation) (rate(beebot_redis_command_duration_seconds_sum[5m])) / sum by (operation) (rate(beebot_redis_command_duration_seconds_count[5m]))` | Redis command and pipeline fixture, malformed JSON and pooled checkout |
-| `beebot_redis_failures_total` | Counter, failures | `operation,stage` | Stages: acquire, connection, command, release and decode. A connection error in the checkout cause chain is classified as connection. | `sum by (operation,stage) (rate(beebot_redis_failures_total[5m]))` | Verified on Task 4 fixtures before simplification |
 | `beebot_cache_mongo_fallbacks_total` | Counter, fallback reads | `family` | Counts existing MongoDB reads selected by cache fallback in profile statistics/matchups/activity, single champion tier list, match detail and summoner facets. A batched fallback counts once. | `sum by (family) (rate(beebot_cache_mongo_fallbacks_total[5m]))` | Call-site review |
-| `beebot_redis_invalidated_keys_total` | Counter, keys | `family` | Number Redis reports deleted by instrumented DEL/UNLINK. A successful removal command for an absent key adds zero. | `sum by (family) (increase(beebot_redis_invalidated_keys_total[5m]))` | Real UNLINK, followed by GET miss |
-| `beebot_redis_pool_active`, `beebot_redis_pool_idle`, `beebot_redis_pool_waiting`, `beebot_redis_pool_capacity` | Gauges, connections or waiting borrowers | None | JedisPool active leases, idle connections, borrowers waiting and configured maximum. Bound on first instrumented pool use. | `beebot_redis_pool_active / beebot_redis_pool_capacity` | Real pool borrow and capacity, scrape leaves borrow count unchanged |
-| `beebot_redis_pool_acquire_seconds` | Timer, seconds | `outcome` | Elapsed checkout time for acquired or failed attempts. A cooldown skip has no checkout observation. | `sum by (outcome) (rate(beebot_redis_pool_acquire_seconds_sum[5m])) / sum by (outcome) (rate(beebot_redis_pool_acquire_seconds_count[5m]))` | Successful and injected failed checkouts |
 
-Redis latency timers export count and sum for averages. This phase adds no
-histogram buckets to those timers. An application cache hit rate can use
+An application cache hit rate can use
 `sum by (family) (rate(beebot_cache_lookups_total{outcome=~"hit|negative_hit"}[5m]))`
 divided by `sum by (family) (rate(beebot_cache_lookups_total{outcome=~"hit|negative_hit|miss|stale|invalid"}[5m]))`.
 Graph unavailable, error and bypass independently. Redis command counts are
@@ -191,11 +183,40 @@ operational data, separate from the cache decision denominator.
 - Profile statistics validate the existing leaf and spell-breakdown shape for both single reads and MGET. The profile overview reports a lookup for its cached payload, while rank, mastery and freshness work still follow their existing paths.
 - Champion pages validate the cached version against the manifest and classify absent publication as bypass. The single tier-list Redis lookup keeps its current refresh behavior. Bulk tier list and champion facets read their existing manifests directly.
 - Match detail, timeline, match list, rank history and summoner facets use separate logical families. Duplicate lookups already present in the match-list call graph remain observable.
-- Leaderboard page reads and sorted-set operations carry separate families. Data Dragon labels identify versions, catalogues and runes. Local in-process cache hits do not enter Redis counters.
-- Summoner negative entries are marked only on lookup of the two historical not-found markers. Typed invalidations identify their family. Mixed or legacy batches without an explicit family remain under `other`.
+- Leaderboard cache decisions are identified by their logical lookup family. Data Dragon labels identify versions, catalogues and runes. Local in-process cache hits stay outside these counters.
+- Summoner negatives are marked on lookup of the two historical not-found markers.
 
 The 60-second default override first appears in `e9bf1585`. Its commit message
 does not explain the reason. Declared exceptions, persistent zero and explicit
-overrides are preserved. The removed Redis payload-byte, codec-duration, TTL-distribution and cooldown
-skip series are retired. Redis exporter provides aggregate network traffic.
+overrides are preserved. Custom Redis command, pool, failure, invalidated-key, payload-byte,
+codec-duration, TTL-distribution and cooldown-skip series were retired.
 The client retains the existing TTL reads and writes.
+
+## Discord, Twitch and audio
+
+| Series | Type and unit | Labels | Source and meaning | PromQL example | Verification |
+| --- | --- | --- | --- | --- | --- |
+| `beebot_discord_guilds`, `beebot_discord_users_cached` | Gauges, objects | None | JDA's local caches. | `beebot_discord_guilds` | Build and JDA API review. Live JDA canary pending. |
+| `beebot_discord_connected` | Gauge, 0/1 | None | JDA native status is `CONNECTED`. | `beebot_discord_connected` | Observe JDA disconnect and reconnect in canary. |
+| `beebot_discord_gateway_ping_seconds` | Time gauge, seconds | None | Last native JDA gateway ping. Negative native ping is unavailable. | `1000 * beebot_discord_gateway_ping_seconds` | Compare native ping during canary. |
+| `beebot_discord_voice_connections` | Gauge, connections | None | Cached JDA audio managers whose native connections are active. | `beebot_discord_voice_connections` | Compare join/leave and active managers in canary. |
+| `beebot_discord_command_duration_seconds` | Timer, seconds | `command,kind,outcome` | From Chewtils dispatch to callback. Bounded names from registered commands. `kind=prefix,slash` and `outcome=completed,rejected,error`. Completion is the handler's return, independent of downstream asynchronous sends. | `sum by (command,outcome) (rate(beebot_discord_command_duration_seconds_count[5m]))` | Chewtils 2.1 source and compilation. Live callbacks pending. |
+| `beebot_twitch_connected` | Gauge, 0/1 | None | Native state of the most recently observed socket of the single-shard conduit configuration. Unknown before its first event. | `beebot_twitch_connected` | Compare connection transitions in canary. |
+| `beebot_twitch_events_total` | Counter, events | `type` | Incoming EventSub callback for `stream_online`. | `sum by (type) (rate(beebot_twitch_events_total[5m]))` | Callback wiring review, live EventSub pending. |
+| `beebot_twitch_notifications_total` | Counter, attempts | `target,outcome` | Discord delivery success/error per DM or channel attempt, including DM opening failure. Labels are `private,channel` and `sent,error`. | `sum by (target,outcome) (rate(beebot_twitch_notifications_total[5m]))` | Callback wiring review, live delivery pending. |
+| `beebot_audio_players_active` | Gauge, players | None | Music players with a track and currently registered sound players. | `beebot_audio_players_active` | Inspect audio state in canary across start/stop/overlap. |
+| `beebot_audio_playbacks_total` | Counter, started playbacks | `kind` | Lavaplayer `onTrackStart`, `music` or `sound`. | `sum by (kind) (increase(beebot_audio_playbacks_total[1h]))` | Callback wiring review, playback canary pending. |
+| `beebot_audio_playback_errors_total` | Counter, callbacks | `kind,reason` | Playback exception and observable music stalls. A stall and a subsequent exception are separate callbacks. | `sum by (kind,reason) (increase(beebot_audio_playback_errors_total[1h]))` | Callback wiring review, playback canary pending. |
+| `beebot_audio_transfer_duration_seconds` | Timer, seconds | `operation,outcome` | R2 upload of sound audio and cache-miss download through local publication. Excludes image uploads and local cache hits. | `sum by (operation,outcome) (rate(beebot_audio_transfer_duration_seconds_count[5m]))` | Build and boundary review, R2 canary pending. |
+
+Job detail exposes the new work units as bounded operational JSON rows. Champion
+separates planned queues, groups of build filters in batches, games handled in
+the latest input batch, match reads and timeline preparations, including work visible before
+a failed input batch ends. The queue and global counts can include repeated scans.
+Tracking counts concluded summoner attempts out of the selected population,
+globally and per region. A cancelled queued attempt does not advance progress.
+Rank increments the root regional count only for successful regions.
+Rank uses the selected high-elo list length, and keeps paginated totals unknown.
+For paginated rank, `work.current` for `PAGES` is the latest persisted page
+number and the job scope's `batch` is the current page. Persisted page counts
+and attempts are separate. No per-job progress IDs are Prometheus labels.

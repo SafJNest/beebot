@@ -21,6 +21,9 @@ import com.safjnest.lol.model.summoner.Rank;
 import com.safjnest.lol.queue.QueueHandler;
 import com.safjnest.lol.queue.job.Job;
 import com.safjnest.lol.queue.job.JobPriority;
+import com.safjnest.lol.queue.job.ProgressScope;
+import com.safjnest.lol.queue.job.ProgressUnit;
+import com.safjnest.lol.queue.job.WorkPhase;
 import com.safjnest.lol.queue.scheduler.SyncScheduler;
 import com.safjnest.lol.service.MatchService;
 import com.safjnest.lol.service.CacheInvalidationService;
@@ -64,7 +67,7 @@ public class Tracker {
 
     static CompletableFuture<Void> retrieveSummoners() {
         return QueueHandler.immediate(SyncScheduler.class, null, "tracking", "tracking summoners", root -> {
-            root.phase("TRACKING");
+            root.phase("SELECTING_SUMMONERS");
             BotLogger.info("[LPTracker] Started tracking summoners");
             List<com.safjnest.lol.model.summoner.Summoner> accounts = MongoDB.findTrackedSummonerModels();
             Map<LeagueShard, List<com.safjnest.lol.model.summoner.Summoner>> accountsByShard = new LinkedHashMap<>();
@@ -77,18 +80,36 @@ public class Tracker {
                 }
                 accountsByShard.computeIfAbsent(shard, ignored -> new ArrayList<>()).add(account);
             }
+            long selected = accountsByShard.values().stream().mapToLong(List::size).sum();
+            root.phase("TRACKING");
+            root.setWorkProgress(ProgressScope.GLOBAL, ProgressUnit.SUMMONERS, 0, selected, WorkPhase.FETCHING);
+            if (selected == 0)
+                root.finishWorkProgress(ProgressScope.GLOBAL, ProgressUnit.SUMMONERS);
+
             for (Map.Entry<LeagueShard, List<com.safjnest.lol.model.summoner.Summoner>> entry : accountsByShard.entrySet()) {
                 LeagueShard shard = entry.getKey();
                 List<com.safjnest.lol.model.summoner.Summoner> shardAccounts = entry.getValue();
                 QueueHandler.immediate(SyncScheduler.class, shard, "tracking:" + shard.name(),
                     "tracking summoners shard=" + shard.name(), shardJob -> {
+                        ProgressScope scope = new ProgressScope(null, shard.name(), null, null, null);
+                        long regionalTotal = shardAccounts.size();
+                        shardJob.context(null, scope);
                         shardJob.phase("TRACKING");
+                        shardJob.setWorkProgress(scope, ProgressUnit.SUMMONERS, 0, regionalTotal, WorkPhase.FETCHING);
                         for (com.safjnest.lol.model.summoner.Summoner account : shardAccounts) {
                             QueueHandler.immediate(SyncScheduler.class, shard,
                                 "tracking-summoner:" + shard.name() + ':' + account.puuid(),
                                 "tracking summoner puuid=" + account.puuid(), summonerJob -> {
+                                    summonerJob.context(null, scope);
                                     retrieveSummoner(account, summonerJob);
                                     return null;
+                                }).whenComplete((result, failure) -> {
+                                    if (failure != null)
+                                        return;
+                                    if (shardJob.advanceWorkProgress(scope, ProgressUnit.SUMMONERS, 1) == regionalTotal)
+                                        shardJob.finishWorkProgress(scope, ProgressUnit.SUMMONERS);
+                                    if (root.advanceWorkProgress(ProgressScope.GLOBAL, ProgressUnit.SUMMONERS, 1) == selected)
+                                        root.finishWorkProgress(ProgressScope.GLOBAL, ProgressUnit.SUMMONERS);
                                 });
                         }
                         return null;
@@ -102,6 +123,7 @@ public class Tracker {
         try {
             Summoner summoner = null;
             try {
+                task.phase("FETCHING");
                 LeagueShard accountShard = account.region();
                 summoner = SummonerService.getRiotSummoner(account.puuid(), accountShard);
                 if (summoner == null) throw new Exception("account null ??????");
@@ -130,6 +152,7 @@ public class Tracker {
                     task.missing(account.puuid());
                     return;
                 }
+                task.phase("PERSISTING");
                 if (GameQueueTypeUtils.isRanked(match.getQueue()) && matchIds.size() > 1)
                     persistPreviousMatch(matchIds.get(1), accountShard);
                 if (trackMatch(match, account.puuid(), account.riotId(), JobPriority.IMMEDIATE) == null)

@@ -7,7 +7,7 @@ settings type under `com.safjnest.config`.
 
 ## Metrics listener
 
-Set a free port in `beebot.yml` to enable the Task 1 exporter. The listener binds to `127.0.0.1` and is separate from the public API.
+Set a free port in `beebot.yml` to enable the BeeBot exporter. The listener binds to `127.0.0.1` and is separate from the public API.
 
 ```yaml
 runtime:
@@ -70,9 +70,57 @@ On the VPS verify the single loopback target, close/reopen and port rollback, JV
 
 The H2 checkout benchmark predates this simplification. Validate native
 Hikari metrics with a real MariaDB pool. MariaDB, MongoDB and Redis server
-metrics come from their respective exporters. Trace supported JDBC calls when
-the OpenTelemetry Agent is verified. For HTTP authentication, use status
+metrics come from their respective exporters. Trace supported JDBC calls through OpenTelemetry
+Agent. The local verification uses H2, while MariaDB remains a canary check. For HTTP authentication, use status
 401/403. Read network traffic from Apache, Cloudflare and infrastructure exporters.
+
+### Legacy status
+
+`GET /api/status` returns `status`, `league`, `dispatchers`, and `jobs`.
+Migrate old panels that read `process`, `system`, `redis`, or `mongo` to Grafana.
+The Discord tracker status command uses the retained `jobs` field. The cache
+and server exporters remain independent of this route.
+
+### OpenTelemetry, access logs and Grafana
+
+Use the verified Java Agent version 2.34.0 and
+[`agent.properties`](../ops/observability/otel/agent.properties) as the starting configuration.
+
+```sh
+java -javaagent:/path/opentelemetry-javaagent-2.34.0.jar \
+  -Dotel.javaagent.configuration-file=/path/agent.properties \
+  -jar /path/beebot.jar
+```
+
+The example sends OTLP traces via HTTP/protobuf to a private receiver on
+`127.0.0.1:4318`. Use a collector to sanitize telemetry before storing it in
+Tempo. Review samples from all enabled integrations, including exceptions.
+At minimum keep only approved span attributes such as `http.route`,
+`http.request.method`, `http.response.status_code`, `db.system`,
+`db.operation`, and controlled database/collection names. Drop URL paths,
+queries, statements, headers and exception messages from exported records.
+Review span names and resource/event attributes too. Keep this receiver
+private and verify these rules before directing real traffic through it.
+
+The effective logging config is `rsc/logback.xml`. Access rows are written to
+`beebot-http.log` in the process working directory, with five 10 MB archives
+and a 1,024-event nonblocking queue. Count dropped rows during the canary by
+comparing output with completed origin requests. Logback can discard records
+under pressure. The log works without an exporter or agent. Trace IDs appear
+when OpenTelemetry provides one, including IDs for traces excluded by sampling.
+`firstJobPid` identifies the first Registry submission observed during the
+request. Some 202 endpoints launch multiple steps or use other executors.
+Use the process instance ID with job PIDs on the private operational endpoints.
+
+Import the [BeeBot origin dashboard](../ops/observability/grafana/beebot-origin.json)
+and select the existing Prometheus datasource. Keep edge traffic in the
+Cloudflare panels. If logs are sent to Loki, use a low-cardinality stream label
+such as `service_name=beebot`. In Loki's derived fields select a Tempo internal
+link and extract one capture from `traceId="?([a-f0-9]{32})"?`. In Tempo
+configure Trace to logs with the Loki datasource and match the trace ID against
+the same BeeBot log streams. A link for a trace excluded by sampling has no
+matching Tempo record. Validate links from an actual saved trace during the
+canary. [Grafana configuration reference](https://grafana.com/docs/grafana/latest/datasources/tempo/configure-tempo-data-source/configure-trace-to-logs/)
 
 ## Choose the instance configuration
 

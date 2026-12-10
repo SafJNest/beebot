@@ -38,6 +38,9 @@ public final class Job<T> {
     private final LinkedHashMap<ProgressKey, WorkProgress> workProgress = new LinkedHashMap<>();
     private Set<ProgressKey> evictedDetails = Set.of();
     private int finishedDetails;
+    private ProgressKey latestBatch;
+    private long nextBatch;
+    private boolean batchDetailsEvicted;
     private volatile WaitStatus wait = NO_WAIT;
     private volatile Context context;
     private volatile JobOutcome reportedOutcome;
@@ -142,6 +145,35 @@ public final class Job<T> {
             advancedAt(now);
     }
 
+    public synchronized ProgressScope openWorkBatch(ProgressScope scope, ProgressUnit unit, long total) {
+        if (latestBatch != null) {
+            WorkProgress previous = workProgress.remove(latestBatch);
+            if (previous != null) {
+                if (previous.finished())
+                    finishedDetails--;
+                batchDetailsEvicted = true;
+            }
+        }
+
+        ProgressScope batch = new ProgressScope(scope.queue(), scope.region(), scope.tier(), scope.group(), ++nextBatch);
+        latestBatch = new ProgressKey(batch, unit);
+        setWorkProgress(batch, unit, 0, total, WorkPhase.READING);
+        return batch;
+    }
+
+    public synchronized long advanceWorkProgress(ProgressScope scope, ProgressUnit unit, long increment) {
+        if (increment < 0)
+            throw new IllegalArgumentException("Negative progress increment");
+
+        WorkProgress current = workProgress.get(new ProgressKey(scope, unit));
+        if (current == null)
+            return 0;
+
+        long next = Math.addExact(current.current(), increment);
+        setWorkProgress(scope, unit, next, current.total());
+        return next;
+    }
+
     public synchronized void addPhysicalWork(ProgressScope scope, ProgressUnit unit, long amount) {
         if (amount < 0)
             throw new IllegalArgumentException("Negative physical work");
@@ -172,15 +204,19 @@ public final class Job<T> {
     public synchronized ProgressSnapshot progressSnapshot() {
         Map<ProgressKey, WorkProgress> snapshot = new LinkedHashMap<>();
         workProgress.forEach((key, work) -> {
-            if (!key.scope().detail())
+            if (key.scope().equals(ProgressScope.GLOBAL))
                 snapshot.put(key, work);
         });
         workProgress.forEach((key, work) -> {
             if (!work.finished())
                 snapshot.put(key, work);
         });
-        snapshot.putAll(workProgress);
-        return new ProgressSnapshot(Collections.unmodifiableMap(snapshot), !evictedDetails.isEmpty());
+        workProgress.forEach((key, work) -> {
+            if (!key.scope().detail() || key.equals(latestBatch))
+                snapshot.put(key, work);
+        });
+        workProgress.forEach(snapshot::putIfAbsent);
+        return new ProgressSnapshot(Collections.unmodifiableMap(snapshot), batchDetailsEvicted || !evictedDetails.isEmpty());
     }
 
     public JobWait waitReason() { return wait.reason(); }

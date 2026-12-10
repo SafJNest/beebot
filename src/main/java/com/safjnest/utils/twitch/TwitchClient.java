@@ -87,6 +87,7 @@ public class TwitchClient {
             BotLogger.error("[TWITCH] Error connecting the conduit to twitch");
             e1.printStackTrace();
         }
+        TwitchEventsHandler.bindMetrics();
         conduit.getEventManager().onEvent(StreamOnlineEvent.class, TwitchEventsHandler::onStreamOnlineEvent);
         conduit.getEventManager().onEvent(EventSocketConnectionStateEvent.class, TwitchEventsHandler::onSocketConnectionStateEvent);
     }

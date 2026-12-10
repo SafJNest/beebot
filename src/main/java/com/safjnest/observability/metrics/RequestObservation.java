@@ -64,10 +64,10 @@ public final class RequestObservation {
             observation.outcome = outcome;
     }
 
-    public static synchronized void recordJob(long pid) {
+    public static void recordJob(long pid) {
         RequestObservation observation = current();
-        if (observation != null && observation.jobPid == null)
-            observation.jobPid = pid;
+        if (observation != null)
+            observation.linkJob(pid);
     }
 
     public synchronized UUID requestId() {
@@ -153,5 +153,10 @@ public final class RequestObservation {
         if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes)
             return get(attributes.getRequest());
         return null;
+    }
+
+    private synchronized void linkJob(long pid) {
+        if (jobPid == null)
+            jobPid = pid;
     }
 }

@@ -14,6 +14,10 @@ import java.util.concurrent.Executors;
 
 import net.dv8tion.jda.api.JDA;
 import net.dv8tion.jda.api.JDABuilder;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.TimeGauge;
+import com.safjnest.observability.Observability;
 import net.dv8tion.jda.api.audio.AudioModuleConfig;
 import net.dv8tion.jda.api.entities.Activity;
 import net.dv8tion.jda.api.entities.channel.ChannelType;
@@ -91,7 +95,7 @@ public class Bot {
     private static final ExecutorService JDA_EVENT_EXECUTOR = Executors.newVirtualThreadPerTaskExecutor();
     private static final ExecutorService JDA_CALLBACK_EXECUTOR = Executors.newVirtualThreadPerTaskExecutor();
 
-    private static JDA jda;
+    private static volatile JDA jda;
     private static String botID;
     private static BotSettings settings;
 
@@ -125,6 +129,20 @@ public class Bot {
             .setAudioModuleConfig(new AudioModuleConfig()
                 .withDaveSessionFactory(new JDaveSessionFactory()))
             .build();
+
+        if (Observability.enabled()) {
+            MeterRegistry registry = Observability.registry();
+            Gauge.builder("beebot.discord.guilds", () -> jda.getGuildCache().size()).register(registry);
+            Gauge.builder("beebot.discord.users.cached", () -> jda.getUserCache().size()).register(registry);
+            Gauge.builder("beebot.discord.connected", () -> jda.getStatus() == JDA.Status.CONNECTED ? 1 : 0)
+                .register(registry);
+            TimeGauge.builder("beebot.discord.gateway.ping", this, java.util.concurrent.TimeUnit.MILLISECONDS,
+                bot -> gatewayPing())
+                .register(registry);
+            Gauge.builder("beebot.discord.voice.connections",
+                () -> jda.getAudioManagerCache().stream().filter(audio -> audio.isConnected()).count())
+                .register(registry);
+        }
 
         botID = jda.getSelfUser().getId();
 
@@ -253,6 +271,11 @@ public class Bot {
 
     public static JDA getJDA() {
         return jda;
+    }
+
+    private static double gatewayPing() {
+        long ping = jda.getGatewayPing();
+        return ping < 0 ? Double.NaN : ping;
     }
 
     public static BotSettings getSettings() {

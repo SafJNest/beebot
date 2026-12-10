@@ -27,6 +27,9 @@ import com.safjnest.config.LavalinkSettings;
 import com.safjnest.config.PoTokenSettings;
 import com.safjnest.config.SpotifySettings;
 import com.safjnest.sound.model.Sound;
+import com.safjnest.observability.Observability;
+
+import io.micrometer.core.instrument.Gauge;
 import com.safjnest.config.Settings;
 import com.sedmelluq.discord.lavaplayer.format.StandardAudioDataFormats;
 import com.sedmelluq.discord.lavaplayer.container.MediaContainerDetection;
@@ -79,6 +82,10 @@ public class PlayerManager {
 
         AudioSourceManagers.registerRemoteSources(audioPlayerManager);
         AudioSourceManagers.registerLocalSource(audioPlayerManager);
+
+        if (Observability.enabled())
+            Gauge.builder("beebot.audio.players.active", this, manager -> manager.guildMusicManagers.values()
+                .stream().mapToInt(GuildMusicManager::activePlayerCount).sum()).register(Observability.registry());
     }
 
     //registers youtube source and starts the rotator

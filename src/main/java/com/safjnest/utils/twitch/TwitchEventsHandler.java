@@ -3,7 +3,9 @@ package com.safjnest.utils.twitch;
 import java.time.Instant;
 import java.util.List;
 
+import com.github.twitch4j.client.websocket.domain.WebsocketConnectionState;
 import com.github.twitch4j.eventsub.events.StreamOnlineEvent;
+import com.github.twitch4j.eventsub.socket.TwitchEventSocket;
 import com.github.twitch4j.eventsub.socket.events.EventSocketConnectionStateEvent;
 import com.github.twitch4j.helix.domain.User;
 import com.safjnest.bot.Bot;
@@ -13,6 +15,10 @@ import com.safjnest.bot.model.guild.alert.TwitchData;
 import com.safjnest.database.sql.QueryRecord;
 import com.safjnest.database.sql.database.BotDB;
 import com.safjnest.status.log.BotLogger;
+import com.safjnest.observability.Observability;
+
+import io.micrometer.core.instrument.Gauge;
+import net.dv8tion.jda.api.requests.RestAction;
 
 import net.dv8tion.jda.api.EmbedBuilder;
 import net.dv8tion.jda.api.entities.Guild;
@@ -25,7 +31,16 @@ import com.github.twitch4j.helix.domain.Stream;
 
 class TwitchEventsHandler {
 
+    private static volatile TwitchEventSocket socket;
+
+    static void bindMetrics() {
+        if (Observability.enabled())
+            Gauge.builder("beebot.twitch.connected", TwitchEventsHandler::isConnected)
+                .register(Observability.registry());
+    }
+
     public static void onStreamOnlineEvent(StreamOnlineEvent event) {
+        Observability.registry().counter("beebot.twitch.events", "type", "stream_online").increment();
         BotLogger.trace("[TWITCH] " + event.getBroadcasterUserName() + " is now live on Twitch!");
         
         List<QueryRecord> result = BotDB.getTwitchSubscriptions(event.getBroadcasterUserId());
@@ -89,30 +104,34 @@ class TwitchEventsHandler {
 
             switch (twitchData.getSendType()) {
                 case CHANNEL:
-                    channel.sendMessage(finalMessage).addEmbeds(finalMessageEmbed).queue();
+                    channel.sendMessage(finalMessage).addEmbeds(finalMessageEmbed)
+                        .queue(sent -> notification("channel", "sent"), failure -> notificationFailed("channel", failure));
                     break;
                 case PRIVATE:
                     for (Member member : guild.getMembersWithRoles(role)) {
                         if (member.getUser().isBot()) continue;
                         try {
-                            member.getUser().openPrivateChannel().queue(channelPrivate -> {
-                                channelPrivate.sendMessage(finalPrivateMessage).addEmbeds(finalPrivateMessageEmbed).queue();
-                            }); 
-                        } catch (Exception e) { 
+                            member.getUser().openPrivateChannel()
+                                .flatMap(channelPrivate -> channelPrivate.sendMessage(finalPrivateMessage).addEmbeds(finalPrivateMessageEmbed))
+                                .queue(sent -> notification("private", "sent"), failure -> notificationFailed("private", failure));
+                        } catch (Exception e) {
+                            notification("private", "error");
                             BotLogger.error("[TWITCH] Error sending private message to " + member.getUser().getAsTag() + " in " + guild.getName());
                         }
                         
                     }
                     break;
                 case BOTH:
-                    channel.sendMessage(finalMessage).addEmbeds(finalMessageEmbed).queue();
+                    channel.sendMessage(finalMessage).addEmbeds(finalMessageEmbed)
+                        .queue(sent -> notification("channel", "sent"), failure -> notificationFailed("channel", failure));
                     for (Member member : guild.getMembersWithRoles(role)) {
                         if (member.getUser().isBot()) continue;
                         try {
-                            member.getUser().openPrivateChannel().queue(channelPrivate -> {
-                                channelPrivate.sendMessage(finalPrivateMessage).addEmbeds(finalPrivateMessageEmbed).queue();
-                            }); 
-                        } catch (Exception e) { 
+                            member.getUser().openPrivateChannel()
+                                .flatMap(channelPrivate -> channelPrivate.sendMessage(finalPrivateMessage).addEmbeds(finalPrivateMessageEmbed))
+                                .queue(sent -> notification("private", "sent"), failure -> notificationFailed("private", failure));
+                        } catch (Exception e) {
+                            notification("private", "error");
                             BotLogger.error("[TWITCH] Error sending private message to " + member.getUser().getAsTag() + " in " + guild.getName());
                         }
                         
@@ -123,6 +142,21 @@ class TwitchEventsHandler {
     }
 
     public static void onSocketConnectionStateEvent(EventSocketConnectionStateEvent event) {
+        socket = event.getConnection();
         BotLogger.trace("[TWITCH] Socket connection state changed: " + event.getState().name());        
+    }
+
+    private static double isConnected() {
+        TwitchEventSocket current = socket;
+        return current == null ? Double.NaN : current.getState() == WebsocketConnectionState.CONNECTED ? 1 : 0;
+    }
+
+    private static void notification(String target, String outcome) {
+        Observability.registry().counter("beebot.twitch.notifications", "target", target, "outcome", outcome).increment();
+    }
+
+    private static void notificationFailed(String target, Throwable failure) {
+        RestAction.getDefaultFailure().accept(failure);
+        notification(target, "error");
     }
 }
