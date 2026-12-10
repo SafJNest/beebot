@@ -211,6 +211,12 @@ public final class ComputeScheduler extends AbstractScheduler<DatabaseWorkerType
             });
     }
 
+    public static Submission<ChampionService.TierRebuildResult> rebuildChampionTiers(String patch) {
+        String selection = patch == null ? "all" : patch;
+        return submitChampion("champion-data-refresh:tiers:" + selection, "champion tier rebuild patch=" + selection,
+            JobPriority.BACKGROUND, job -> CHAMPION_SERVICE.rebuildTiers(patch, job));
+    }
+
     public static Submission<Boolean> rebuildProfile(String puuid, LeagueShard shard, ProfileSection section) {
         String selection = section == null ? "all" : section.name();
         QueueHandler.start();

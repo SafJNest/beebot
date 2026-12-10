@@ -35,6 +35,8 @@ import com.safjnest.lol.model.ArenaBuildData;
 import com.safjnest.lol.model.Build;
 import com.safjnest.lol.model.ChampionBuildSnapshot;
 import com.safjnest.lol.model.ChampionIndexable;
+import com.safjnest.lol.model.ChampionTierList;
+import com.safjnest.lol.model.ChampionTierManifest;
 import com.safjnest.lol.model.Filter;
 import com.safjnest.lol.model.record.ProfileRecord;
 import com.safjnest.lol.model.statistics.ProfileActivity;
@@ -69,6 +71,8 @@ public final class MongoAnalytics {
     private static final Object STANDALONE_RECORD_PUBLICATION = new Object();
 
     public record ChampionDay(long games, String generation, int partCount) {}
+
+    public record TierPublication(ChampionTierManifest manifest, ChampionStatsDocument statistics) {}
 
     private MongoAnalytics() {}
 
@@ -320,6 +324,106 @@ public final class MongoAnalytics {
             .projection(Projections.include(STATISTICS, buildPath(filter))).first();
     }
 
+    public static Map<ChampionStatsScope, ChampionTierManifest> findChampionTierManifests(Collection<ChampionStatsScope> scopes) {
+        if (scopes.isEmpty())
+            return Map.of();
+
+        Map<String, ChampionStatsScope> keys = new HashMap<>();
+        for (ChampionStatsScope scope : scopes)
+            keys.put(scope.toKey(), scope);
+
+        Map<ChampionStatsScope, ChampionTierManifest> result = new HashMap<>();
+        for (Document document : collection(CHAMPION_MANIFEST).find(Filters.in("_id", keys.keySet()))
+                .projection(Projections.include(STATISTICS + ".generation", STATISTICS + ".updatedAt",
+                    STATISTICS + ".invalid", STATISTICS + ".games", STATISTICS + ".banGames",
+                    STATISTICS + ".tierFormulaVersion", STATISTICS + ".champions"))) {
+            ChampionTierManifest view = readChampionTierManifest(section(document, STATISTICS));
+            if (view != null)
+                result.put(keys.get(document.getString("_id")), view);
+        }
+        return result;
+    }
+
+    public static TierPublication findChampionTierPublication(ChampionStatsScope scope, boolean withMatchups) {
+        Document manifest = championManifest(scope);
+        ChampionTierManifest view = readChampionTierManifest(section(manifest, STATISTICS));
+        if (view == null)
+            return null;
+
+        ChampionStatsDocument stats = readChampionStats(scope, manifest, null, !withMatchups);
+        return stats == null ? null : new TierPublication(view, stats);
+    }
+
+    public static List<String> findChampionTierScopeKeys() {
+        List<String> result = new ArrayList<>();
+        for (Document manifest : collection(CHAMPION_MANIFEST)
+                .find(Filters.and(Filters.exists(STATISTICS + ".generation"), Filters.ne(STATISTICS + ".invalid", true)))
+                .projection(Projections.include("_id")))
+            result.add(manifest.getString("_id"));
+        return result;
+    }
+
+    public static boolean updateChampionTiers(TierPublication publication, int version,
+            Map<String, Map<Integer, ChampionTierList.Rating>> ratings) {
+        ChampionStatsDocument stats = publication.statistics();
+        ChampionTierManifest manifest = publication.manifest();
+        Document previous = collection(CHAMPION_MANIFEST).find(Filters.and(Filters.eq("_id", stats.scope.toKey()),
+                Filters.eq(STATISTICS + ".generation", manifest.generation()), Filters.ne(STATISTICS + ".invalid", true)))
+            .projection(Projections.include(STATISTICS + ".champions", STATISTICS + ".tierFormulaVersion")).first();
+        if (previous == null)
+            return false;
+
+        Document section = section(previous, STATISTICS);
+        if (number(section, "tierFormulaVersion") > version)
+            return false;
+
+        Document champions = championTierNodes(stats, ratings);
+        if (stats.scope.includesIndexables())
+            populateChampionIndexables(stats, champions, section, manifest.updatedAt());
+
+        UpdateResult result = collection(CHAMPION_MANIFEST).updateOne(
+            Filters.and(Filters.eq("_id", stats.scope.toKey()), Filters.eq(STATISTICS + ".generation", manifest.generation()),
+                Filters.ne(STATISTICS + ".invalid", true),
+                Filters.eq(STATISTICS + ".tierFormulaVersion", section.get("tierFormulaVersion"))),
+            Updates.combine(Updates.set(STATISTICS + ".champions", champions),
+                Updates.set(STATISTICS + ".tierFormulaVersion", version)));
+        requireAcknowledged(result);
+        return result.getMatchedCount() == 1;
+    }
+
+    static ChampionTierManifest readChampionTierManifest(Document stats) {
+        long time = updatedAt(stats);
+        Document entries = section(stats, "champions");
+        if (time == 0 || entries == null)
+            return null;
+
+        Map<Integer, ChampionTierManifest.Champion> champions = new LinkedHashMap<>();
+        for (String id : entries.keySet()) {
+            Document champion = section(entries, id);
+            Map<String, ChampionTierManifest.Lane> lanes = new LinkedHashMap<>();
+            if (champion.get("lanes") instanceof List<?> legacy) {
+                for (Object lane : legacy) {
+                    if (lane instanceof String name)
+                        lanes.put(name, new ChampionTierManifest.Lane(null, 0, null));
+                }
+            } else {
+                Document node = section(champion, "lanes");
+                if (node != null) {
+                    for (String name : node.keySet()) {
+                        Document lane = section(node, name);
+                        ChampionTierList.Rating rating = lane.get("tier") instanceof String tier
+                                && lane.get("tierScore") instanceof Number score
+                            ? new ChampionTierList.Rating(tier, score.doubleValue()) : null;
+                        lanes.put(name, new ChampionTierManifest.Lane(number(lane, "picks"), number(lane, "wins"), rating));
+                    }
+                }
+            }
+            champions.put(Integer.parseInt(id), new ChampionTierManifest.Champion(number(champion, "bans"), lanes));
+        }
+        return new ChampionTierManifest(stats.getString("generation"), time, number(stats, "games"), number(stats, "banGames"),
+            (int) number(stats, "tierFormulaVersion"), champions);
+    }
+
     static long statisticsUpdatedAt(Document manifest) {
         return updatedAt(section(manifest, STATISTICS));
     }
@@ -335,15 +439,16 @@ public final class MongoAnalytics {
 
         List<ChampionIndexable> result = new ArrayList<>();
         for (String id : champions.keySet()) {
-            Document roles = section(section(champions, id), "roles");
+            Document roles = indexableLanes(section(champions, id));
             if (roles == null)
                 continue;
             int champion = Integer.parseInt(id);
             for (LaneType role : LaneTypeUtils.playables()) {
                 Document entry = section(roles, role.name());
-                if (entry == null)
+                if (entry == null || !entry.containsKey("indexable"))
                     continue;
-                result.add(new ChampionIndexable(champion, role, (int) number(entry, "games"),
+                int games = (int) number(entry, entry.containsKey("picks") ? "picks" : "games");
+                result.add(new ChampionIndexable(champion, role, games,
                     entry.getBoolean("indexable", false), number(entry, "lastUpdate")));
             }
         }
@@ -391,13 +496,19 @@ public final class MongoAnalytics {
     }
 
     static ChampionStatsDocument readChampionStats(ChampionStatsScope scope, Document manifest, Collection<Integer> champions) {
+        return readChampionStats(scope, manifest, champions, false);
+    }
+
+    private static ChampionStatsDocument readChampionStats(ChampionStatsScope scope, Document manifest,
+            Collection<Integer> champions, boolean tierOnly) {
         Document stats = section(manifest, STATISTICS);
         if (updatedAt(stats) == 0)
             return null;
 
         Document available = stats.get("champions", Document.class);
         if (available == null) {
-            invalidate(CHAMPION_MANIFEST, scope.toKey(), STATISTICS, stats);
+            if (!tierOnly)
+                invalidate(CHAMPION_MANIFEST, scope.toKey(), STATISTICS, stats);
             return null;
         }
 
@@ -410,9 +521,21 @@ public final class MongoAnalytics {
             }
         }
 
-        Map<String, Document> documents = readParts(CHAMPION_STATS, parts.values());
+        Bson projection = null;
+        if (tierOnly) {
+            List<String> fields = new ArrayList<>();
+            for (LaneType lane : LaneTypeUtils.playables()) {
+                fields.add("lanes." + lane.name() + ".games");
+                fields.add("lanes." + lane.name() + ".wins");
+            }
+            fields.add("lanes." + LaneType.NONE.name() + ".games");
+            fields.add("lanes." + LaneType.NONE.name() + ".wins");
+            projection = Projections.include(fields);
+        }
+        Map<String, Document> documents = readParts(CHAMPION_STATS, parts.values(), projection);
         if (documents.size() != parts.size()) {
-            invalidate(CHAMPION_MANIFEST, scope.toKey(), STATISTICS, stats);
+            if (!tierOnly)
+                invalidate(CHAMPION_MANIFEST, scope.toKey(), STATISTICS, stats);
             return null;
         }
 
@@ -422,10 +545,28 @@ public final class MongoAnalytics {
         for (Map.Entry<Integer, String> part : parts.entrySet()) {
             Document entry = documents.get(part.getValue());
             Document info = available.get(part.getKey().toString(), Document.class);
-            ChampionNode node = JsonCodec.fromDocument(new Document("bans", number(info, "bans"))
+            ChampionNode node;
+            if (tierOnly) {
+                node = new ChampionNode(number(info, "bans"));
+                Document lanes = section(entry, "lanes");
+                if (lanes != null) {
+                    for (String name : lanes.keySet()) {
+                        Document counts = section(lanes, name);
+                        ChampionLeafStats leaf = new ChampionLeafStats();
+                        leaf.games = number(counts, "games");
+                        leaf.wins = number(counts, "wins");
+                        node.lanes.put(name, leaf);
+                    }
+                }
+                result.champions.put(part.getKey(), node);
+                continue;
+            }
+
+            node = JsonCodec.fromDocument(new Document("bans", number(info, "bans"))
                 .append("lanes", entry.get("lanes")), ChampionNode.class);
             if (node == null || entry.get("lanes") == null) {
-                invalidate(CHAMPION_MANIFEST, scope.toKey(), STATISTICS, stats);
+                if (!tierOnly)
+                    invalidate(CHAMPION_MANIFEST, scope.toKey(), STATISTICS, stats);
                 return null;
             }
             result.champions.put(part.getKey(), node);
@@ -433,25 +574,26 @@ public final class MongoAnalytics {
         return result;
     }
 
-    public static boolean saveChampionStats(ChampionStatsDocument stats, AnalyticsRefresh.Publication publication) {
+    public static boolean saveChampionStats(ChampionStatsDocument stats, AnalyticsRefresh.Publication publication,
+            int version, Map<String, Map<Integer, ChampionTierList.Rating>> ratings) {
         if (stats == null || stats.scope == null)
             return false;
 
         String key = stats.scope.toKey();
         String generation = new ObjectId().toHexString();
         List<Document> parts = new ArrayList<>(stats.champions.size());
-        Document champions = new Document();
+        Document champions = championTierNodes(stats, ratings);
         for (Map.Entry<Integer, ChampionNode> entry : stats.champions.entrySet()) {
             int champion = entry.getKey();
             ChampionNode node = entry.getValue();
             String id = Integer.toString(champion);
-            champions.put(id, new Document("bans", node.bans).append("lanes", new ArrayList<>(node.lanes.keySet())));
             parts.add(part(generation, id).append("filterKey", key).append("championId", champion)
                 .append("lanes", JsonCodec.toDocument(node.lanes)));
         }
 
         Document header = new Document("games", stats.games).append("banGames", stats.banGames)
-            .append("previousPatch", stats.previousPatch).append("champions", champions);
+            .append("previousPatch", stats.previousPatch).append("champions", champions)
+            .append("tierFormulaVersion", version);
         if (publication != null && publication.matrixGeneration() != null)
             header.append("matrixGeneration", publication.matrixGeneration());
         long updatedAt = publish(CHAMPION_MANIFEST, scopeDocument(stats.scope), STATISTICS, CHAMPION_STATS,
@@ -755,6 +897,28 @@ public final class MongoAnalytics {
             ? JsonCodec.fromDocument(payload.get("data"), target) : null;
     }
 
+    static Document championTierNodes(ChampionStatsDocument stats,
+            Map<String, Map<Integer, ChampionTierList.Rating>> ratings) {
+        Document champions = new Document();
+        stats.champions.forEach((id, node) -> {
+            Document lanes = new Document();
+            node.lanes.forEach((name, data) -> {
+                Document lane = new Document("picks", data.games).append("wins", data.wins);
+                ChampionTierList.Rating rating = ratings.getOrDefault(name, Map.of()).get(id);
+                if (rating != null)
+                    lane.append("tier", rating.tier()).append("tierScore", rating.tierScore());
+                lanes.put(name, lane);
+            });
+            champions.put(id.toString(), new Document("bans", node.bans).append("lanes", lanes));
+        });
+        return champions;
+    }
+
+    private static Document indexableLanes(Document champion) {
+        Document legacy = section(champion, "roles");
+        return legacy == null && champion != null && champion.get("lanes") instanceof Document lanes ? lanes : legacy;
+    }
+
     private static void populateChampionIndexables(ChampionStatsDocument stats, Document champions,
             Document previous, long updatedAt) {
         if (previous == null && stats.previousPatch != null && !stats.previousPatch.isBlank()
@@ -777,8 +941,8 @@ public final class MongoAnalytics {
                 continue;
 
             String id = entry.getKey().toString();
-            Document previousRoles = section(section(previousChampions, id), "roles");
-            Document roles = new Document();
+            Document previousRoles = indexableLanes(section(previousChampions, id));
+            Document lanes = section(section(champions, id), "lanes");
             for (LaneType role : LaneTypeUtils.playables()) {
                 String name = role.name();
                 ChampionLeafStats leaf = node.lane(name);
@@ -786,17 +950,20 @@ public final class MongoAnalytics {
                 boolean indexable = games > 0 && (double) games / totalGames >= 0.10D;
                 Document old = section(previousRoles, name);
                 long lastUpdate = updatedAt;
-                if (old != null) {
+                if (old != null && old.containsKey("indexable")) {
                     long oldTime = number(old, "lastUpdate");
                     if (oldTime > 0 && old.getBoolean("indexable", false) == indexable)
                         lastUpdate = oldTime;
                     else if (oldTime < Long.MAX_VALUE)
                         lastUpdate = Math.max(updatedAt, oldTime + 1);
                 }
-                roles.put(name, new Document("games", games).append("indexable", indexable)
-                    .append("lastUpdate", lastUpdate));
+                Document laneData = section(lanes, name);
+                if (laneData == null) {
+                    laneData = new Document("picks", games).append("wins", 0L);
+                    lanes.put(name, laneData);
+                }
+                laneData.append("indexable", indexable).append("lastUpdate", lastUpdate);
             }
-            champions.get(id, Document.class).put("roles", roles);
         }
     }
 
@@ -900,10 +1067,14 @@ public final class MongoAnalytics {
     }
 
     private static Map<String, Document> readParts(String collectionName, Collection<String> ids) {
+        return readParts(collectionName, ids, null);
+    }
+
+    private static Map<String, Document> readParts(String collectionName, Collection<String> ids, Bson projection) {
         if (ids.isEmpty())
             return Map.of();
         Map<String, Document> result = new HashMap<>();
-        for (Document document : collection(collectionName).find(Filters.in("_id", ids))) {
+        for (Document document : collection(collectionName).find(Filters.in("_id", ids)).projection(projection)) {
             result.put(document.getString("_id"), document);
         }
         return result;

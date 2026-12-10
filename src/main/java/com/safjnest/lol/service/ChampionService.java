@@ -3,6 +3,7 @@ package com.safjnest.lol.service;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -11,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -36,7 +38,9 @@ import com.safjnest.lol.model.Build;
 import com.safjnest.lol.model.ChampionBuildSnapshot;
 import com.safjnest.lol.model.ChampionStatistics;
 import com.safjnest.lol.model.ChampionTierList;
-import com.safjnest.lol.model.ChampionTierSource;
+import com.safjnest.lol.model.ChampionTierManifest;
+import com.safjnest.lol.model.ChampionFacets;
+import com.safjnest.lol.model.match.MatchFacets.Option;
 import com.safjnest.lol.model.ChampionView;
 import com.safjnest.lol.model.Filter;
 import com.safjnest.lol.model.ChampionIndexable;
@@ -45,7 +49,6 @@ import com.safjnest.lol.model.statistics.ChampionStatsDocument;
 import com.safjnest.lol.model.statistics.shared.ChampionLeafStats;
 import com.safjnest.lol.model.statistics.shared.ChampionNode;
 import com.safjnest.lol.model.statistics.shared.ChampionStatsScope;
-import com.safjnest.lol.model.statistics.shared.MatchupStats;
 import com.safjnest.lol.queue.scheduler.ComputeScheduler;
 import com.safjnest.lol.queue.job.Job;
 import com.safjnest.lol.utils.ChampionUtils;
@@ -70,6 +73,7 @@ public class ChampionService {
 
     public enum RefreshMode { ALL, STATS, BUILDS }
 
+    public record TierRebuildResult(int updated, int skipped, int failed) {}
     public record MatrixRefreshResult(int combinations, int skipped, int generated, int empty, int persistedChampions) {}
     public record StoredStatistics(Map<Integer, ChampionStatistics> champions, long updatedAt) {}
     public record StoredBuilds(ChampionBuildSnapshot snapshot, Build arenaBuild, long updatedAt) {}
@@ -283,6 +287,7 @@ public class ChampionService {
     private ApiResult<ChampionTierList> tierList(String patch, TierType rank, LeagueShard region, GameQueueType queue, boolean refreshMissing) {
         GameQueueType selectedQueue = queue != null ? queue : GameQueueType.TEAM_BUILDER_RANKED_SOLO;
         Filter base = new Filter().setChampion(0).setLane(null).setRank(rank).setRegion(region).setQueue(selectedQueue);
+        boolean currentPatch = patch == null || Objects.equals(base.patch(), patch);
         if (patch != null) base.setPatch(patch);
         String key = tierListKey(base);
         ChampionTierList cached;
@@ -295,58 +300,18 @@ public class ChampionService {
         }
         if (cached != null) return ApiResult.ready(cached, cached.metadata());
 
-        List<Filter> filters = tierFilters(base);
-        Map<String, ChampionTierSource> sources = new LinkedHashMap<>();
         ChampionStatsScope baseScope = ChampionStatsScope.from(base);
-        ChampionStatsDocument doc = MongoDB.findChampionStatsDocument(baseScope);
-        if (doc != null && doc.ready) {
-            for (Filter filter : filters) {
-                Map<Integer, ChampionLeafStats> laneStats = new LinkedHashMap<>();
-                for (Map.Entry<Integer, ChampionNode> e : doc.champions.entrySet()) {
-                    ChampionLeafStats leaf = filter.lane() == null
-                        ? e.getValue().overall() : e.getValue().lanes.get(filter.lane().name());
-                    if (leaf != null && leaf.games > 0) laneStats.put(e.getKey(), leaf);
-                }
-                Map<Integer, ChampionTierSource.Champion> champions = new LinkedHashMap<>();
-                for (Map.Entry<Integer, ChampionLeafStats> e : laneStats.entrySet()) {
-                    ChampionLeafStats leaf = e.getValue();
-                    ChampionNode node = doc.champions.get(e.getKey());
-                    long bans = node == null ? 0 : node.bans;
-                    double winrate = leaf.winrate();
-                    double pickrate = doc.games == 0 ? 0 : (double) leaf.games / doc.games;
-                    Double banrate = doc.banGames == 0 ? null : (double) bans / doc.banGames;
-                    List<ChampionTierSource.Matchup> tierMatchups = new ArrayList<>();
-                    for (Map.Entry<Integer, MatchupStats> me : leaf.matchups.entrySet()) {
-                        MatchupStats ms = me.getValue();
-                        tierMatchups.add(new ChampionTierSource.Matchup(me.getKey(), (int)ms.games, (int)ms.wins));
-                    }
-                    champions.put(e.getKey(), new ChampionTierSource.Champion(
-                        new ChampionTierList.Statistics((int)doc.games, (int)leaf.games, (int)bans, (int)leaf.wins, winrate, pickrate, banrate),
-                        tierMatchups
-                    ));
-                }
-                sources.put(filter.genericKey(), new ChampionTierSource(true, doc.updatedAt, champions));
-            }
+        MongoAnalytics.TierPublication publication = MongoAnalytics.findChampionTierPublication(baseScope, true);
+        long lastUpdate = publication == null ? 0 : publication.manifest().updatedAt();
+        boolean refresh = publication == null || (currentPatch && isStale(lastUpdate));
+        List<ChampionTierList.Role> roles = List.of();
+        if (publication != null && (!refresh || !refreshMissing)) {
+            ChampionTierManifest manifest = publication.manifest();
+            roles = ChampionTierAnalyzer.analyze(publication.statistics(), true,
+                manifest.tierFormulaVersion() == ChampionTierAnalyzer.FORMULA_VERSION ? manifest.ratings() : null);
         }
-        List<Filter> ready = new ArrayList<>();
-        long lastUpdate = 0;
-        boolean refresh = false;
-        for (Filter filter : filters) {
-            ChampionTierSource source = sources.get(filter.genericKey());
-            if (source == null || !source.ready()) {
-                refresh = true;
-                continue;
-            }
-            if (isStale(source.lastUpdate())) {
-                refresh = true;
-                if (refreshMissing)
-                    continue;
-            }
-            ready.add(filter);
-            lastUpdate = oldest(lastUpdate, source.lastUpdate());
-        }
-        ResponseMetadata metadata = ResponseMetadata.of(lastUpdate, refresh, base);
-        ChampionTierList result = new ChampionTierList(ChampionTierAnalyzer.analyze(ready, sources), metadata);
+        ResponseMetadata metadata = ResponseMetadata.of(refresh && refreshMissing ? 0 : lastUpdate, refresh, base);
+        ChampionTierList result = new ChampionTierList(roles, metadata);
         if (refresh) {
             if (!refreshMissing)
                 return ApiResult.partial(result, metadata);
@@ -359,6 +324,89 @@ public class ChampionService {
         }
         RedisClient.set(RedisKey.CHAMPION_TIER_LIST, result, base.genericKey());
         return ApiResult.ready(result, metadata);
+    }
+
+    public ApiResult<ChampionTierList.Bulk> tierLists(ChampionFacets.Query query) {
+        Map<ChampionStatsScope, ChampionTierManifest> manifests = tierManifests(query);
+        List<ChampionTierList.Patch> patches = new ArrayList<>();
+        String currentPatch = PatchUtils.getPatch();
+        boolean partial = false;
+        for (String patch : query.patches()) {
+            Filter filter = Filter.championBuild(0, patch, query.queue()).setRank(query.rank()).setRegion(query.region());
+            ChampionStatsScope scope = ChampionStatsScope.from(filter);
+            ChampionTierManifest manifest = manifests.get(scope);
+            long updatedAt = manifest == null ? 0 : manifest.updatedAt();
+            boolean refresh = manifest == null || (Objects.equals(patch, currentPatch) && isStale(updatedAt));
+            List<ChampionTierList.CompactRole> roles = List.of();
+            if (!refresh && manifest.tierFormulaVersion() == ChampionTierAnalyzer.FORMULA_VERSION) {
+                roles = compactTierRoles(filter, manifest, query);
+            } else if (!refresh) {
+                MongoAnalytics.TierPublication legacy = MongoAnalytics.findChampionTierPublication(scope, false);
+                refresh = legacy == null;
+                if (legacy != null) {
+                    updatedAt = legacy.manifest().updatedAt();
+                    roles = ChampionTierAnalyzer.analyze(legacy.statistics(), false, null).stream()
+                        .filter(role -> query.lane() == null || role.role() == query.lane())
+                        .map(role -> new ChampionTierList.CompactRole(role.role(), role.champions().stream()
+                            .filter(champion -> query.champion() == null || champion.champion().id() == query.champion())
+                            .map(champion -> new ChampionTierList.CompactChampion(champion.champion().id(),
+                                champion.tier(), champion.tierScore(), champion.stats())).toList()))
+                        .toList();
+                }
+            }
+            partial |= refresh;
+            patches.add(new ChampionTierList.Patch(patch, roles, ResponseMetadata.of(updatedAt, refresh, filter)));
+        }
+        ChampionTierList.Bulk result = new ChampionTierList.Bulk(patches, championFacets(query, manifests).facets());
+        return partial ? ApiResult.partial(result) : ApiResult.ready(result);
+    }
+
+    public ApiResult<ChampionFacets> championFacets(ChampionFacets.Query query) {
+        ChampionFacets result = championFacets(query, tierManifests(query));
+        return result.patches().stream().anyMatch(patch -> patch.queues().isEmpty())
+            ? ApiResult.partial(result) : ApiResult.ready(result);
+    }
+
+    public TierRebuildResult rebuildTiers(String patch, Job<?> job) {
+        List<String> keys = MongoAnalytics.findChampionTierScopeKeys().stream()
+            .filter(key -> patch == null || patch.equals(ChampionStatsScope.fromKey(key).patch()))
+            .toList();
+        job.trackItems(keys);
+        job.phase("rebuild tier ratings");
+        int updated = 0;
+        int skipped = 0;
+        int failed = 0;
+        Map<Integer, StaticChampion> catalog = keys.isEmpty() ? Map.of() : ChampionUtils.getChampions();
+        for (String key : keys) {
+            job.currentItem(key);
+            try {
+                ChampionStatsScope scope = ChampionStatsScope.fromKey(key);
+                MongoAnalytics.TierPublication publication = MongoAnalytics.findChampionTierPublication(scope, false);
+                if (publication == null) {
+                    failed++;
+                    job.failed(key);
+                    continue;
+                }
+
+                boolean saved = MongoAnalytics.updateChampionTiers(publication, ChampionTierAnalyzer.FORMULA_VERSION,
+                    ChampionTierAnalyzer.ratings(publication.statistics(), catalog));
+                if (saved) {
+                    invalidateTierList(scope.toFilter());
+                    updated++;
+                    job.done(key);
+                } else {
+                    skipped++;
+                    job.missing(key);
+                }
+            } catch (RuntimeException failure) {
+                failed++;
+                job.failed(key);
+                LOG.warn("Could not rebuild champion tiers for scope " + key, failure);
+            }
+        }
+        TierRebuildResult result = new TierRebuildResult(updated, skipped, failed);
+        LOG.info("Champion tier rebuild patch={} updated={} skipped={} failed={}", patch, updated, skipped, failed);
+        return result;
     }
 
     public MatrixRefreshResult refreshStatisticsMatrix(String patch, GameQueueType queue, List<Filter> buildFilters,
@@ -763,14 +811,121 @@ public class ChampionService {
         return queues;
     }
 
-    private static List<Filter> tierFilters(Filter base) {
+    private static Map<ChampionStatsScope, ChampionTierManifest> tierManifests(ChampionFacets.Query query) {
+        Set<GameQueueType> queues = new LinkedHashSet<>(GameQueueTypeUtils.championBuildQueues());
+        if (query.queue() != null)
+            queues.add(query.queue());
+
+        List<ChampionStatsScope> scopes = new ArrayList<>();
+        for (String patch : query.patches()) {
+            for (GameQueueType queue : queues) {
+                scopes.add(new ChampionStatsScope(queue, query.rank(), Filter.RankBehavior.GREATER_OR_EQUAL,
+                    patch, query.region()));
+            }
+        }
+        return MongoAnalytics.findChampionTierManifests(scopes);
+    }
+
+    static ChampionFacets championFacets(ChampionFacets.Query query, Map<ChampionStatsScope, ChampionTierManifest> manifests) {
+        Map<String, Long> patchCounts = new LinkedHashMap<>();
+        Map<GameQueueType, Long> queueCounts = new LinkedHashMap<>();
+        Map<String, Long> laneCounts = new LinkedHashMap<>();
+        Map<Integer, Long> championCounts = new LinkedHashMap<>();
+        Map<String, Map<GameQueueType, Map<String, List<Integer>>>> groups = new LinkedHashMap<>();
+        for (String patch : query.patches())
+            groups.put(patch, new LinkedHashMap<>());
+
+        for (Map.Entry<ChampionStatsScope, ChampionTierManifest> entry : manifests.entrySet()) {
+            ChampionStatsScope scope = entry.getKey();
+            String patch = scope.patch();
+            GameQueueType queue = scope.queue();
+            boolean patchMatches = query.selectedPatch() == null || query.selectedPatch().equals(patch);
+            boolean queueMatches = query.queue() == null || query.queue() == queue;
+            Map<String, List<Integer>> lanes = new LinkedHashMap<>();
+            groups.get(patch).put(queue, lanes);
+            for (Map.Entry<Integer, ChampionTierManifest.Champion> champion : entry.getValue().champions().entrySet()) {
+                int id = champion.getKey();
+                if (id <= 0)
+                    continue;
+
+                boolean championMatches = query.champion() == null || query.champion() == id;
+                for (Map.Entry<String, ChampionTierManifest.Lane> laneEntry : champion.getValue().lanes().entrySet()) {
+                    String lane = laneEntry.getKey();
+                    Long picks = laneEntry.getValue().picks();
+                    if (picks != null && picks <= 0)
+                        continue;
+                    if (LaneType.NONE.name().equals(lane)) {
+                        if (GameQueueTypeUtils.hasLane(queue))
+                            continue;
+                        lane = "ALL";
+                    }
+                    lanes.computeIfAbsent(lane, ignored -> new ArrayList<>()).add(id);
+                    boolean laneMatches = query.lane() == null || query.lane().name().equals(lane);
+                    if (queueMatches && laneMatches && championMatches)
+                        patchCounts.merge(patch, 1L, Long::sum);
+                    if (patchMatches && laneMatches && championMatches)
+                        queueCounts.merge(queue, 1L, Long::sum);
+                    if (patchMatches && queueMatches && championMatches)
+                        laneCounts.merge(lane, 1L, Long::sum);
+                    if (patchMatches && queueMatches && laneMatches)
+                        championCounts.merge(id, 1L, Long::sum);
+                }
+            }
+            lanes.values().forEach(ids -> ids.sort(Integer::compare));
+        }
+
+        List<ChampionFacets.Patch> patches = groups.entrySet().stream()
+            .map(entry -> new ChampionFacets.Patch(entry.getKey(), new TreeMap<>(entry.getValue()))).toList();
+        ChampionFacets.Facets facets = new ChampionFacets.Facets(
+            facetOptions(patchCounts, query.selectedPatch(), Comparator.naturalOrder()),
+            facetOptions(queueCounts, query.queue(), Comparator.naturalOrder()),
+            facetOptions(laneCounts, query.lane() == null ? null : query.lane().name(), Comparator.naturalOrder()),
+            facetOptions(championCounts, query.champion(), Comparator.naturalOrder()));
+        return new ChampionFacets(patches, facets);
+    }
+
+    private static <T> List<Option<T>> facetOptions(Map<T, Long> counts, T selected, Comparator<T> order) {
+        if (selected != null)
+            counts.putIfAbsent(selected, 0L);
+        return counts.entrySet().stream().sorted(Map.Entry.comparingByKey(order))
+            .map(entry -> new Option<>(entry.getKey(), entry.getValue(), Objects.equals(entry.getKey(), selected))).toList();
+    }
+
+    private static List<ChampionTierList.CompactRole> compactTierRoles(Filter scope, ChampionTierManifest manifest,
+            ChampionFacets.Query query) {
+        List<ChampionTierList.CompactRole> roles = new ArrayList<>();
+        for (Filter role : tierFilters(scope)) {
+            if (query.lane() != null && query.lane() != role.lane())
+                continue;
+            String name = ChampionTierAnalyzer.laneKey(role.lane());
+            List<ChampionTierList.CompactChampion> champions = new ArrayList<>();
+            for (Map.Entry<Integer, ChampionTierManifest.Champion> entry : manifest.champions().entrySet()) {
+                if (query.champion() != null && !query.champion().equals(entry.getKey()))
+                    continue;
+                ChampionTierManifest.Champion champion = entry.getValue();
+                ChampionTierManifest.Lane lane = champion.lanes().get(name);
+                if (lane == null || lane.rating() == null || lane.picks() == null || lane.picks() <= 0)
+                    continue;
+
+                champions.add(new ChampionTierList.CompactChampion(entry.getKey(), lane.rating().tier(), lane.rating().tierScore(),
+                    ChampionTierList.Statistics.of(manifest.games(), manifest.banGames(), champion.bans(), lane.picks(), lane.wins())));
+            }
+            champions.sort(Comparator.comparingDouble(ChampionTierList.CompactChampion::tierScore).reversed()
+                .thenComparingInt(ChampionTierList.CompactChampion::championId));
+            roles.add(new ChampionTierList.CompactRole(role.lane(), champions));
+        }
+        return roles;
+    }
+
+    static List<Filter> tierFilters(Filter base) {
         if (base == null || base.queue() == null) return List.of();
         List<Filter> result = new ArrayList<>();
-        if (!GameQueueTypeUtils.hasLane(base.queue())) {
-            result.add(tierFilter(base, null));
-            return result;
+        List<LaneType> lanes = GameQueueTypeUtils.hasLane(base.queue())
+            ? LaneTypeUtils.playables() : Collections.singletonList(null);
+        for (LaneType lane : lanes) {
+            result.add(Filter.championBuild(0, base.patch(), base.queue()).setRank(base.rank())
+                .setRankBehavior(base.rankBehavior()).setRegion(base.region()).setLane(lane));
         }
-        for (LaneType lane : LaneTypeUtils.playables()) result.add(tierFilter(base, lane));
         return result;
     }
 

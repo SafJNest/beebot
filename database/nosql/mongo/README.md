@@ -59,8 +59,9 @@ documents and unsets the field when a profile loses eligibility. The sitemap
 reads `riotId` and `region` directly from those documents in `region`, `riotId`
 order.
 
-Champion stats publish each role's `games`, `indexable` and `lastUpdate` in
-`champion_manifest.statistics.champions.<championId>.roles`. The champion
+Champion stats publish each role's `picks`, `indexable` and `lastUpdate` in
+`champion_manifest.statistics.champions.<championId>.lanes`. Older manifests
+store the sitemap metadata under `roles`. The champion
 sitemap and default-role lookup read the current patch's global Ranked Solo/Duo
 manifest across all ranks and regions. A role is indexable if it represents
 at least 10% of that champion's games in playable roles.
@@ -75,7 +76,7 @@ manually after the new data is available.
 | Collection | Documents and access |
 | --- | --- |
 | `champion_manifest` | One document per stats scope, using `ChampionStatsScope.toKey()` as `_id`. Statistics and each build filter publish independent generation metadata. An empty computation publishes a valid section. |
-| `champion_stats` | One document per generation and champion. The manifest contains the overall game counts, ban denominator, bans per champion and available lanes. A detail read fetches one champion, and a tier list fetches the published generation in batch. |
+| `champion_stats` | One document per generation and champion. The manifest contains overall game counts, ban denominator, bans per champion, and per-lane counts and tier ratings. Bulk tier lists and champion facets read the manifest. The detailed tier list reads the generation's champion parts in batch for matchup details. |
 | `champion_builds` | One document per published variant. Arena uses a header document and separate core documents. The manifest preserves variant order, the default build and the adjusted-win-rate selection. |
 | `profile_manifest` | One document per PUUID and full summoner filter key. Statistics, activity and matchups publish independently with the effective source region. The records section tracks completed and empty builds. |
 | `profile_analytics` | One document per published generation and type. PUUID, filter key and the type name are stored alongside the payload. Reads validate the source region and use `_id` for the manifest and payload. Leaderboard and MCP can load the statistics in batches. |

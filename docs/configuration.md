@@ -160,6 +160,37 @@ of each item. Champion rebuilds use the same worker as the nightly job.
 Identical pending FULL requests share a PID. A FULL has its own queue entry
 when a scheduled DELTA is already pending.
 
+### Tier lists and champion facets
+
+Recalculate tier scores from the published champion aggregates after upgrading
+older manifests or changing the tier formula:
+
+```text
+!test regenerate champion tiers --all-patches
+!test regenerate champion 16.23 tiers
+```
+
+The job reports updated, skipped and failed scopes. It preserves the statistics
+generation and timestamp, and skips a manifest if a newer generation wins the
+update. The job updates tier metadata in MongoDB and clears the affected Redis
+entries. If an immediate Cloudflare refresh is needed, purge `tier-list-16.23`
+and `champion-facets-16.23` for the affected patch. Bulk responses carry tags for
+each patch.
+
+`GET /api/lol/champions/tier-list?patches=16.21,16.22,16.23,16.24` returns the
+tier list by patch, with disjunctive facets and compact champion rows. `queue`,
+`rank` and `region` apply to all patches. `lane` and `champion` are optional
+selections. The existing `patch` request returns the full tier list. Pass
+`includeFacets=true` to append facets to that response.
+
+`GET /api/lol/champions/facets?patches=16.23,16.24&patch=16.24` returns
+coverage grouped by patch, queue and lane, plus disjunctive options. Omit
+`patches` to use the selected patch or the current patch. `patch`, `queue`,
+`lane` and `champion` are disjunctive selections. `rank` and `region` restrict
+the underlying statistics scope. Option totals count patch/queue/lane/champion
+combinations. ARAM and Arena use `ALL` in the coverage map. Both endpoints
+accept up to four comma-separated patches and use the standard LoL Bearer.
+
 ### Validate a deployment
 
 - Apply the champion journal index with the separate index alignment script on the

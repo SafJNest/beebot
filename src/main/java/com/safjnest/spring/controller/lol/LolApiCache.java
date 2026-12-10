@@ -7,6 +7,8 @@ import java.lang.annotation.Target;
 import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.springframework.core.MethodParameter;
 import org.springframework.http.HttpHeaders;
@@ -25,6 +27,7 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyAdvice;
 import com.safjnest.config.Settings;
 import com.safjnest.lol.model.BraveryBuild;
 import com.safjnest.lol.model.ChampionTierList;
+import com.safjnest.lol.model.ChampionFacets;
 import com.safjnest.lol.model.match.Match;
 import com.safjnest.lol.model.match.MatchPage;
 import com.safjnest.lol.model.summoner.SummonerView;
@@ -47,6 +50,7 @@ public final class LolApiCache implements ResponseBodyAdvice<Object> {
         PROFILE_RECORDS(WEEK_SECONDS, "profile-records"),
         TIER_LIST(WEEK_SECONDS, "tier-list"),
         CHAMPION(WEEK_SECONDS, "champion"),
+        CHAMPION_FACETS(WEEK_SECONDS, "champion-facets"),
         RECORDS(WEEK_SECONDS, "records"),
         LEADERBOARD(12 * 60 * 60, "leaderboard"),
         RANK_AGGREGATES(WEEK_SECONDS, "rank-aggregates"),
@@ -118,14 +122,23 @@ public final class LolApiCache implements ResponseBodyAdvice<Object> {
                     && variables.get("puuid") instanceof String puuid ? playerTag(resource, shard.trim(), puuid.trim()) : null;
             }
             case TIER_LIST -> {
+                if (body instanceof ChampionTierList.Bulk bulk)
+                    yield patchTags(resource, bulk.patches().stream().map(ChampionTierList.Patch::patch));
                 String patch = body instanceof ChampionTierList tierList && tierList.metadata() != null
                     && tierList.metadata().filter() != null ? tierList.metadata().filter().patch() : null;
                 yield validComponent(patch) ? resource.tag + "," + resource.tag + "-" + patch : resource.tag;
             }
+            case CHAMPION_FACETS -> body instanceof ChampionFacets facets
+                ? patchTags(resource, facets.patches().stream().map(ChampionFacets.Patch::patch)) : null;
             case BRAVERY -> body instanceof BraveryBuild build && validComponent(build.patch())
                 ? resource.tag + "," + resource.tag + "-" + build.patch() : resource.tag;
             default -> resource.tag;
         };
+    }
+
+    private static String patchTags(Resource resource, Stream<String> patches) {
+        return Stream.concat(Stream.of(resource.tag), patches.filter(LolApiCache::validComponent)
+            .map(patch -> resource.tag + "-" + patch)).distinct().collect(Collectors.joining(","));
     }
 
     private static String playerTag(Resource resource, String shard, String puuid) {

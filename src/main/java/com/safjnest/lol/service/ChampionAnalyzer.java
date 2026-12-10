@@ -14,6 +14,7 @@ import com.safjnest.lol.model.ChampionStatistics.Overview;
 import com.safjnest.lol.model.ChampionStatistics.PowerCurvePoint;
 import com.safjnest.lol.model.ChampionStatistics.Trend;
 import com.safjnest.lol.model.Filter;
+import no.stelar7.api.r4j.pojo.lol.staticdata.champion.StaticChampion;
 import no.stelar7.api.r4j.basic.constants.types.lol.GameQueueType;
 import com.safjnest.lol.model.statistics.ChampionStatsDocument;
 import com.safjnest.lol.model.statistics.shared.ChampionLeafStats;
@@ -22,6 +23,7 @@ import com.safjnest.lol.model.statistics.shared.ChampionStatsScope;
 import com.safjnest.lol.model.statistics.shared.MatchupStats;
 import com.safjnest.lol.model.statistics.shared.TrendStats;
 import com.safjnest.lol.model.statistics.shared.WinLossStats;
+import com.safjnest.lol.utils.ChampionUtils;
 import com.safjnest.lol.utils.KdaUtils;
 import com.safjnest.lol.utils.BuildUtils;
 import com.safjnest.lol.utils.LaneTypeUtils;
@@ -399,6 +401,7 @@ public final class ChampionAnalyzer {
             if (job != null)
                 job.phase("PUBLISH_STATS");
             String previousPatch = previousPatch(matrixScope.patch());
+            Map<Integer, StaticChampion> catalog = ChampionUtils.getChampions();
             for (ChampionStatsScope scope : scopes.values()) {
                 ChampionStatsDocument doc = new ChampionStatsDocument(scope, 0, 0, previousPatch);
                 try {
@@ -491,7 +494,8 @@ public final class ChampionAnalyzer {
                     addPreviousTrend(doc);
                     AnalyticsRefresh.Publication publication = new AnalyticsRefresh.Publication(
                         views.get(scope.toKey()), List.of(), matrixGeneration);
-                    if (MongoAnalytics.saveChampionStats(doc, publication)) {
+                    if (MongoAnalytics.saveChampionStats(doc, publication, ChampionTierAnalyzer.FORMULA_VERSION,
+                            ChampionTierAnalyzer.ratings(doc, catalog))) {
                         refreshed.add(scope.toFilter());
                         if (scope.includesIndexables())
                             ChampionService.invalidateIndexables(scope.patch());

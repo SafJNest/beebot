@@ -5,12 +5,17 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.IntFunction;
 
 import com.safjnest.lol.model.ChampionTierList;
+import com.safjnest.lol.model.statistics.ChampionStatsDocument;
+import com.safjnest.lol.model.statistics.shared.ChampionLeafStats;
+import com.safjnest.lol.model.statistics.shared.ChampionNode;
+import com.safjnest.lol.model.statistics.shared.MatchupStats;
 import com.safjnest.lol.model.ChampionTierSource;
 import com.safjnest.lol.model.ChampionView;
 import com.safjnest.lol.model.Filter;
@@ -18,9 +23,12 @@ import com.safjnest.lol.utils.ChampionUtils;
 import com.safjnest.lol.utils.TierMathUtils;
 import com.safjnest.lol.utils.TierMathUtils.Moments;
 
+import no.stelar7.api.r4j.basic.constants.types.lol.LaneType;
 import no.stelar7.api.r4j.pojo.lol.staticdata.champion.StaticChampion;
 
 public final class ChampionTierAnalyzer {
+
+    public static final int FORMULA_VERSION = 1;
 
     private static final int MATCHUP_LIMIT = 3;
     private static final double WINRATE_WEIGHT = 0.90;
@@ -29,24 +37,73 @@ public final class ChampionTierAnalyzer {
 
     private ChampionTierAnalyzer() {}
 
-    public static List<ChampionTierList.Role> analyze(
-            List<Filter> filters,
-            Map<String, ChampionTierSource> sources) {
-        return analyze(filters, sources, ChampionTierAnalyzer::champion);
+    public static List<ChampionTierList.Role> analyze(ChampionStatsDocument stats, boolean includeMatchups,
+            Map<String, Map<Integer, ChampionTierList.Rating>> ratings) {
+        return analyze(stats, includeMatchups, ratings, ChampionUtils.getChampions());
     }
 
-    static List<ChampionTierList.Role> analyze(
-            List<Filter> filters,
-            Map<String, ChampionTierSource> sources,
-            IntFunction<ChampionView.Champion> champions) {
+    private static List<ChampionTierList.Role> analyze(ChampionStatsDocument stats, boolean includeMatchups,
+            Map<String, Map<Integer, ChampionTierList.Rating>> ratings, Map<Integer, StaticChampion> catalog) {
+        return analyze(stats, includeMatchups, ratings, id -> champion(catalog, id));
+    }
+
+    static List<ChampionTierList.Role> analyze(ChampionStatsDocument stats, boolean includeMatchups,
+            Map<String, Map<Integer, ChampionTierList.Rating>> ratings, IntFunction<ChampionView.Champion> championsById) {
+        Filter scope = Filter.championBuild(0, stats.scope.patch(), stats.scope.queue()).setRank(stats.scope.rank())
+            .setRankBehavior(stats.scope.rankBehavior()).setRegion(stats.scope.region());
+        List<Filter> filters = ChampionService.tierFilters(scope);
+        Map<String, ChampionTierSource> sources = new LinkedHashMap<>();
+        for (Filter filter : filters) {
+            Map<Integer, ChampionTierSource.Champion> champions = new LinkedHashMap<>();
+            for (Map.Entry<Integer, ChampionNode> entry : stats.champions.entrySet()) {
+                ChampionNode node = entry.getValue();
+                ChampionLeafStats leaf = filter.lane() != null ? node.lane(filter.lane().name())
+                    : includeMatchups ? node.overall() : node.lane(LaneType.NONE.name());
+                if (leaf == null || leaf.games <= 0)
+                    continue;
+
+                List<ChampionTierSource.Matchup> matchups = new ArrayList<>();
+                if (includeMatchups) {
+                    for (Map.Entry<Integer, MatchupStats> opponent : leaf.matchups.entrySet()) {
+                        MatchupStats value = opponent.getValue();
+                        matchups.add(new ChampionTierSource.Matchup(opponent.getKey(), (int) value.games, (int) value.wins));
+                    }
+                }
+                champions.put(entry.getKey(), new ChampionTierSource.Champion(
+                    ChampionTierList.Statistics.of(stats.games, stats.banGames, node.bans, leaf.games, leaf.wins), matchups));
+            }
+            sources.put(filter.genericKey(), new ChampionTierSource(true, stats.updatedAt, champions));
+        }
+        return analyze(filters, sources, championsById, includeMatchups, ratings);
+    }
+
+    public static Map<String, Map<Integer, ChampionTierList.Rating>> ratings(ChampionStatsDocument stats,
+            Map<Integer, StaticChampion> catalog) {
+        Map<String, Map<Integer, ChampionTierList.Rating>> result = new LinkedHashMap<>();
+        for (ChampionTierList.Role role : analyze(stats, false, null, catalog)) {
+            Map<Integer, ChampionTierList.Rating> champions = new LinkedHashMap<>();
+            for (ChampionTierList.Champion champion : role.champions())
+                champions.put(champion.champion().id(), new ChampionTierList.Rating(champion.tier(), champion.tierScore()));
+            result.put(laneKey(role.role()), champions);
+        }
+        return result;
+    }
+
+    public static String laneKey(LaneType lane) {
+        return lane == null ? LaneType.NONE.name() : lane.name();
+    }
+
+    private static List<ChampionTierList.Role> analyze(List<Filter> filters, Map<String, ChampionTierSource> sources,
+            IntFunction<ChampionView.Champion> champions, boolean includeMatchups,
+            Map<String, Map<Integer, ChampionTierList.Rating>> ratings) {
         List<ChampionTierList.Role> roles = new ArrayList<>();
-        if (filters == null || sources == null || champions == null) return roles;
         RoleEligibility eligible = roleEligibility(filters, sources);
         for (Filter filter : filters) {
-            if (filter == null) continue;
             ChampionTierSource source = sources.get(filter.genericKey());
-            if (source == null || !source.ready()) continue;
-            roles.add(new ChampionTierList.Role(filter.lane(), analyzeRole(filter, source, eligible, champions)));
+            Map<Integer, ChampionTierList.Rating> stored = ratings == null ? null
+                : ratings.getOrDefault(laneKey(filter.lane()), Map.of());
+            roles.add(new ChampionTierList.Role(filter.lane(), analyzeRole(filter, source, eligible, champions,
+                includeMatchups, stored)));
         }
         return roles;
     }
@@ -57,7 +114,8 @@ public final class ChampionTierAnalyzer {
             Filter filter,
             ChampionTierSource source,
             RoleEligibility eligibleForRole,
-            IntFunction<ChampionView.Champion> champions) {
+            IntFunction<ChampionView.Champion> champions, boolean includeMatchups,
+            Map<Integer, ChampionTierList.Rating> stored) {
         List<SourceChampion> eligible = sourceChampions(filter, source, eligibleForRole, champions);
         if (eligible.isEmpty()) return List.of();
 
@@ -65,17 +123,27 @@ public final class ChampionTierAnalyzer {
         double priorStrength = medianPicks(eligible);
         if (priorStrength == 0) return List.of();
         List<SourceChampion> values = adjustedChampions(eligible, roleAverageWinrate, priorStrength);
-        Moments winrates = adjustedWinrateMoments(values, priorStrength);
-        Moments pickrates = moments(values, Metric.PICKRATE);
-        Moments banrates = moments(values, Metric.BANRATE);
+        Moments winrates = stored == null ? adjustedWinrateMoments(values, priorStrength) : null;
+        Moments pickrates = stored == null ? moments(values, Metric.PICKRATE) : null;
+        Moments banrates = stored == null ? moments(values, Metric.BANRATE) : null;
         List<ChampionTierList.Champion> result = new ArrayList<>(values.size());
         for (SourceChampion value : values) {
-            double score = TierMathUtils.z(value.adjustedWinrate(), winrates) * WINRATE_WEIGHT
-                + TierMathUtils.z(value.statistics().pickrate(), pickrates) * PICKRATE_WEIGHT
-                + TierMathUtils.z(value.statistics().banrate(), banrates) * BANRATE_WEIGHT;
-            MatchupAnalysis matchups = matchups(filter, value, eligibleForRole, champions);
-            result.add(new ChampionTierList.Champion(value.champion(), true, TierMathUtils.tier(score), score, value.statistics(),
-                counters(matchups), strongAgainst(matchups)));
+            ChampionTierList.Rating rating;
+            if (stored == null) {
+                double score = TierMathUtils.z(value.adjustedWinrate(), winrates) * WINRATE_WEIGHT
+                    + TierMathUtils.z(value.statistics().pickrate(), pickrates) * PICKRATE_WEIGHT
+                    + TierMathUtils.z(value.statistics().banrate(), banrates) * BANRATE_WEIGHT;
+                rating = new ChampionTierList.Rating(TierMathUtils.tier(score), score);
+            } else {
+                rating = stored.get(value.id());
+                if (rating == null)
+                    continue;
+            }
+
+            MatchupAnalysis matchups = includeMatchups ? matchups(filter, value, eligibleForRole, champions) : null;
+            result.add(new ChampionTierList.Champion(value.champion(), true, rating.tier(), rating.tierScore(),
+                value.statistics(), matchups == null ? List.of() : counters(matchups),
+                matchups == null ? List.of() : strongAgainst(matchups)));
         }
         result.sort(Comparator.comparingDouble(ChampionTierList.Champion::tierScore).reversed()
             .thenComparing(value -> value.champion().id()));
@@ -388,8 +456,8 @@ public final class ChampionTierAnalyzer {
         return TierMathUtils.moments(samples);
     }
 
-    private static ChampionView.Champion champion(int championId) {
-        StaticChampion champion = ChampionUtils.getChampion(championId);
+    private static ChampionView.Champion champion(Map<Integer, StaticChampion> catalog, int championId) {
+        StaticChampion champion = catalog.get(championId);
         return champion == null ? null : new ChampionView.Champion(championId, champion.getName(),
             ChampionUtils.getChampionProfilePic(championId));
     }

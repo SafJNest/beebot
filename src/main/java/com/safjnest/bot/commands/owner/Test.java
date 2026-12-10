@@ -102,7 +102,7 @@ public class Test extends Command {
                 + " | retrieveallgames <summoner> | retrieveallgamesfast <summoner> | getrank | getallrank | highstats"
                 + " | audit <" + String.join("|", AUDIT_OPERATIONS) + "> | migrate [" + String.join(" | ", MIGRATION_OPERATIONS)
                 + "] | regenerate aggregates [all|" + String.join("|", AggregateService.types())
-                + "] | regenerate champion [patch] [stats|builds|all] | regenerate profile <puuid> [section]"
+                + "] | regenerate champion [patch] [stats|builds|all|tiers] | regenerate profile <puuid> [section]"
                 + " | export-match-search | fix-timeline <puuid> | fix-timeline-patch <patch> [evolve] | test-matchups <puuid> <shard>"
                 + " | sound <operation> | generate apikey <name> | revoke apikey <name> | generate personalkey <name> | revoke personalkey <name> | cleanup auth");
             case "gc" -> {
@@ -351,6 +351,18 @@ public class Test extends Command {
     private static void queueChampionRebuild(CommandEvent event, String[] options) {
         int next = 1;
         String patch = options.length > next && options[next].matches("\\d+\\.\\d+") ? options[next++] : new Filter().patch();
+        if (options.length > next && "tiers".equalsIgnoreCase(options[next])) {
+            boolean allPatches = next == 1 && options.length == next + 2 && "--all-patches".equals(options[next + 1]);
+            if (options.length != next + 1 && !allPatches) {
+                event.reply("Usage: !test regenerate champion [patch] tiers | !test regenerate champion tiers --all-patches");
+                return;
+            }
+
+            Submission<?> job = ComputeScheduler.rebuildChampionTiers(allPatches ? null : patch);
+            event.reply("Champion tier rebuild queued for " + (allPatches ? "all patches" : patch) + ", PID " + job.pid() + ".");
+            return;
+        }
+
         Filter filter = Filter.championBuild(0, patch, null);
         RefreshMode mode;
         try {
