@@ -107,7 +107,7 @@ record IodidMcpTool(String name, String description, List<Parameter> parameters,
                 if (!values.containsKey(field.getKey()))
                     throw invalid("arguments", "contains an unknown parameter");
         }
-        return new Arguments(IodidMcpServlet.JSON.convertValue(values, OBJECT_MAP));
+        return new Arguments(McpProtocol.JSON.convertValue(values, OBJECT_MAP));
     }
 
     static Parameter text(String name, String description, int maximum) {

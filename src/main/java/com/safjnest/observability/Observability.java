@@ -1,13 +1,9 @@
 package com.safjnest.observability;
 
 import java.io.IOException;
-import java.io.InputStream;
-import java.lang.management.ManagementFactory;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
-import java.util.Locale;
-import java.util.Properties;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -17,13 +13,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.safjnest.config.Settings;
-import com.safjnest.database.nosql.MongoDB;
-import com.safjnest.lol.service.ChampionService;
 import com.safjnest.lol.queue.Registry;
 import com.safjnest.lol.queue.Router;
 import com.safjnest.observability.metrics.JobMetrics;
 import com.safjnest.observability.ops.OpsHandler;
-import com.safjnest.observability.ops.OpsService;
+import com.safjnest.status.StatusService;
 import com.safjnest.observability.health.ComponentHealth;
 import com.safjnest.observability.health.ComponentHealth.Component;
 import com.safjnest.observability.health.ComponentHealth.State;
@@ -31,7 +25,6 @@ import com.safjnest.observability.metrics.MariaDbMetrics;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
-import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.binder.jvm.ClassLoaderMetrics;
 import io.micrometer.core.instrument.binder.jvm.JvmGcMetrics;
@@ -85,8 +78,7 @@ public final class Observability {
             new JvmThreadMetrics().bindTo(registry);
             new ProcessorMetrics().bindTo(registry);
             new ClassLoaderMetrics().bindTo(registry);
-            bindDeployment(registry, settings);
-            bindHealth(registry);
+            RuntimeMetrics.bind(registry, settings, HEALTH);
             Registry jobs = Registry.instance();
             Router router = Router.global();
             JobMetrics jobMetrics = new JobMetrics(registry, jobs, router);
@@ -98,14 +90,14 @@ public final class Observability {
             server.setExecutor(executor);
 
             PrometheusMeterRegistry scrapeRegistry = registry;
-            server.createContext("/metrics", exchange -> scrape(exchange, scrapeRegistry));
-            server.createContext("/ops/", new OpsHandler(new OpsService(jobs, router, HEALTH),
+            server.createContext("/metrics", exchange -> scrape(exchange, scrapeRegistry, jobMetrics));
+            server.createContext("/ops/", new OpsHandler(new StatusService(jobs, router, HEALTH),
                 settings.observability().opsBearerToken()));
             Exporter started = new Exporter(server, executor, registry, gcMetrics, new MariaDbMetrics(registry));
             startDaemon(server);
-            exporter = started;
             jobs.observe(jobMetrics);
             HEALTH.record(Component.EXPORTER, State.UP);
+            exporter = started;
             return true;
         } catch (IOException | RuntimeException | LinkageError failure) {
             release(server, executor, gcMetrics, registry);
@@ -175,7 +167,7 @@ public final class Observability {
         }
     }
 
-    private static void scrape(HttpExchange exchange, PrometheusMeterRegistry registry) throws IOException {
+    private static void scrape(HttpExchange exchange, PrometheusMeterRegistry registry, JobMetrics jobs) throws IOException {
         try (exchange) {
             if (!"/metrics".equals(exchange.getRequestURI().getPath())) {
                 exchange.sendResponseHeaders(404, -1);
@@ -190,7 +182,7 @@ public final class Observability {
             HEALTH.record(Component.EXPORTER, State.UP);
             String accept = exchange.getRequestHeaders().getFirst("Accept");
             String type = accept != null && accept.contains(OPEN_METRICS) ? OPEN_METRICS + "; version=1.0.0; charset=utf-8" : TEXT;
-            byte[] body = registry.scrape(type).getBytes(StandardCharsets.UTF_8);
+            byte[] body = jobs.scrape(() -> registry.scrape(type)).getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", type);
             exchange.getResponseHeaders().set("Cache-Control", "no-store");
             exchange.sendResponseHeaders(200, body.length);
@@ -198,56 +190,4 @@ public final class Observability {
         }
     }
 
-    private static void bindDeployment(MeterRegistry registry, Settings.Runtime settings) {
-        Properties git = new Properties();
-        try (InputStream input = Observability.class.getResourceAsStream("/beebot-git.properties")) {
-            if (input != null)
-                git.load(input);
-        } catch (IOException | IllegalArgumentException ignored) {
-            git.clear();
-        }
-
-        String version = Observability.class.getPackage().getImplementationVersion();
-        Gauge.builder("beebot.build.info", () -> 1)
-            .tags("version", version == null ? "unknown" : version,
-                "commit", git.getProperty("git.commit.id.full", "unknown"),
-                "dirty", git.getProperty("git.dirty", "unknown"),
-                "java_version", Runtime.version().toString())
-            .register(registry);
-        Gauge.builder("beebot.start.time.seconds", () -> ManagementFactory.getRuntimeMXBean().getStartTime() / 1000.0)
-            .register(registry);
-
-        Settings.ChampionRefresh champion = settings.championRefresh();
-        Gauge.builder("beebot.champion.timeline.workers.configured", champion::timelineWorkers).register(registry);
-        Gauge.builder("beebot.champion.timeline.parser.info", () -> 1)
-            .tag("strategy", champion.timelineStreaming() ? "streaming" : "json_object").register(registry);
-        bindBatchSize(registry, "filters", champion.filterBatchSize());
-        bindBatchSize(registry, "matches", MongoDB.CHAMPION_MATCH_BATCH_SIZE);
-        bindBatchSize(registry, "events", MongoDB.CHAMPION_EVENT_BATCH_SIZE);
-        bindBatchSize(registry, "delta", ChampionService.championDeltaPageSize());
-    }
-
-    private static void bindBatchSize(MeterRegistry registry, String kind, int size) {
-        Gauge.builder("beebot.champion.batch.size.configured", () -> size).tag("kind", kind).register(registry);
-    }
-
-    private static void bindHealth(MeterRegistry registry) {
-        for (Component component : Component.values()) {
-            String name = component.name().toLowerCase(Locale.ROOT);
-            for (State state : State.values()) {
-                Gauge.builder("beebot.component.state", () -> HEALTH.snapshot(component).state() == state ? 1 : 0)
-                    .tags("component", name, "state", state.name().toLowerCase(Locale.ROOT)).register(registry);
-            }
-            Gauge.builder("beebot.component.consecutive.failures", () -> HEALTH.snapshot(component).consecutiveFailures())
-                .tag("component", name).register(registry);
-            Gauge.builder("beebot.component.last.success.timestamp.seconds", () -> {
-                ComponentHealth.Snapshot snapshot = HEALTH.snapshot(component);
-                return snapshot.lastSuccessAt() == null ? Double.NaN : snapshot.lastSuccessAt().getEpochSecond();
-            }).tag("component", name).register(registry);
-            Gauge.builder("beebot.component.observed.timestamp.seconds", () -> {
-                ComponentHealth.Snapshot snapshot = HEALTH.snapshot(component);
-                return snapshot.observedAt() == null ? Double.NaN : snapshot.observedAt().getEpochSecond();
-            }).tag("component", name).register(registry);
-        }
-    }
 }

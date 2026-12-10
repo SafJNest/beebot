@@ -4,6 +4,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -74,6 +75,16 @@ public final class JobQueue {
         lock.lock();
         try {
             return lane(priority).size();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    Map<JobPriority, Integer> depths() {
+        lock.lock();
+        try {
+            return Map.of(JobPriority.IMMEDIATE, immediate.size(),
+                JobPriority.NORMAL, normal.size(), JobPriority.BACKGROUND, background.size());
         } finally {
             lock.unlock();
         }

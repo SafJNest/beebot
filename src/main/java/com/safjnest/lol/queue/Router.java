@@ -8,7 +8,9 @@ import java.util.concurrent.CompletableFuture;
 
 import com.safjnest.lol.queue.job.Job;
 import com.safjnest.lol.queue.job.JobPriority;
+import com.safjnest.lol.queue.Registry.SchedulerKind;
 import com.safjnest.lol.queue.scheduler.AbstractScheduler;
+import com.safjnest.lol.queue.scheduler.AbstractScheduler.Load;
 import com.safjnest.lol.queue.scheduler.SyncScheduler;
 import com.safjnest.status.log.BotLogger;
 
@@ -18,6 +20,8 @@ public final class Router {
 
     private final Registry registry;
     private final Map<Class<?>, AbstractScheduler<?>> schedulers;
+
+    public record SchedulerLoad(SchedulerKind kind, Load load) {}
 
     public Router(Registry registry) {
         this.registry = Objects.requireNonNull(registry, "registry");
@@ -30,6 +34,12 @@ public final class Router {
 
     public synchronized List<AbstractScheduler<?>> schedulers() {
         return List.copyOf(schedulers.values());
+    }
+
+    public List<SchedulerLoad> operationalLoads(int routeLimit) {
+        return schedulers().stream()
+            .map(scheduler -> new SchedulerLoad(SchedulerKind.of(scheduler.getClass()), scheduler.operationalLoad(routeLimit)))
+            .toList();
     }
 
     public synchronized void register(AbstractScheduler<?> scheduler) {

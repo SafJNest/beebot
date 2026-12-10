@@ -62,6 +62,12 @@ public class OpsObservationTest {
             JsonNode catalog = JSON.readTree(send(client, port, "POST", "/ops/mcp", true,
                 "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}").body());
             assertEquals(7, catalog.path("result").path("tools").size());
+            JsonNode duplicateMethod = JSON.readTree(send(client, port, "POST", "/ops/mcp", true,
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"method\":\"ping\"}").body());
+            assertEquals(-32700, duplicateMethod.path("error").path("code").intValue());
+            String adminInit = send(client, port, "POST", "/ops/mcp", true,
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}").body();
+            assertEquals("beebot-ops", JSON.readTree(adminInit).path("result").path("serverInfo").path("name").asText());
             String mcp = send(client, port, "POST", "/ops/mcp", true,
                 "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"get_summary\"}}").body();
             JsonNode content = JSON.readTree(mcp).path("result").path("content").path(0).path("text");
@@ -70,6 +76,9 @@ public class OpsObservationTest {
             String scrape = send(client, port, "GET", "/metrics", false, "").body();
             assertFalse(scrape.contains(jobs.instanceId()));
             assertFalse(scrape.contains("private-key"));
+            assertTrue(scrape.contains("beebot_jobs_active{scheduler=\"other\",state=\"running\"} 1.0"));
+            assertFalse(scrape.lines().anyMatch(line -> (line.startsWith("beebot_workers_")
+                || line.startsWith("beebot_queue_pending{")) && line.contains(" NaN")));
             String fixtures = System.getProperty("beebot.ops.fixtureDir");
             if (fixtures != null) {
                 Files.writeString(Path.of(fixtures, "summary.json"), summary);
@@ -81,9 +90,10 @@ public class OpsObservationTest {
             jobs.released(job);
             assertEquals("COMPLETED", JSON.readTree(send(client, port, "GET", path, true, "").body())
                 .path("job").path("state").asText());
+            String completedScrape = send(client, port, "GET", "/metrics", false, "").body();
+            assertTrue(completedScrape.contains("beebot_jobs_active{scheduler=\"other\",state=\"running\"} 0.0"));
             if (fixtures != null)
-                Files.writeString(Path.of(fixtures, "scrape-completed.prom"),
-                    send(client, port, "GET", "/metrics", false, "").body());
+                Files.writeString(Path.of(fixtures, "scrape-completed.prom"), completedScrape);
         } finally {
             jobs.shutdown("test cleanup");
             Observability.close();

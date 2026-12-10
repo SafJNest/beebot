@@ -142,21 +142,28 @@ public abstract class AbstractScheduler<R> {
 
     public record QueueLoad(String route, int capacity, int occupied, Map<JobPriority, Integer> queued) {}
 
-    public List<QueueLoad> operationalLoad(int limit) {
+    public record Load(int capacity, int occupied, Map<JobPriority, Integer> queued, List<QueueLoad> queues) {}
+
+    public Load operationalLoad(int limit) {
         List<QueueLoad> result = new ArrayList<>();
+        Map<JobPriority, Integer> depths = new EnumMap<>(JobPriority.class);
+        for (JobPriority priority : JobPriority.values())
+            depths.put(priority, 0);
+        int capacity = 0;
+        int occupied = 0;
         for (Map.Entry<R, JobWorker<R>> entry : workers.entrySet()) {
             JobWorker<R> worker = entry.getValue();
-            Map<JobPriority, Integer> queued = new EnumMap<>(JobPriority.class);
-            for (JobPriority priority : JobPriority.values())
-                queued.put(priority, worker.queued(priority));
-            result.add(new QueueLoad(routeName(entry.getKey()), worker.availableForWork() ? 1 : 0,
-                worker.occupied() ? 1 : 0, Map.copyOf(queued)));
+            int available = worker.availableForWork() ? 1 : 0;
+            int busy = worker.occupied() ? 1 : 0;
+            Map<JobPriority, Integer> queued = worker.queueDepths();
+            capacity += available;
+            occupied += busy;
+            queued.forEach((priority, count) -> depths.merge(priority, count, Integer::sum));
+            if (limit > 0)
+                result.add(new QueueLoad(routeName(entry.getKey()), available, busy, queued));
         }
-        return result.stream().sorted(java.util.Comparator.comparing(QueueLoad::route)).limit(limit).toList();
-    }
-
-    public int capacity() {
-        return (int) workers.values().stream().filter(JobWorker::availableForWork).count();
+        List<QueueLoad> routes = result.stream().sorted(java.util.Comparator.comparing(QueueLoad::route)).limit(limit).toList();
+        return new Load(capacity, occupied, Map.copyOf(depths), routes);
     }
 
     public int occupied() {

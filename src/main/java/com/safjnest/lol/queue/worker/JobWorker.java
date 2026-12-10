@@ -2,6 +2,7 @@ package com.safjnest.lol.queue.worker;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -68,6 +69,10 @@ public final class JobWorker<R> {
 
     public int queued(JobPriority priority) {
         return queue.size(priority);
+    }
+
+    public Map<JobPriority, Integer> queueDepths() {
+        return queue.depths();
     }
 
     public WorkerStatus status() {

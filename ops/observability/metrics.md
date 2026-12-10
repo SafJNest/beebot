@@ -119,9 +119,10 @@ process separately at equivalent load and checks latency and throughput.
 The only scheduler label values are `compute`, `riot`, `sync` and `other`.
 All live series are aggregated by scheduler and reset to zero once no matching
 job or worker remains. PIDs, instance IDs, route identifiers, item identities and
-progress keys stay out of labels. Queue depths and worker occupancy read the
-existing scheduler state. Job gauges read in-memory Registry entries. A scrape
-can overlap job transitions.
+progress keys stay out of labels. Each scrape collects the in-memory Registry
+once and reads each worker's queue depths together. The gauges reuse those
+immutable samples for that scrape. The Registry and workers are sampled in
+sequence, so transitions between the two samples can still occur.
 
 | Series | Type and unit | Labels | Source and semantics | PromQL example | Verification |
 | --- | --- | --- | --- | --- | --- |

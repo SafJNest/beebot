@@ -24,14 +24,17 @@ public final class Job<T> {
     private static final String MISSING = "MISSING";
     private static final String FAILED = "FAILED";
 
+    public record WaitStatus(JobWait reason, long changedAt) {}
+
+    private static final WaitStatus NO_WAIT = new WaitStatus(JobWait.NONE, 0);
+
     private final Clock clock;
     private final LongConsumer parentProgress;
     private final Runnable retryObserver;
     private final AtomicLong lastProgress = new AtomicLong();
     private final Map<ProgressKey, WorkProgress> workProgress = new LinkedHashMap<>();
     private final LinkedHashMap<ProgressKey, WorkProgress> finishedProgress = new LinkedHashMap<>();
-    private volatile JobWait wait = JobWait.NONE;
-    private volatile long waitChangedAt;
+    private volatile WaitStatus wait = NO_WAIT;
     private volatile JobOutcome reportedOutcome;
     private int successfulItems;
     private int unsuccessfulItems;
@@ -123,12 +126,12 @@ public final class Job<T> {
             return;
 
         long now = clock.millis();
-        long logical = previous == null ? current : Math.max(current, previous.current());
-        boolean advanced = previous != null ? logical > previous.current() : current > 0;
-        workProgress.put(key, new WorkProgress(logical, total, previous == null ? 0 : previous.physical(),
-            previous == null ? current : previous.baseline(), previous == null ? now : previous.startedAt(),
-            previous == null || advanced ? now : previous.updatedAt(), false, phase == null && previous != null ? previous.phase() : phase));
-        if (advanced)
+        WorkProgress updated = previous == null
+            ? new WorkProgress(current, total, 0, current, now, now, false, phase)
+            : previous.update(current, total, phase, now);
+        if (updated != previous)
+            workProgress.put(key, updated);
+        if (updated.current() > (previous == null ? 0 : previous.current()))
             advancedAt(now);
     }
 
@@ -138,11 +141,8 @@ public final class Job<T> {
 
         ProgressKey key = new ProgressKey(scope, unit);
         WorkProgress progress = workProgress.get(key);
-        if (progress != null && amount > 0) {
-            workProgress.put(key, new WorkProgress(progress.current(), progress.total(),
-                progress.physical() + Math.min(amount, Long.MAX_VALUE - progress.physical()), progress.baseline(),
-                progress.startedAt(), progress.updatedAt(), false, progress.phase()));
-        }
+        if (progress != null && amount > 0)
+            workProgress.put(key, progress.addPhysical(amount));
     }
 
     public synchronized void finishWorkProgress(ProgressScope scope, ProgressUnit unit) {
@@ -151,8 +151,7 @@ public final class Job<T> {
         if (progress == null)
             return;
 
-        finishedProgress.put(key, new WorkProgress(progress.current(), progress.total(), progress.physical(),
-            progress.baseline(), progress.startedAt(), progress.updatedAt(), true, WorkPhase.COMPLETE));
+        finishedProgress.put(key, progress.complete());
         if (finishedProgress.size() > MAX_FINISHED_PROGRESS)
             finishedProgress.pollFirstEntry();
 
@@ -165,16 +164,15 @@ public final class Job<T> {
         return Collections.unmodifiableMap(snapshot);
     }
 
-    public JobWait waitReason() { return wait; }
+    public JobWait waitReason() { return wait.reason(); }
+    public WaitStatus waitStatus() { return wait; }
+
     public synchronized void waitReason(JobWait reason) {
-        if (wait != reason) {
-            wait = Objects.requireNonNull(reason);
-            waitChangedAt = clock.millis();
-        }
+        if (wait.reason() != reason)
+            wait = new WaitStatus(Objects.requireNonNull(reason), clock.millis());
     }
 
-    public long waitChangedAt() { return waitChangedAt; }
-    public void reportOutcome(JobOutcome outcome) { reportedOutcome = java.util.Objects.requireNonNull(outcome); }
+    public void reportOutcome(JobOutcome outcome) { reportedOutcome = Objects.requireNonNull(outcome); }
 
     public synchronized JobOutcome functionalOutcome() {
         if (reportedOutcome != null)

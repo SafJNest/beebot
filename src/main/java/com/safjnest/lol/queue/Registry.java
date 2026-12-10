@@ -23,11 +23,15 @@ import com.safjnest.lol.model.status.JobProgress;
 import com.safjnest.lol.model.status.JobStatus;
 import com.safjnest.lol.model.status.RunStatus;
 import com.safjnest.lol.queue.job.Job;
+import com.safjnest.lol.queue.job.Job.WaitStatus;
 import com.safjnest.lol.queue.job.JobPriority;
 import com.safjnest.lol.queue.job.JobOutcome;
 import com.safjnest.lol.queue.job.JobWait;
 import com.safjnest.lol.queue.job.ProgressKey;
 import com.safjnest.lol.queue.job.WorkProgress;
+import com.safjnest.lol.queue.scheduler.ComputeScheduler;
+import com.safjnest.lol.queue.scheduler.RiotScheduler;
+import com.safjnest.lol.queue.scheduler.SyncScheduler;
 import com.safjnest.observability.metrics.JobMetrics;
 import com.safjnest.lol.queue.job.JobState;
 
@@ -46,6 +50,46 @@ public final class Registry {
     public record Progress(ProgressKey key, WorkProgress work, Double percent, Double perSecond, Long etaSeconds) {}
 
     public record JobDetail(String instanceId, OperationalJob job, JobProgress legacyProgress, List<Progress> progress, boolean progressTruncated) {}
+
+    public enum LiveState { QUEUED, RUNNING, WAITING, SUSPECTED_STALL }
+
+    public enum SchedulerKind {
+        COMPUTE("compute"), RIOT("riot"), SYNC("sync"), OTHER("other");
+
+        private final String label;
+
+        SchedulerKind(String label) {
+            this.label = label;
+        }
+
+        public String label() {
+            return label;
+        }
+
+        public static SchedulerKind of(Class<?> type) {
+            if (type == ComputeScheduler.class)
+                return COMPUTE;
+            if (type == RiotScheduler.class)
+                return RIOT;
+            if (type == SyncScheduler.class)
+                return SYNC;
+
+            return OTHER;
+        }
+    }
+
+    public record LiveSnapshot(Map<SchedulerKind, Map<LiveState, Long>> schedulers) {
+        public long count(SchedulerKind scheduler, LiveState state) {
+            return schedulers.get(scheduler).get(state);
+        }
+
+        public Map<LiveState, Long> totals() {
+            Map<LiveState, Long> totals = emptyCounts();
+            for (Map<LiveState, Long> counts : schedulers.values())
+                counts.forEach((state, count) -> totals.merge(state, count, Long::sum));
+            return Map.copyOf(totals);
+        }
+    }
 
     private final String instanceId = UUID.randomUUID().toString();
     private final LinkedHashMap<Long, JobDetail> recent = new LinkedHashMap<>();
@@ -292,42 +336,48 @@ public final class Registry {
         this.metrics = metrics;
     }
 
-    public enum LiveState { QUEUED, RUNNING, WAITING, SUSPECTED_STALL }
-
-    public synchronized Map<LiveState, Long> activeCounts() {
-        Map<LiveState, Long> counts = new EnumMap<>(LiveState.class);
+    public synchronized LiveSnapshot liveSnapshot() {
+        SchedulerKind[] schedulers = SchedulerKind.values();
+        LiveState[] states = LiveState.values();
+        long[][] byState = new long[schedulers.length][states.length];
         long now = clock.millis();
-        for (LiveState state : LiveState.values())
-            counts.put(state, 0L);
         for (Entry<?> entry : entries.values()) {
             if (entry.followingPid != null || entry.state.terminal())
                 continue;
-            counts.merge(liveState(entry), 1L, Long::sum);
-            if (stalled(entry, now))
-                counts.merge(LiveState.SUSPECTED_STALL, 1L, Long::sum);
+
+            long[] counts = byState[SchedulerKind.of(entry.job.scheduler()).ordinal()];
+            WaitStatus wait = entry.job.waitStatus();
+            counts[liveState(entry, wait.reason()).ordinal()]++;
+            if (stalled(entry, wait, now))
+                counts[LiveState.SUSPECTED_STALL.ordinal()]++;
         }
-        return Map.copyOf(counts);
+
+        Map<SchedulerKind, Map<LiveState, Long>> byScheduler = new EnumMap<>(SchedulerKind.class);
+        for (SchedulerKind scheduler : schedulers) {
+            Map<LiveState, Long> counts = new EnumMap<>(LiveState.class);
+            for (LiveState state : states)
+                counts.put(state, byState[scheduler.ordinal()][state.ordinal()]);
+            byScheduler.put(scheduler, Map.copyOf(counts));
+        }
+        return new LiveSnapshot(Map.copyOf(byScheduler));
     }
 
-    public synchronized long liveJobs(String scheduler, LiveState state) {
-        long now = clock.millis();
-        long count = 0;
-        for (Entry<?> entry : entries.values()) {
-            if (entry.followingPid != null || entry.state.terminal()
-                    || !scheduler.equals(JobMetrics.scheduler(entry.job.scheduler())))
-                continue;
-
-            if (state == LiveState.SUSPECTED_STALL ? stalled(entry, now) : liveState(entry) == state)
-                count++;
-        }
-        return count;
+    public Map<LiveState, Long> activeCounts() {
+        return liveSnapshot().totals();
     }
 
-    private static LiveState liveState(Entry<?> entry) {
+    private static Map<LiveState, Long> emptyCounts() {
+        Map<LiveState, Long> counts = new EnumMap<>(LiveState.class);
+        for (LiveState state : LiveState.values())
+            counts.put(state, 0L);
+        return counts;
+    }
+
+    private static LiveState liveState(Entry<?> entry, JobWait wait) {
         if (entry.state == JobState.QUEUED)
             return LiveState.QUEUED;
 
-        return entry.state == JobState.WAITING_CHILDREN || entry.job.waitReason() != JobWait.NONE
+        return entry.state == JobState.WAITING_CHILDREN || wait != JobWait.NONE
             ? LiveState.WAITING : LiveState.RUNNING;
     }
 
@@ -369,7 +419,8 @@ public final class Registry {
         boolean estimate = job.state() == JobState.RUNNING && job.waitReason() == JobWait.NONE && !job.suspectedStall();
         List<Progress> details = snapshot.entrySet().stream().limit(DETAIL_LIMIT).map(item -> {
             WorkProgress work = item.getValue();
-            return new Progress(item.getKey(), work, work.percent(), work.perSecond(), estimate ? work.etaSeconds() : null);
+            Double rate = work.perSecond();
+            return new Progress(item.getKey(), work, work.percent(), rate, estimate ? work.etaSeconds(rate) : null);
         }).toList();
 
         return new JobDetail(instanceId, job, progress(entry), details, snapshot.size() > DETAIL_LIMIT);
@@ -377,24 +428,25 @@ public final class Registry {
 
     private OperationalJob operational(Entry<?> entry, long now) {
         Job<?> job = entry.job;
-        JobWait wait = entry.followingPid != null && !entry.state.terminal() ? JobWait.DEDUPLICATED : job.waitReason();
+        WaitStatus observedWait = job.waitStatus();
+        JobWait wait = entry.followingPid != null && !entry.state.terminal() ? JobWait.DEDUPLICATED : observedWait.reason();
         if (entry.state == JobState.WAITING_CHILDREN)
             wait = entry.activeChildren > 0 ? JobWait.CHILDREN : JobWait.CALLBACK;
         if (entry.state.terminal())
             wait = JobWait.NONE;
         long last = Math.max(entry.startedAt, job.lastProgressAt());
-        boolean stall = stalled(entry, now);
+        boolean stall = stalled(entry, observedWait, now);
         long end = entry.state.terminal() ? entry.completedAt : now;
-        return new OperationalJob(job.pid(), job.ppid(), entry.followingPid, JobMetrics.scheduler(job.scheduler()),
+        return new OperationalJob(job.pid(), job.ppid(), entry.followingPid, SchedulerKind.of(job.scheduler()).label(),
             job.priority(), entry.state, entry.outcome, wait, stall, job.retries(), entry.queuedAt,
             entry.startedAt == 0 ? null : entry.startedAt, entry.state.terminal() ? entry.completedAt : null,
             last, Math.max(0, end - (entry.startedAt == 0 ? entry.queuedAt : entry.startedAt)),
             entry.activeChildren, entry.pendingCallbacks);
     }
 
-    private static boolean stalled(Entry<?> entry, long now) {
-        return entry.state == JobState.RUNNING && entry.job.waitReason() == JobWait.NONE
-            && now - Math.max(Math.max(entry.startedAt, entry.job.lastProgressAt()), entry.job.waitChangedAt())
+    private static boolean stalled(Entry<?> entry, WaitStatus wait, long now) {
+        return entry.state == JobState.RUNNING && wait.reason() == JobWait.NONE
+            && now - Math.max(Math.max(entry.startedAt, entry.job.lastProgressAt()), wait.changedAt())
                 >= STALL_AFTER_MILLIS;
     }
 

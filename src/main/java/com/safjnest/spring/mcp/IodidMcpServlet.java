@@ -3,6 +3,8 @@ package com.safjnest.spring.mcp;
 import static com.safjnest.spring.mcp.IodidMcpResponse.fields;
 import static com.safjnest.spring.mcp.IodidMcpResponse.problem;
 import static com.safjnest.spring.mcp.IodidMcpResponse.toolFailure;
+import static com.safjnest.spring.mcp.McpProtocol.JSON;
+import static com.safjnest.spring.mcp.McpProtocol.LEGACY_VERSION;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -20,15 +22,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 
-import com.fasterxml.jackson.core.JsonFactory;
-import com.fasterxml.jackson.core.StreamReadConstraints;
-import com.fasterxml.jackson.core.StreamReadFeature;
-import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.json.JsonMapper;
-import com.fasterxml.jackson.databind.node.NullNode;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -49,7 +43,6 @@ public final class IodidMcpServlet extends HttpServlet {
     private static final int MAX_REQUEST_BYTES = 16 * 1024;
     private static final int MAX_DATA_BYTES = 128 * 1024;
     private static final int REQUESTS_PER_BURST = 12;
-    private static final String LEGACY_VERSION = "2025-11-25";
     private static final String MODERN_VERSION = "2026-07-28";
     private static final List<String> LEGACY_VERSIONS = List.of(LEGACY_VERSION, "2025-06-18", "2025-03-26");
     private static final List<String> VERSIONS = List.of(MODERN_VERSION, LEGACY_VERSION, "2025-06-18", "2025-03-26");
@@ -65,13 +58,6 @@ public final class IodidMcpServlet extends HttpServlet {
         + "and tool-specific filters for analytics. Rates in analytics metrics are fractions unless marked otherwise. "
         + "Review sample sizes, timestamps and issues before interpreting comparisons.";
     private static final Logger log = LoggerFactory.getLogger(IodidMcpServlet.class);
-
-    static final ObjectMapper JSON = JsonMapper.builder(JsonFactory.builder()
-        .streamReadConstraints(StreamReadConstraints.builder().maxNestingDepth(16).maxStringLength(4096).build())
-        .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build())
-        .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
-        .addModule(new JavaTimeModule())
-        .build();
 
     private final IodidMcpTools tools;
     private final ThreadPoolExecutor workers;
@@ -163,7 +149,7 @@ public final class IodidMcpServlet extends HttpServlet {
 
         JsonNode message;
         try {
-            message = JSON.readTree(body);
+            message = McpProtocol.parse(body);
         } catch (IOException malformed) {
             error(observation, response, 400, null, -32700, "Parse error", null);
             return;
@@ -177,16 +163,16 @@ public final class IodidMcpServlet extends HttpServlet {
 
     private void handle(HttpServletRequest request, HttpServletResponse response, JsonNode message,
             RequestObservation observation) throws IOException {
-        JsonNode id = message.get("id");
-        JsonNode params = message.path("params");
-        String method = message.path("method").textValue();
-        if (!message.isObject() || !"2.0".equals(message.path("jsonrpc").textValue()) || method == null || method.isEmpty()
-                || (id != null && !id.isIntegralNumber() && !id.isTextual())
-                || (!params.isMissingNode() && !params.isObject())) {
+        McpProtocol.Request rpc = McpProtocol.request(message);
+        if (rpc == null || rpc.method().isEmpty() || !rpc.validId()
+                || (!rpc.params().isMissingNode() && !rpc.params().isObject())) {
             error(observation, response, 400, null, -32600, "Invalid JSON-RPC request", null);
             return;
         }
 
+        JsonNode id = rpc.id();
+        JsonNode params = rpc.params();
+        String method = rpc.method();
         String version = request.getHeader("MCP-Protocol-Version");
         if (observation != null)
             observation.mcp(RPC_METHODS.contains(method) ? method : "other", metricVersion(version));
@@ -226,7 +212,7 @@ public final class IodidMcpServlet extends HttpServlet {
                 String selected = LEGACY_VERSIONS.contains(requested) ? requested : LEGACY_VERSION;
                 if (observation != null)
                     observation.mcp(method, selected);
-                result = fields("protocolVersion", selected, "serverInfo", SERVER, "capabilities", CAPABILITIES, "instructions", INSTRUCTIONS);
+                result = McpProtocol.initialize(selected, SERVER, CAPABILITIES, INSTRUCTIONS);
             }
             case "server/discover" -> result = fields("supportedVersions", VERSIONS, "capabilities", CAPABILITIES, "instructions", INSTRUCTIONS);
             case "ping" -> result = fields();
@@ -247,7 +233,7 @@ public final class IodidMcpServlet extends HttpServlet {
         }
         if (modern)
             result.put("_meta", Map.of(META_PREFIX + "serverInfo", SERVER));
-        write(response, response.getStatus(), Map.of("jsonrpc", "2.0", "id", id, "result", result));
+        write(response, response.getStatus(), McpProtocol.result(id, result));
     }
 
     private static boolean validateModern(HttpServletRequest request, HttpServletResponse response, JsonNode id,
@@ -337,8 +323,7 @@ public final class IodidMcpServlet extends HttpServlet {
         }
         log.info("Iodid MCP tool={} outcome={} durationMs={}", tool.name(), outcome,
             TimeUnit.NANOSECONDS.toMillis(elapsed));
-        return fields("content", List.of(Map.of("type", "text", "text", new String(json, StandardCharsets.UTF_8))),
-            "structuredContent", data, "isError", failed);
+        return McpProtocol.toolResult(new String(json, StandardCharsets.UTF_8), data, failed);
     }
 
     private synchronized boolean takeRequest() {
@@ -400,8 +385,7 @@ public final class IodidMcpServlet extends HttpServlet {
             int code, String message, Map<String, Object> data) throws IOException {
         if (observation != null)
             observation.mcpOutcome(status == 429 ? McpOutcome.RATE_LIMITED : McpOutcome.RPC_ERROR);
-        write(response, status, Map.of("jsonrpc", "2.0", "id", id == null ? NullNode.getInstance() : id,
-            "error", fields("code", code, "message", message, "data", data)));
+        write(response, status, McpProtocol.error(id, code, message, data));
     }
 
     private static void write(HttpServletResponse response, int status, Map<String, Object> value) throws IOException {

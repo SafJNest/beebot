@@ -176,6 +176,35 @@ public class RegistryObservationTest {
     }
 
     @Test
+    public void reusesOneSchedulerSnapshotPerScrapeAndRefreshesItForTheNextScrape() {
+        MutableClock clock = new MutableClock();
+        Registry jobs = new Registry(clock);
+        Job<Void> job = jobs.create(Fixture.class, "one", "metrics", "private", JobPriority.NORMAL, ignored -> null);
+        PrometheusMeterRegistry registry = new PrometheusMeterRegistry(PrometheusConfig.DEFAULT);
+        try {
+            JobMetrics metrics = new JobMetrics(registry, jobs, new Router(jobs));
+            jobs.started(job);
+
+            clock.reads.set(0);
+            String running = metrics.scrape(() -> {
+                job.waitReason(JobWait.RATE_LIMIT);
+                return registry.scrape();
+            });
+            assertEquals(2, clock.reads.get()); // One collection and one wait transition.
+            assertTrue(running.contains("beebot_jobs_active{scheduler=\"other\",state=\"running\"} 1.0"));
+            assertTrue(running.contains("beebot_jobs_active{scheduler=\"other\",state=\"waiting\"} 0.0"));
+
+            clock.reads.set(0);
+            String waiting = metrics.scrape(registry::scrape);
+            assertEquals(1, clock.reads.get());
+            assertTrue(waiting.contains("beebot_jobs_active{scheduler=\"other\",state=\"running\"} 0.0"));
+            assertTrue(waiting.contains("beebot_jobs_active{scheduler=\"other\",state=\"waiting\"} 1.0"));
+        } finally {
+            registry.close();
+        }
+    }
+
+    @Test
     public void keepsScopedSnapshotsMonotoneAndBoundsCompletedScopes() throws Exception {
         MutableClock clock = new MutableClock();
         Registry jobs = new Registry(clock);
@@ -193,8 +222,10 @@ public class RegistryObservationTest {
             workers.submit(() -> job.setWorkProgress(ProgressScope.GLOBAL, ProgressUnit.GAMES, 30, null)).get();
         }
         job.addPhysicalWork(euw, ProgressUnit.GAMES, 20);
+        WorkProgress beforeRetry = job.workProgress().get(new ProgressKey(euw, ProgressUnit.GAMES));
         job.setWorkProgress(euw, ProgressUnit.GAMES, 3, 100L);
         WorkProgress work = job.workProgress().get(new ProgressKey(euw, ProgressUnit.GAMES));
+        assertSame(beforeRetry, work);
         assertEquals(10, work.current());
         assertEquals(20, work.physical());
         assertEquals(WorkPhase.FETCHING, work.phase());
@@ -267,8 +298,12 @@ public class RegistryObservationTest {
 
     private static final class MutableClock extends Clock {
         private final AtomicLong now = new AtomicLong(100_000);
+        private final AtomicInteger reads = new AtomicInteger();
         @Override public ZoneId getZone() { return ZoneOffset.UTC; }
         @Override public Clock withZone(ZoneId zone) { return this; }
-        @Override public Instant instant() { return Instant.ofEpochMilli(now.get()); }
+        @Override public Instant instant() {
+            reads.incrementAndGet();
+            return Instant.ofEpochMilli(now.get());
+        }
     }
 }
