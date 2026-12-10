@@ -2,6 +2,8 @@ package com.safjnest.lol.queue.scheduler;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.EnumMap;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
@@ -138,6 +140,40 @@ public abstract class AbstractScheduler<R> {
         for (JobWorker<R> worker : stoppedWorkers) worker.awaitStopped();
     }
 
+    public record QueueLoad(String route, int capacity, int occupied, Map<JobPriority, Integer> queued) {}
+
+    public record Load(int capacity, int occupied, Map<JobPriority, Integer> queued, List<QueueLoad> queues) {}
+
+    public Load operationalLoad(int limit) {
+        List<QueueLoad> result = new ArrayList<>();
+        Map<JobPriority, Integer> depths = new EnumMap<>(JobPriority.class);
+        for (JobPriority priority : JobPriority.values())
+            depths.put(priority, 0);
+        int capacity = 0;
+        int occupied = 0;
+        for (Map.Entry<R, JobWorker<R>> entry : workers.entrySet()) {
+            JobWorker<R> worker = entry.getValue();
+            int available = worker.availableForWork() ? 1 : 0;
+            int busy = worker.occupied() ? 1 : 0;
+            Map<JobPriority, Integer> queued = worker.queueDepths();
+            capacity += available;
+            occupied += busy;
+            queued.forEach((priority, count) -> depths.merge(priority, count, Integer::sum));
+            if (limit > 0)
+                result.add(new QueueLoad(routeName(entry.getKey()), available, busy, queued));
+        }
+        List<QueueLoad> routes = result.stream().sorted(java.util.Comparator.comparing(QueueLoad::route)).limit(limit).toList();
+        return new Load(capacity, occupied, Map.copyOf(depths), routes);
+    }
+
+    public int occupied() {
+        return (int) workers.values().stream().filter(JobWorker::occupied).count();
+    }
+
+    public int queued(JobPriority priority) {
+        return workers.values().stream().mapToInt(worker -> worker.queued(priority)).sum();
+    }
+
     public final SchedulerStatus snapshot() {
         synchronized (lifecycleLock) {
             List<QueueStatus> statuses = new ArrayList<>();
@@ -156,7 +192,8 @@ public abstract class AbstractScheduler<R> {
 
     public final Throwable execute(Job<?> job, R queueRoute, int worker) {
         try {
-            registry.started(job);
+            if (!registry.started(job))
+                return null;
             onStarted(job);
             registry.execute(job);
             onBodyCompleted(job);

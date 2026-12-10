@@ -6,6 +6,11 @@ runtime:
   host: production
   # Select a profile from the bot section below.
   bot: beebot
+  # Set a free port, for example 9464, to enable GET /metrics on 127.0.0.1.
+  observability:
+    metricsPort: 0
+    # Optional dedicated credential for the loopback /ops/ routes and /ops/mcp.
+    # opsBearerToken: "credential:beebot-ops-token"
   # When omitted, runs at 23:00 JVM time outside testing.
   championRefresh:
     time: "23:00"

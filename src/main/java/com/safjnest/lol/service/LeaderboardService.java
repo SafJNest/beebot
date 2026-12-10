@@ -78,7 +78,7 @@ public class LeaderboardService {
         String key = RedisKey.LEADERBOARD_PAGE.of(
             rankKey, selectedQueue.name(), selectedRegion, roleKey, otpKey, page, limit
         );
-        LeaderboardPage cached = RedisClient.get(key, LeaderboardPage.class);
+        LeaderboardPage cached = RedisClient.get(RedisKey.LEADERBOARD_PAGE, key, LeaderboardPage.class);
         if (cached != null) return ApiResult.ready(resolvePageRankings(cached));
 
         StoredPage stored = readPage(rank, selectedQueue, selectedRegion, role, otpChampionId, page, limit, true);

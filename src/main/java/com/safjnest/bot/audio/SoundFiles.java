@@ -31,6 +31,9 @@ import com.safjnest.database.sql.database.BotDB;
 import com.safjnest.exception.Exception;
 import com.safjnest.exception.Exception.Type;
 import com.safjnest.sound.model.Sound;
+import com.safjnest.observability.Observability;
+
+import java.util.concurrent.TimeUnit;
 import com.safjnest.sound.model.Tag;
 import com.safjnest.utils.ValidationUtils;
 import com.sedmelluq.discord.lavaplayer.container.MediaContainerDetection;
@@ -118,9 +121,15 @@ public final class SoundFiles {
             if (isReady(target))
                 return target;
 
-            publish(target, partial -> download.write(audioKey(id, extension), partial));
-
-            return target;
+            long started = System.nanoTime();
+            String outcome = "error";
+            try {
+                publish(target, partial -> download.write(audioKey(id, extension), partial));
+                outcome = "completed";
+                return target;
+            } finally {
+                recordTransfer("download", outcome, started);
+            }
         }
     }
 
@@ -279,9 +288,15 @@ public final class SoundFiles {
         if (storage.isEnabled()) {
             String contentType = extension.equalsIgnoreCase("mp3") ? "audio/mpeg" : "audio/ogg";
             String key = audioKey(sound.getId(), extension);
-            storage.upload(requireBucket(), key, source, contentType, metadata(sound));
-
-            return key;
+            long started = System.nanoTime();
+            String outcome = "error";
+            try {
+                storage.upload(requireBucket(), key, source, contentType, metadata(sound));
+                outcome = "completed";
+                return key;
+            } finally {
+                recordTransfer("upload", outcome, started);
+            }
         }
 
         try {
@@ -291,6 +306,11 @@ public final class SoundFiles {
         }
 
         return null;
+    }
+
+    private static void recordTransfer(String operation, String outcome, long started) {
+        Observability.registry().timer("beebot.audio.transfer.duration", "operation", operation, "outcome", outcome)
+            .record(System.nanoTime() - started, TimeUnit.NANOSECONDS);
     }
 
     static Map<String, String> metadata(Sound sound) {

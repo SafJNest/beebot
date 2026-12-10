@@ -6,6 +6,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.server.ResponseStatusException;
 
 import com.safjnest.lol.model.ApiResult;
+import com.safjnest.observability.metrics.RequestObservation;
+import com.safjnest.observability.metrics.RequestObservation.Outcome;
 import com.safjnest.spring.exception.ApiErrors.LolApiError;
 
 public final class LolApiResponses {
@@ -18,6 +20,12 @@ public final class LolApiResponses {
             String pendingMessage,
             String notFoundMessage
     ) {
+        RequestObservation.recordOutcome(switch (result.status()) {
+            case READY -> Outcome.READY;
+            case PARTIAL -> Outcome.PARTIAL;
+            case PENDING -> Outcome.PENDING;
+            case NOT_FOUND -> Outcome.NOT_FOUND;
+        });
         return switch (result.status()) {
             case READY, PARTIAL -> {
                 ResponseEntity.BodyBuilder response = ResponseEntity.ok();

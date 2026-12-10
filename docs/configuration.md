@@ -5,6 +5,123 @@ integrations. It loads one YAML configuration at startup with Jackson. The file
 contains `runtime`, `api`, `bot` and `services`. Each integration keeps its
 settings type under `com.safjnest.config`.
 
+## Metrics listener
+
+Set a free port in `beebot.yml` to enable the BeeBot exporter. The listener binds to `127.0.0.1` and is separate from the public API.
+
+```yaml
+runtime:
+  observability:
+    metricsPort: 9464
+```
+
+Run `curl --fail http://127.0.0.1:9464/metrics` from the BeeBot host. For a Prometheus process in the same network namespace, add this scrape job.
+
+```yaml
+scrape_configs:
+  - job_name: beebot
+    scrape_interval: 10s
+    scrape_timeout: 2s
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["127.0.0.1:9464"]
+```
+
+To roll back exposure, set `metricsPort: 0` or remove the block, then restart BeeBot and remove the scrape target. A bind error logs a startup warning and BeeBot continues without the exporter. Deploy metadata is read from the build artifact. See the [metrics contract](../ops/observability/metrics.md) for series, coverage and annotation queries.
+
+### Scheduler operations
+
+Set a dedicated operator credential on the existing loopback listener.
+
+```yaml
+runtime:
+  observability:
+    metricsPort: 9464
+    opsBearerToken: "credential:beebot-ops-token"
+```
+
+All `/ops/` requests require `Authorization: Bearer <operator token>`. The token
+is distinct from the LoL API token. With the operator credential absent, these
+routes deny access and the Prometheus scrape remains available on loopback.
+Remove the operator credential and restart BeeBot to disable access. Keep the
+listener within the existing private management path.
+
+| Route | Response |
+| --- | --- |
+| `GET /ops/summary` | Process instance ID, job and worker counts, queue depths and up to eight started jobs, with root jobs first. |
+| `GET /ops/jobs` | Up to 40 active entries, including deduplicated submissions with their source PID when present. |
+| `GET /ops/jobs/{pid}?instanceId={instanceId}` | Job name, phase and up to 48 progress rows. Patch and scope are available when the domain supplies them. A missing or mismatched instance ID returns 404. |
+| `GET /ops/scheduler` | Worker capacity, occupancy and queue depth by priority. Each registered scheduler returns up to 64 queues. |
+| `GET /ops/health` | Returns `{"state":"UNKNOWN"}` while component availability is sourced externally. |
+| `GET /ops/freshness` | UNKNOWN until publication observations are wired. |
+| `GET /ops/errors` | Up to 40 sanitized terminal job outcomes from bounded in-memory history. |
+
+With the exporter and operator credential enabled, BeeBot retains the most
+recent 128 completed execution details in memory. Restarting changes the
+instance ID and clears the history. Operations use a separate bounded executor
+on the loopback listener. Send requests without a body. The administrative MCP
+transport is deferred. The public Iodid MCP is served on its original transport.
+
+### Canary verification on the VPS
+
+Use a planned existing-instance replacement to validate in production. Stop the previous BeeBot instance and confirm its process has exited before starting the candidate with the same service configuration. Confirm there is one scheduler and one production worker set. A parallel process is appropriate only in an isolated environment with scheduler and external production writes disabled and separate data and credentials.
+
+On the VPS verify the single loopback target, close/reopen and port rollback, JVM and MariaDB pool signals, HTTP/MCP samples and cardinality. Compare windows at equivalent request mix, concurrency and offered load with instrumentation enabled and disabled. Measure BeeBot process CPU independently of the load generator, request latency (P50/P95/P99) and completed throughput. Record heap after GC, scrape duration and size, disk and active series. The local HTTP p95 median increased 63.2% (1.406 ms). The production latency budget remains open until the canary. Check origin headers through the configured edge with authorized read-only requests. Use Prometheus `up` for scrape availability and Blackbox probes for HTTP. No BeeBot scrape initiates a database query or a probe.
+
+The H2 checkout benchmark predates this simplification. Validate native
+Hikari metrics with a real MariaDB pool. MariaDB, MongoDB and Redis server
+metrics come from their respective exporters. Trace supported JDBC calls through OpenTelemetry
+Agent. The local verification uses H2, while MariaDB remains a canary check. For HTTP authentication, use status
+401/403. Read network traffic from Apache, Cloudflare and infrastructure exporters.
+
+### Legacy status
+
+`GET /api/status` returns `status`, `league`, `dispatchers`, and `jobs`.
+Migrate old panels that read `process`, `system`, `redis`, or `mongo` to Grafana.
+The Discord tracker status command uses the retained `jobs` field. The cache
+and server exporters remain independent of this route.
+
+### OpenTelemetry, access logs and Grafana
+
+Use the verified Java Agent version 2.34.0 and
+[`agent.properties`](../ops/observability/otel/agent.properties) as the starting configuration.
+
+```sh
+java -javaagent:/path/opentelemetry-javaagent-2.34.0.jar \
+  -Dotel.javaagent.configuration-file=/path/agent.properties \
+  -jar /path/beebot.jar
+```
+
+The example sends OTLP traces via HTTP/protobuf to a private receiver on
+`127.0.0.1:4318`. Use a collector to sanitize telemetry before storing it in
+Tempo. Review samples from all enabled integrations, including exceptions.
+At minimum keep only approved span attributes such as `http.route`,
+`http.request.method`, `http.response.status_code`, `db.system`,
+`db.operation`, and controlled database/collection names. Drop URL paths,
+queries, statements, headers and exception messages from exported records.
+Review span names and resource/event attributes too. Keep this receiver
+private and verify these rules before directing real traffic through it.
+
+The effective logging config is `rsc/logback.xml`. Access rows are written to
+`beebot-http.log` in the process working directory, with five 10 MB archives
+and a 1,024-event nonblocking queue. Count dropped rows during the canary by
+comparing output with completed origin requests. Logback can discard records
+under pressure. The log works without an exporter or agent. Trace IDs appear
+when OpenTelemetry provides one, including IDs for traces excluded by sampling.
+`firstJobPid` identifies the first Registry submission observed during the
+request. Some 202 endpoints launch multiple steps or use other executors.
+Use the process instance ID with job PIDs on the private operational endpoints.
+
+Import the [BeeBot origin dashboard](../ops/observability/grafana/beebot-origin.json)
+and select the existing Prometheus datasource. Keep edge traffic in the
+Cloudflare panels. If logs are sent to Loki, use a low-cardinality stream label
+such as `service_name=beebot`. In Loki's derived fields select a Tempo internal
+link and extract one capture from `traceId="?([a-f0-9]{32})"?`. In Tempo
+configure Trace to logs with the Loki datasource and match the trace ID against
+the same BeeBot log streams. A link for a trace excluded by sampling has no
+matching Tempo record. Validate links from an actual saved trace during the
+canary. [Grafana configuration reference](https://grafana.com/docs/grafana/latest/datasources/tempo/configure-tempo-data-source/configure-trace-to-logs/)
+
 ## Choose the instance configuration
 
 Copy [the example YAML](../beebot.example.yml) to `beebot.yml` in the project

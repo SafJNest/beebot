@@ -3,6 +3,7 @@ package com.safjnest.database.redis;
 import com.safjnest.App;
 
 import java.time.Duration;
+import java.util.Locale;
 
 public enum RedisKey {
 
@@ -67,6 +68,7 @@ public enum RedisKey {
 
     private final String pattern;
     private final Duration ttl;
+    private final String metricLabel = name().toLowerCase(Locale.ROOT);
 
     RedisKey(String pattern, Duration ttl) {
         this.pattern = pattern;
@@ -79,6 +81,10 @@ public enum RedisKey {
 
     public String of(Object... args) {
         return String.format(prefix() + ":" + pattern, args);
+    }
+
+    public String metricLabel() {
+        return metricLabel;
     }
 
     public int ttlSeconds() {

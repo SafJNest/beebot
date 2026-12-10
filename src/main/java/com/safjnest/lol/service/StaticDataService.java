@@ -16,6 +16,7 @@ import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.safjnest.database.redis.RedisClient;
 import com.safjnest.database.redis.RedisKey;
+import com.safjnest.observability.metrics.CacheMetrics.Lookup;
 import com.safjnest.lol.LeagueHandler;
 import com.safjnest.lol.model.rune.PageRunes;
 import com.safjnest.lol.model.rune.Rune;
@@ -66,13 +67,12 @@ public final class StaticDataService {
     }
 
     public static List<String> getVersions() {
-        String key = RedisKey.DDRAGON_VERSIONS.of(VERSIONS_KEY);
-        List<String> versions = RedisClient.get(key, VERSIONS_TYPE);
+        List<String> versions = RedisClient.get(RedisKey.DDRAGON_VERSIONS, VERSIONS_TYPE, VERSIONS_KEY);
         if (versions != null && !versions.isEmpty())
             return versions;
 
         synchronized (StaticDataService.class) {
-            versions = RedisClient.get(key, VERSIONS_TYPE);
+            versions = RedisClient.get(RedisKey.DDRAGON_VERSIONS, VERSIONS_TYPE, VERSIONS_KEY);
             if (versions != null && !versions.isEmpty())
                 return versions;
 
@@ -151,9 +151,13 @@ public final class StaticDataService {
 
     public static JSONArray getRunePages(String version) {
         return RUNES.get(version, release -> {
-            JSONArray cached = parseRunePages(RedisClient.get(RedisKey.DDRAGON_RUNES.of(release)));
-            if (cached != null)
-                return cached;
+            String stored = RedisClient.getForValidation(RedisKey.DDRAGON_RUNES, release);
+            if (stored != null) {
+                JSONArray cached = parseRunePages(stored);
+                RedisClient.recordLookup(RedisKey.DDRAGON_RUNES, cached == null ? Lookup.INVALID : Lookup.HIT);
+                if (cached != null)
+                    return cached;
+            }
 
             String json = readUrl(RUNES_URL.formatted(release));
             JSONArray pages = parseRunePages(json);
@@ -211,7 +215,7 @@ public final class StaticDataService {
 
     private static <T> Map<Integer, T> get(RedisKey key, String version, TypeReference<Map<Integer, T>> type,
             Supplier<Map<Integer, T>> loader) {
-        Map<Integer, T> cached = RedisClient.get(key.of(version), type);
+        Map<Integer, T> cached = RedisClient.get(key, type, version);
         if (cached != null && !cached.isEmpty())
             return Map.copyOf(cached);
 

@@ -21,10 +21,6 @@ public final class LeagueMetricsStore {
 
     private LeagueMetricsStore() {}
 
-    public static void seed() {
-        refresh();
-    }
-
     public static void refresh() {
         refreshLong(RedisKey.STATUS_GAMES_ANALYZED, GAMES_ANALYZED, MongoDB::estimatedMatchCount);
         refreshLong(RedisKey.STATUS_TOTAL_SUMMONERS, TOTAL_SUMMONERS, MongoDB::estimatedSummonerCount);

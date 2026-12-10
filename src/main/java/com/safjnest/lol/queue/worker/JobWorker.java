@@ -2,6 +2,7 @@ package com.safjnest.lol.queue.worker;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -9,6 +10,7 @@ import java.util.concurrent.TimeUnit;
 import com.safjnest.lol.model.status.JobStatus;
 import com.safjnest.lol.model.status.WorkerStatus;
 import com.safjnest.lol.queue.job.Job;
+import com.safjnest.lol.queue.job.JobPriority;
 import com.safjnest.lol.queue.scheduler.AbstractScheduler;
 
 public final class JobWorker<R> {
@@ -56,20 +58,38 @@ public final class JobWorker<R> {
         return queue.size() + (currentJob == null ? 0 : 1);
     }
 
+    public boolean occupied() {
+        return currentJob != null;
+    }
+
+    public boolean availableForWork() {
+        ExecutorService current = executor;
+        return current != null && !current.isShutdown();
+    }
+
+    public int queued(JobPriority priority) {
+        return queue.size(priority);
+    }
+
+    public Map<JobPriority, Integer> queueDepths() {
+        return queue.depths();
+    }
+
     public WorkerStatus status() {
         int queuedCount = queue.size();
         List<JobStatus> queued = new ArrayList<>(Math.min(queuedCount, MAX_STATUS_QUEUED_TASKS));
         for (Job<?> job : queue.snapshot(MAX_STATUS_QUEUED_TASKS)) queued.add(dispatcher.status(job));
         ExecutorService current = executor;
-        WorkerState state = currentJob != null
+        Job<?> active = currentJob;
+        WorkerState state = active != null
             ? WorkerState.RUNNING
             : (current != null && !current.isShutdown() ? WorkerState.IDLE : WorkerState.STOPPED);
         return new WorkerStatus(
             id,
             state,
-            currentJob == null ? null : dispatcher.status(currentJob),
+            active == null ? null : dispatcher.status(active),
             queuedCount,
-            queuedCount + (currentJob == null ? 0 : 1),
+            queuedCount + (active == null ? 0 : 1),
             List.copyOf(queued)
         );
     }

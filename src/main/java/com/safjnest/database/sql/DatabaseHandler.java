@@ -6,6 +6,8 @@ import java.sql.Statement;
 
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
+import com.zaxxer.hikari.metrics.micrometer.MicrometerMetricsTrackerFactory;
+import com.safjnest.observability.Observability;
 import com.safjnest.config.DatabaseSettings;
 import com.safjnest.config.Settings;
 
@@ -42,6 +44,9 @@ public class DatabaseHandler {
         config.setConnectionTimeout(10000);
         config.setMaxLifetime(1800000);
 
+        if (Observability.enabled()) {
+            config.setMetricsTrackerFactory(new MicrometerMetricsTrackerFactory(Observability.registry()));
+        }
         dataSource = new HikariDataSource(config);
     }
 

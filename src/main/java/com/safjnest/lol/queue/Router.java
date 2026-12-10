@@ -2,14 +2,18 @@ package com.safjnest.lol.queue;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 
 import com.safjnest.lol.queue.job.Job;
 import com.safjnest.lol.queue.job.JobPriority;
+import com.safjnest.lol.queue.Registry.SchedulerKind;
 import com.safjnest.lol.queue.scheduler.AbstractScheduler;
+import com.safjnest.lol.queue.scheduler.AbstractScheduler.Load;
 import com.safjnest.lol.queue.scheduler.SyncScheduler;
 import com.safjnest.status.log.BotLogger;
+import com.safjnest.observability.metrics.RequestObservation;
 
 public final class Router {
 
@@ -18,6 +22,8 @@ public final class Router {
     private final Registry registry;
     private final Map<Class<?>, AbstractScheduler<?>> schedulers;
 
+    public record SchedulerLoad(SchedulerKind kind, Load load) {}
+
     public Router(Registry registry) {
         this.registry = Objects.requireNonNull(registry, "registry");
         schedulers = new HashMap<>();
@@ -25,6 +31,16 @@ public final class Router {
 
     public static Router global() {
         return GLOBAL;
+    }
+
+    public synchronized List<AbstractScheduler<?>> schedulers() {
+        return List.copyOf(schedulers.values());
+    }
+
+    public List<SchedulerLoad> operationalLoads(int routeLimit) {
+        return schedulers().stream()
+            .map(scheduler -> new SchedulerLoad(SchedulerKind.of(scheduler.getClass()), scheduler.operationalLoad(routeLimit)))
+            .toList();
     }
 
     public synchronized void register(AbstractScheduler<?> scheduler) {
@@ -72,6 +88,7 @@ public final class Router {
             }
             registry.released(job);
         }
+        RequestObservation.recordJob(pid);
         return new Submission<>(pid, future);
     }
 

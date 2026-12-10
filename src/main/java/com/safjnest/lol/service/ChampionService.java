@@ -26,12 +26,16 @@ import com.mongodb.MongoException;
 import com.safjnest.config.Settings;
 import com.safjnest.exception.Exception;
 import com.safjnest.lol.queue.scheduler.ComputeScheduler.ChampionWork;
+import com.safjnest.lol.queue.job.ProgressScope;
+import com.safjnest.lol.queue.job.ProgressUnit;
+import com.safjnest.lol.queue.job.WorkPhase;
 
 import com.safjnest.database.nosql.AnalyticsRefresh;
 import com.safjnest.database.nosql.MongoAnalytics;
 import com.safjnest.database.nosql.MongoDB;
 import com.safjnest.database.redis.RedisClient;
 import com.safjnest.database.redis.RedisKey;
+import com.safjnest.observability.metrics.CacheMetrics.Lookup;
 import com.safjnest.lol.arena.ArenaItemCatalog;
 import com.safjnest.lol.model.ApiResult;
 import com.safjnest.lol.model.Build;
@@ -114,6 +118,10 @@ public class ChampionService {
             .setRank(filter.rank()).setRankBehavior(filter.rankBehavior()).setRegion(filter.region());
     }
 
+    public static int championDeltaPageSize() {
+        return ChampionBuildRefresh.DELTA_PAGE_SIZE;
+    }
+
     public boolean refreshArena(Filter filter, ArenaItemCatalog catalog, Job<?> job) {
         Filter snapshot = arenaFilterSnapshot(filter);
         Objects.requireNonNull(job, "Arena job required");
@@ -149,6 +157,7 @@ public class ChampionService {
         MongoDB.ChampionPublication publication = publication(filter);
         Availability availability = availability(publication);
         if (availability.missing()) {
+            RedisClient.recordLookup(RedisKey.CHAMPION_PAGE, Lookup.BYPASS);
             return pending(filter, availability);
         }
 
@@ -163,11 +172,17 @@ public class ChampionService {
         }
 
         String key = RedisKey.CHAMPION_PAGE.of(filter.champion(), filter.pageKey());
-        CachedPage cached = RedisClient.get(key, CachedPage.class);
         boolean arena = filter.queue() == GameQueueType.CHERRY;
+        CachedPage cached = RedisClient.getForValidation(RedisKey.CHAMPION_PAGE, key, CachedPage.class);
         ChampionView rawPage;
-        if (cached != null && availability.equals(cached.availability()) && cached.page() != null
-                && cached.page().stats() != null && (arena ? cached.page().build() != null : cached.page().builds() != null)) {
+        boolean usable = cached != null && cached.page() != null && cached.page().stats() != null
+            && (arena ? cached.page().build() != null : cached.page().builds() != null);
+        boolean fresh = usable && availability.equals(cached.availability());
+        if (cached != null) {
+            Lookup outcome = !usable ? Lookup.INVALID : fresh ? Lookup.HIT : Lookup.STALE;
+            RedisClient.recordLookup(RedisKey.CHAMPION_PAGE, outcome);
+        }
+        if (fresh) {
             rawPage = cached.page();
         } else {
             ChampionData data = readData(filter, publication);
@@ -292,7 +307,7 @@ public class ChampionService {
         String key = tierListKey(base);
         ChampionTierList cached;
         try {
-            cached = RedisClient.get(key, ChampionTierList.class);
+            cached = RedisClient.get(RedisKey.CHAMPION_TIER_LIST, key, ChampionTierList.class);
         } catch (RuntimeException exception) {
             CacheInvalidationService.clearRedis(
                 RedisKey.CHAMPION_TIER_LIST, tierFilter(base, null).genericKey());
@@ -301,6 +316,7 @@ public class ChampionService {
         if (cached != null) return ApiResult.ready(cached, cached.metadata());
 
         ChampionStatsScope baseScope = ChampionStatsScope.from(base);
+        RedisClient.recordMongoFallback(RedisKey.CHAMPION_TIER_LIST);
         MongoAnalytics.TierPublication publication = MongoAnalytics.findChampionTierPublication(baseScope, true);
         long lastUpdate = publication == null ? 0 : publication.manifest().updatedAt();
         boolean refresh = publication == null || (currentPatch && isStale(lastUpdate));
@@ -451,6 +467,7 @@ public class ChampionService {
             job.trackItem(ComputeScheduler.championStatsMatrixKey(patch, queue));
         LOG.info("[refresh build]: starting patch=" + patch);
         int queueIndex = 0;
+        job.setWorkProgress(ProgressScope.GLOBAL, ProgressUnit.QUEUES, 0, (long) queues.size(), WorkPhase.COMPUTING);
         for (GameQueueType queue : queues) {
             String key = ComputeScheduler.championStatsMatrixKey(patch, queue);
             job.currentItem(key);
@@ -463,7 +480,9 @@ public class ChampionService {
             AnalyticsRefresh.Run run = discovery.run();
             if (complete && !Objects.equals(run.previous(), run.through()))
                 MongoAnalytics.saveChampionBuildDiscovery(discovery.scope(), run);
+            job.setWorkProgress(ProgressScope.GLOBAL, ProgressUnit.QUEUES, queueIndex, (long) queues.size());
         }
+        job.finishWorkProgress(ProgressScope.GLOBAL, ProgressUnit.QUEUES);
         LOG.info("[refresh build]: finished patch=" + patch);
     }
 
@@ -521,6 +540,8 @@ public class ChampionService {
             job.trackItem(filter.toKey());
         int batchSize = Settings.get().runtime().championRefresh().filterBatchSize();
         int batchCount = (builds.size() + batchSize - 1) / batchSize;
+        ProgressScope queueScope = new ProgressScope(queue.name(), null, null, null, null);
+        job.setWorkProgress(queueScope, ProgressUnit.BATCHES, 0, (long) batchCount, WorkPhase.COMPUTING);
         int firstBatch = 0;
         boolean complete = true;
         if (stats) {
@@ -539,6 +560,7 @@ public class ChampionService {
                     throw failure;
                 }
                 // Retry the matrix independently when a shared input cannot be processed.
+                job.retry();
                 LOG.warn("[ChampionRefresh] pid={} queue={} outcome=RETRY_STATS", job.pid(), queue, failure);
                 try {
                     refreshStatisticsMatrix(combinations, List.of(), forceFull, true, job);
@@ -549,6 +571,8 @@ public class ChampionService {
                 }
             }
             job.done(key);
+            if (firstBatch > 0)
+                job.setWorkProgress(queueScope, ProgressUnit.BATCHES, 1, (long) batchCount);
         }
         for (int start = firstBatch; start < builds.size(); start += batchSize) {
             int end = Math.min(builds.size(), start + batchSize);
@@ -556,7 +580,9 @@ public class ChampionService {
             job.currentItem(first.toKey());
             logBuildBatch(job, first, start / batchSize + 1, batchCount, end - start);
             complete = refreshBuildBatch(builds.subList(start, end), forceFull, job) && complete;
+            job.setWorkProgress(queueScope, ProgressUnit.BATCHES, start / batchSize + 1L, (long) batchCount);
         }
+        job.finishWorkProgress(queueScope, ProgressUnit.BATCHES);
         return complete;
     }
 
@@ -584,6 +610,7 @@ public class ChampionService {
         try {
             return refreshBuilds(filters, forceFull, null, job, true);
         } catch (RuntimeException failure) {
+            job.retry();
             LOG.warn("[ChampionRefresh] pid={} phase={} outcome=RETRY_BUILDS", job.pid(), job.phase(), failure);
         }
         // Isolate a failing source so other filters can still publish.

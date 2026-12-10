@@ -162,13 +162,14 @@ public final class MatchService {
         if (!valid(gameId, shard))
             return null;
 
-        Match cached = RedisClient.get(RedisKey.MATCH_DETAIL.of(LeagueShardUtils.cacheRegion(shard), shard.name(), gameId), Match.class);
+        Match cached = RedisClient.get(RedisKey.MATCH_DETAIL, Match.class, LeagueShardUtils.cacheRegion(shard), shard.name(), gameId);
         if (cached != null) {
             if (includeEvents)
                 cached.restoreEvents();
             return cached;
         }
 
+        RedisClient.recordMongoFallback(RedisKey.MATCH_DETAIL);
         Match stored = MongoDB.findMatch(gameId, includeEvents);
         if (stored != null && includeEvents) {
             stored.restoreEvents();
@@ -302,7 +303,7 @@ public final class MatchService {
     public static LOLTimeline getTimeline(String gameId, LeagueShard shard, JobPriority priority) {
         if (!valid(gameId, shard)) return null;
         String region = shard.toRegionShard().name();
-        LOLTimeline cached = RedisClient.get(RedisKey.R4J_TIMELINE.of(region, gameId), LOLTimeline.class);
+        LOLTimeline cached = RedisClient.get(RedisKey.R4J_TIMELINE, LOLTimeline.class, region, gameId);
         if (cached != null) return cached;
 
         return QueueHandler.<LOLTimeline>submit(RiotScheduler.class, shard, shard.name() + ":timeline:" + gameId,
@@ -532,7 +533,7 @@ public final class MatchService {
         int requestedCount = count == 0 ? MATCH_LIST_BATCH_SIZE : count;
         String requestKey = matchListRequestKey(queue, requestedCount, startTime, type);
         String cacheKey = RedisKey.R4J_MATCH_LIST.of(summoner.getPlatform().name(), summoner.getPUUID(), requestKey, index);
-        List<String> cached = RedisClient.get(cacheKey, MATCH_IDS_TYPE);
+        List<String> cached = RedisClient.get(RedisKey.R4J_MATCH_LIST, cacheKey, MATCH_IDS_TYPE);
         if (cached != null) return cached;
 
         try {
@@ -565,7 +566,7 @@ public final class MatchService {
         int requestedCount = count == 0 ? MATCH_LIST_BATCH_SIZE : count;
         String requestKey = matchListRequestKey(queue, requestedCount, startTime, type);
         String cacheKey = RedisKey.R4J_MATCH_LIST.of(summoner.getPlatform().name(), summoner.getPUUID(), requestKey, index);
-        List<String> cached = RedisClient.get(cacheKey, MATCH_IDS_TYPE);
+        List<String> cached = RedisClient.get(RedisKey.R4J_MATCH_LIST, cacheKey, MATCH_IDS_TYPE);
         if (cached != null) return CompletableFuture.completedFuture(cached);
 
         return fetchMatchlist(summoner.getPUUID(), summoner.getPlatform(), queue, index, requestedCount, startTime, 0, type,
@@ -578,7 +579,7 @@ public final class MatchService {
 
     public static List<QueryRecord> getSummonerData(String puuid, LeagueShard shard) {
         String key = RedisKey.SUMMONER_DATA.of(LeagueShardUtils.cacheRegion(shard), shard.name(), puuid);
-        List<QueryRecord> cached = RedisClient.get(key, new TypeReference<List<QueryRecord>>() {});
+        List<QueryRecord> cached = RedisClient.get(RedisKey.SUMMONER_DATA, key, new TypeReference<List<QueryRecord>>() {});
         if (cached != null) return cached;
 
         List<QueryRecord> result = MongoDB.findSummonerData(
@@ -772,7 +773,7 @@ public final class MatchService {
             SeasonUtils.SeasonRange season) {
         String cacheRegion = LeagueShardUtils.cacheRegion(shard);
         String key = RedisKey.SUMMONER_RANK_HISTORY.of(cacheRegion, shard.name(), puuid, season.season());
-        List<RankHistoryMatch> cached = RedisClient.get(key, RANK_HISTORY_TYPE);
+        List<RankHistoryMatch> cached = RedisClient.get(RedisKey.SUMMONER_RANK_HISTORY, key, RANK_HISTORY_TYPE);
         if (cached != null) return cached;
 
         List<RankHistoryMatch> source = MongoDB.findRankHistoryMatches(puuid, shard, season.start(), season.end());
@@ -872,9 +873,6 @@ public final class MatchService {
     }
 
     private static LOLMatch getCachedR4JMatch(String gameId, LeagueShard shard) {
-        return RedisClient.get(
-            RedisKey.R4J_MATCH.of(shard.toRegionShard().name(), gameId),
-            LOLMatch.class
-        );
+        return RedisClient.get(RedisKey.R4J_MATCH, LOLMatch.class, shard.toRegionShard().name(), gameId);
     }
 }

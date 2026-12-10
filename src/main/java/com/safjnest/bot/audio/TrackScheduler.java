@@ -4,6 +4,7 @@ import com.sedmelluq.discord.lavaplayer.track.AudioTrack;
 import com.github.topi314.lavalyrics.lyrics.AudioLyrics;
 import com.safjnest.bot.audio.types.AudioType;
 import com.safjnest.status.log.BotLogger;
+import com.safjnest.observability.Observability;
 import com.safjnest.utils.SafJNest;
 import com.sedmelluq.discord.lavaplayer.player.AudioPlayer;
 import com.sedmelluq.discord.lavaplayer.tools.FriendlyException;
@@ -283,7 +284,7 @@ public class TrackScheduler extends AudioEventAdapter {
 
     @Override
     public void onTrackStart(AudioPlayer player, AudioTrack track) {
-
+        Observability.registry().counter("beebot.audio.playbacks", "kind", "music").increment();
     }
 
     /**
@@ -344,11 +345,13 @@ public class TrackScheduler extends AudioEventAdapter {
 
     @Override
     public void onTrackException(AudioPlayer player, AudioTrack track, FriendlyException exception) {
+        Observability.registry().counter("beebot.audio.playback.errors", "kind", "music", "reason", "exception").increment();
         BotLogger.error("Track exception: " + exception.getMessage());
     }
 
     @Override
     public void onTrackStuck(AudioPlayer player, AudioTrack track, long thresholdMs) {
+        Observability.registry().counter("beebot.audio.playback.errors", "kind", "music", "reason", "stuck").increment();
         BotLogger.error("Track stuck: " + track.getInfo().title + " | " + thresholdMs + "ms");
     }
 

@@ -24,9 +24,10 @@ public final class FacetsService {
         Object[] keyArguments = {
             LeagueShardUtils.cacheRegion(filter.shard()), filter.shard().name(), puuid, filterKey
         };
-        MatchFacets facets = RedisClient.get(RedisKey.SUMMONER_MATCH_FACETS.of(keyArguments), MatchFacets.class);
+        MatchFacets facets = RedisClient.get(RedisKey.SUMMONER_MATCH_FACETS, MatchFacets.class, keyArguments);
         if (facets != null) return facets;
 
+        RedisClient.recordMongoFallback(RedisKey.SUMMONER_MATCH_FACETS);
         facets = MongoDB.searchFacets(puuid, filter);
         if (facets != null) RedisClient.set(RedisKey.SUMMONER_MATCH_FACETS, facets, keyArguments);
         return facets;
@@ -39,9 +40,10 @@ public final class FacetsService {
     public static long count(String puuid) {
         if (puuid == null || puuid.isBlank()) return 0;
         Object[] keyArguments = {puuid};
-        Long count = RedisClient.get(RedisKey.SUMMONER_MATCH_FACET_COUNT.of(keyArguments), Long.class);
+        Long count = RedisClient.get(RedisKey.SUMMONER_MATCH_FACET_COUNT, Long.class, keyArguments);
         if (count != null) return count;
 
+        RedisClient.recordMongoFallback(RedisKey.SUMMONER_MATCH_FACET_COUNT);
         count = MongoDB.countMatchIndex(puuid);
         RedisClient.set(RedisKey.SUMMONER_MATCH_FACET_COUNT, count, keyArguments);
         return count;

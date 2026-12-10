@@ -103,6 +103,9 @@ import com.safjnest.lol.utils.PatchUtils;
 import com.safjnest.lol.utils.LeagueShardUtils;
 import com.safjnest.lol.utils.MatchMemoryUtils;
 import com.safjnest.lol.queue.job.Job;
+import com.safjnest.lol.queue.job.ProgressScope;
+import com.safjnest.lol.queue.job.ProgressUnit;
+import com.safjnest.lol.queue.job.WorkPhase;
 import com.safjnest.lol.utils.MatchupTimelineUtils;
 import com.safjnest.lol.utils.RankProgressUtils;
 import com.safjnest.lol.utils.TierDivisionUtils;
@@ -130,8 +133,8 @@ public final class MongoDB {
     private static final String COMPRESSED_STORAGE_ENGINE_CONFIG = "block_compressor=zstd";
     private static final String MATCH_INDEX_COLLECTION = "match_index";
     private static final Logger CHAMPION_INPUT_LOG = LoggerFactory.getLogger("ChampionInput");
-    private static final int CHAMPION_MATCH_BATCH_SIZE = 10_000;
-    private static final int CHAMPION_EVENT_BATCH_SIZE = 5_000;
+    public static final int CHAMPION_MATCH_BATCH_SIZE = 10_000;
+    public static final int CHAMPION_EVENT_BATCH_SIZE = 5_000;
     private static final int CHAMPION_TIMELINES_IN_FLIGHT = 8;
     private static final List<String> CHAMPION_BUILD_PARTICIPANT_PROJECTION_FIELDS = List.of(
             "participants.id", "participants.puuid", "participants.champion", "participants.lane", "participants.win",
@@ -186,6 +189,7 @@ public final class MongoDB {
         private long preparationWait;
         private long eventBytes;
         private int events;
+        private int consumed;
         private int unusable;
 
         private void record(PreparedChampionInput input) {
@@ -200,7 +204,8 @@ public final class MongoDB {
                 unusable++;
         }
 
-        private void consume(ChampionRawMatch match, Consumer<ChampionRawMatch> builds, Consumer<ChampionRawMatch> stats) {
+        private void consume(ChampionRawMatch match, Consumer<ChampionRawMatch> builds, Consumer<ChampionRawMatch> stats,
+                Job<?> job, ProgressScope batch, long total) {
             if (builds != null) {
                 long started = System.nanoTime();
                 builds.accept(match);
@@ -211,6 +216,8 @@ public final class MongoDB {
                 stats.accept(match);
                 statsConsume += System.nanoTime() - started;
             }
+            if (job != null && ++consumed % 256 == 0)
+                job.setWorkProgress(batch, ProgressUnit.GAMES, consumed, total, WorkPhase.COMPUTING);
         }
     }
 
@@ -376,39 +383,6 @@ public final class MongoDB {
         database = null;
         matchChanges = null;
         collectionsReady = false;
-    }
-
-    public static long commandCount() {
-        MongoCommandMonitor.ClientOpcounters counters = MongoCommandMonitor.clientOpcounters();
-        return counters.insert() + counters.query() + counters.update()
-                + counters.delete() + counters.command() + counters.getmore();
-    }
-
-    public static MongoServerStatusSnapshot serverStatusSnapshot() {
-        try {
-            Document response = getClient().getDatabase("admin").runCommand(new Document("serverStatus", 1)
-                    .append("opcounters", 1)
-                    .append("connections", 1)
-                    .append("mem", 1));
-            if (response == null) return null;
-            Document opcounters = response.get("opcounters", Document.class);
-            Document connections = response.get("connections", Document.class);
-            Document mem = response.get("mem", Document.class);
-            if (opcounters == null) return null;
-            MongoCommandMonitor.ClientOpcounters counters = new MongoCommandMonitor.ClientOpcounters(
-                    number(opcounters, "insert"),
-                    number(opcounters, "query"),
-                    number(opcounters, "update"),
-                    number(opcounters, "delete"),
-                    number(opcounters, "command"),
-                    number(opcounters, "getmore"));
-            Long currentConnections = connections == null ? null : number(connections, "current");
-            Long residentMb = mem == null ? null : number(mem, "resident");
-            Long virtualMb = mem == null ? null : number(mem, "virtual");
-            return new MongoServerStatusSnapshot(counters, currentConnections, residentMb, virtualMb);
-        } catch (RuntimeException ignored) {
-            return null;
-        }
     }
 
     public static Document collectionStats(String collection) {
@@ -2026,6 +2000,7 @@ public final class MongoDB {
         }
         List<String> ids = new ArrayList<>(CHAMPION_MATCH_BATCH_SIZE);
         long pid = job == null ? 0 : job.pid();
+        ProgressScope queueScope = new ProgressScope(filter.queue() == null ? null : filter.queue().name(), null, null, null, null);
         long championCount = buildFilters.stream().mapToInt(Filter::champion).distinct().count();
         Settings.ChampionRefresh settings = Settings.get().runtime().championRefresh();
         String context = "[ChampionInput] pid=" + pid + " work="
@@ -2055,7 +2030,7 @@ public final class MongoDB {
                     if (ids.size() < CHAMPION_MATCH_BATCH_SIZE) continue;
                     seen += ids.size();
                     idsRead += System.nanoTime() - idsStarted;
-                    processChampionRawMatchEventBatch(snapshot, ids, preparation, job, builds, stats, context, ++batch, seen);
+                    processChampionRawMatchEventBatch(snapshot, ids, preparation, job, queueScope, builds, stats, context, ++batch, seen);
                     ids.clear();
                     if (job != null)
                         job.phase("READ_MATCH_IDS");
@@ -2064,7 +2039,7 @@ public final class MongoDB {
                 idsRead += System.nanoTime() - idsStarted;
                 if (!ids.isEmpty()) {
                     seen += ids.size();
-                    processChampionRawMatchEventBatch(snapshot, ids, preparation, job, builds, stats, context, ++batch, seen);
+                    processChampionRawMatchEventBatch(snapshot, ids, preparation, job, queueScope, builds, stats, context, ++batch, seen);
                 }
             }
             long wall = System.nanoTime() - started;
@@ -2079,7 +2054,7 @@ public final class MongoDB {
     }
 
     private static void processChampionRawMatchEventBatch(ClientSession snapshot, List<String> ids,
-            ChampionInputPreparation preparation, Job<?> job, Consumer<ChampionRawMatch> builds,
+            ChampionInputPreparation preparation, Job<?> job, ProgressScope queueScope, Consumer<ChampionRawMatch> builds,
             Consumer<ChampionRawMatch> stats, String context, int batch, long seen) {
         long batchStarted = System.nanoTime();
         Map<String, Document> matchesById = new HashMap<>();
@@ -2087,8 +2062,11 @@ public final class MongoDB {
         String readEvents = "READ_EVENTS batch=" + batch;
         String prepareInput = "PREPARE_INPUT batch=" + batch;
         String processInput = "PROCESS_INPUT batch=" + batch;
-        if (job != null)
+        ProgressScope batchScope = null;
+        if (job != null) {
+            batchScope = job.openWorkBatch(queueScope, ProgressUnit.GAMES, ids.size());
             job.phase("READ_MATCHES batch=" + batch);
+        }
         CHAMPION_INPUT_LOG.info("{} phase=READ_MATCHES ids={}", progress, ids.size());
         long matchesStarted = System.nanoTime();
         try (MongoCursor<Document> cursor = findMatchSource(matches(), snapshot, Filters.in("_id", ids))
@@ -2103,56 +2081,72 @@ public final class MongoDB {
         long matchRead = System.nanoTime() - matchesStarted;
         long eventRead = 0;
         ChampionInputTiming timing = new ChampionInputTiming();
-        if (job != null)
+        if (job != null) {
             job.phase(readEvents);
-        CHAMPION_INPUT_LOG.info("{} phase=READ_EVENTS matches={}", progress, matches);
-        long readStarted = System.nanoTime();
-        try (MongoCursor<Document> cursor = findMatchSource(matchEvents(), snapshot, Filters.in("_id", ids))
-                .projection(Projections.include("_id", "data", "encoding", "uncompressedBytes", "checksum"))
-                .batchSize(CHAMPION_EVENT_BATCH_SIZE).iterator()) {
-            while (cursor.hasNext()) {
-                Document event = cursor.next();
-                eventRead += System.nanoTime() - readStarted;
-                Document match = matchesById.remove(event.getString("_id"));
-                MatchEventJson payload;
-                try {
-                    payload = match == null ? null : MatchEventJson.from(event);
-                } finally {
-                    long started = System.nanoTime();
-                    event.clear();
-                    timing.release += System.nanoTime() - started;
-                }
-                if (payload != null) {
-                    if (job != null)
-                        job.phase(prepareInput);
-                    PreparedChampionInput input = preparation.submit(match, payload, timing);
-                    if (input != null) {
-                        if (job != null)
-                            job.phase(processInput);
-                        timing.record(input);
-                        timing.consume(input.match(), builds, stats);
-                    }
-                }
-                if (job != null)
-                    job.phase(readEvents);
-                readStarted = System.nanoTime();
-            }
-            eventRead += System.nanoTime() - readStarted;
+            job.setWorkProgress(batchScope, ProgressUnit.GAMES, 0, (long) ids.size(), WorkPhase.PREPARING);
         }
-        while (!preparation.pending.isEmpty()) {
-            if (job != null)
-                job.phase(prepareInput);
-            PreparedChampionInput input = preparation.take(timing);
+        CHAMPION_INPUT_LOG.info("{} phase=READ_EVENTS matches={}", progress, matches);
+        int missing;
+        try {
+            long readStarted = System.nanoTime();
+            try (MongoCursor<Document> cursor = findMatchSource(matchEvents(), snapshot, Filters.in("_id", ids))
+                    .projection(Projections.include("_id", "data", "encoding", "uncompressedBytes", "checksum"))
+                    .batchSize(CHAMPION_EVENT_BATCH_SIZE).iterator()) {
+                while (cursor.hasNext()) {
+                    Document event = cursor.next();
+                    eventRead += System.nanoTime() - readStarted;
+                    Document match = matchesById.remove(event.getString("_id"));
+                    MatchEventJson payload;
+                    try {
+                        payload = match == null ? null : MatchEventJson.from(event);
+                    } finally {
+                        long started = System.nanoTime();
+                        event.clear();
+                        timing.release += System.nanoTime() - started;
+                    }
+                    if (payload != null) {
+                        if (job != null)
+                            job.phase(prepareInput);
+                        PreparedChampionInput input = preparation.submit(match, payload, timing);
+                        if (input != null) {
+                            if (job != null)
+                                job.phase(processInput);
+                            timing.record(input);
+                            timing.consume(input.match(), builds, stats, job, batchScope, ids.size());
+                        }
+                    }
+                    if (job != null)
+                        job.phase(readEvents);
+                    readStarted = System.nanoTime();
+                }
+                eventRead += System.nanoTime() - readStarted;
+            }
+            while (!preparation.pending.isEmpty()) {
+                if (job != null)
+                    job.phase(prepareInput);
+                PreparedChampionInput input = preparation.take(timing);
+                if (job != null)
+                    job.phase(processInput);
+                timing.record(input);
+                timing.consume(input.match(), builds, stats, job, batchScope, ids.size());
+            }
+            missing = matchesById.size();
             if (job != null)
                 job.phase(processInput);
-            timing.record(input);
-            timing.consume(input.match(), builds, stats);
+            for (Document match : matchesById.values())
+                timing.consume(new ChampionRawMatch(match, null, false), builds, stats, job, batchScope, ids.size());
+            if (job != null) {
+                job.setWorkProgress(batchScope, ProgressUnit.GAMES, ids.size(), (long) ids.size());
+                job.addPhysicalWork(batchScope, ProgressUnit.GAMES, matches);
+                job.finishWorkProgress(batchScope, ProgressUnit.GAMES);
+            }
+        } finally {
+            if (job != null) {
+                recordChampionInput(job, ProgressScope.GLOBAL, matches, timing.events);
+                if (!queueScope.equals(ProgressScope.GLOBAL))
+                    recordChampionInput(job, queueScope, matches, timing.events);
+            }
         }
-        int missing = matchesById.size();
-        if (job != null)
-            job.phase(processInput);
-        for (Document match : matchesById.values())
-            timing.consume(new ChampionRawMatch(match, null, false), builds, stats);
         long prepare = timing.utf8 + timing.checksum + timing.jsonParse + timing.timelineValidation;
         long consume = timing.buildConsume + timing.statsConsume;
         CHAMPION_INPUT_LOG.info("{} outcome=OK matches={} missingMatches={} events={} missingEvents={} unusableEvents={} "
@@ -2166,6 +2160,13 @@ public final class MongoDB {
             timing.release / 1_000_000, (System.nanoTime() - batchStarted) / 1_000_000);
     }
 
+
+    private static void recordChampionInput(Job<?> job, ProgressScope scope, int matches, int events) {
+        job.setWorkProgress(scope, ProgressUnit.MATCH_READS, 0, null, WorkPhase.READING);
+        job.advanceWorkProgress(scope, ProgressUnit.MATCH_READS, matches);
+        job.setWorkProgress(scope, ProgressUnit.TIMELINES, 0, null, WorkPhase.PREPARING);
+        job.advanceWorkProgress(scope, ProgressUnit.TIMELINES, events);
+    }
 
     public static List<Summoner> findLeaderboardPage(
             TierType rank,

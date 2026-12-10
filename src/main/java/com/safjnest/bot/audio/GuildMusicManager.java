@@ -7,6 +7,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BooleanSupplier;
 
 import com.safjnest.bot.audio.AudioEffects.Effect;
+import com.safjnest.observability.Observability;
+import com.sedmelluq.discord.lavaplayer.tools.FriendlyException;
 import com.sedmelluq.discord.lavaplayer.player.AudioPlayer;
 import com.sedmelluq.discord.lavaplayer.player.AudioPlayerManager;
 import com.sedmelluq.discord.lavaplayer.player.event.AudioEventAdapter;
@@ -46,6 +48,11 @@ public class GuildMusicManager {
         return trackScheduler;
     }
 
+    int activePlayerCount() {
+        int playingMusic = trackScheduler.getPlayer().getPlayingTrack() == null ? 0 : 1;
+        return playingMusic + activeSounds.size();
+    }
+
     public AudioForwarder getAudioForwarder() {
         return audioForwarder;
     }
@@ -67,6 +74,16 @@ public class GuildMusicManager {
         AudioPlayer player = manager.createPlayer();
         SoundPlayback playback = new SoundPlayback(UUID.randomUUID(), player);
         player.addListener(new AudioEventAdapter() {
+            @Override
+            public void onTrackStart(AudioPlayer source, AudioTrack started) {
+                Observability.registry().counter("beebot.audio.playbacks", "kind", "sound").increment();
+            }
+
+            @Override
+            public void onTrackException(AudioPlayer source, AudioTrack failed, FriendlyException failure) {
+                Observability.registry().counter("beebot.audio.playback.errors", "kind", "sound", "reason", "exception").increment();
+            }
+
             @Override
             public void onTrackEnd(AudioPlayer source, AudioTrack ended, AudioTrackEndReason reason) {
                 activeSounds.remove(playback);
