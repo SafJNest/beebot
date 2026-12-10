@@ -378,9 +378,16 @@ public class ChampionService {
     }
 
     public ApiResult<ChampionFacets> championFacets(ChampionFacets.Query query) {
-        ChampionFacets result = championFacets(query, tierManifests(query));
-        return result.patches().stream().anyMatch(patch -> patch.queues().isEmpty())
-            ? ApiResult.partial(result) : ApiResult.ready(result);
+        Map<ChampionStatsScope, ChampionTierManifest> manifests = query.patches().isEmpty()
+            ? MongoAnalytics.findChampionFacetManifests(query.rank(), query.region()) : tierManifests(query);
+        ChampionFacets result = championFacets(query, manifests);
+        Set<String> published = new HashSet<>();
+        for (ChampionStatsScope scope : manifests.keySet())
+            published.add(scope.patch());
+
+        boolean missing = published.isEmpty() || !published.containsAll(query.patches())
+            || (query.selectedPatch() != null && !published.contains(query.selectedPatch()));
+        return missing ? ApiResult.partial(result) : ApiResult.ready(result);
     }
 
     public TierRebuildResult rebuildTiers(String patch, Job<?> job) {
@@ -858,9 +865,8 @@ public class ChampionService {
         Map<GameQueueType, Long> queueCounts = new LinkedHashMap<>();
         Map<String, Long> laneCounts = new LinkedHashMap<>();
         Map<Integer, Long> championCounts = new LinkedHashMap<>();
-        Map<String, Map<GameQueueType, Map<String, List<Integer>>>> groups = new LinkedHashMap<>();
-        for (String patch : query.patches())
-            groups.put(patch, new LinkedHashMap<>());
+        Map<String, Map<GameQueueType, Map<String, List<Integer>>>> groups =
+            new TreeMap<>(PatchUtils::comparePatches);
 
         for (Map.Entry<ChampionStatsScope, ChampionTierManifest> entry : manifests.entrySet()) {
             ChampionStatsScope scope = entry.getKey();
@@ -868,8 +874,7 @@ public class ChampionService {
             GameQueueType queue = scope.queue();
             boolean patchMatches = query.selectedPatch() == null || query.selectedPatch().equals(patch);
             boolean queueMatches = query.queue() == null || query.queue() == queue;
-            Map<String, List<Integer>> lanes = new LinkedHashMap<>();
-            groups.get(patch).put(queue, lanes);
+            Map<String, List<Integer>> lanes = new TreeMap<>();
             for (Map.Entry<Integer, ChampionTierManifest.Champion> champion : entry.getValue().champions().entrySet()) {
                 int id = champion.getKey();
                 if (id <= 0)
@@ -886,8 +891,9 @@ public class ChampionService {
                             continue;
                         lane = "ALL";
                     }
-                    lanes.computeIfAbsent(lane, ignored -> new ArrayList<>()).add(id);
                     boolean laneMatches = query.lane() == null || query.lane().name().equals(lane);
+                    if (patchMatches && queueMatches && laneMatches && championMatches)
+                        lanes.computeIfAbsent(lane, ignored -> new ArrayList<>()).add(id);
                     if (queueMatches && laneMatches && championMatches)
                         patchCounts.merge(patch, 1L, Long::sum);
                     if (patchMatches && laneMatches && championMatches)
@@ -898,13 +904,16 @@ public class ChampionService {
                         championCounts.merge(id, 1L, Long::sum);
                 }
             }
-            lanes.values().forEach(ids -> ids.sort(Integer::compare));
+            if (!lanes.isEmpty()) {
+                lanes.values().forEach(ids -> ids.sort(Integer::compare));
+                groups.computeIfAbsent(patch, ignored -> new TreeMap<>()).put(queue, lanes);
+            }
         }
 
         List<ChampionFacets.Patch> patches = groups.entrySet().stream()
-            .map(entry -> new ChampionFacets.Patch(entry.getKey(), new TreeMap<>(entry.getValue()))).toList();
+            .map(entry -> new ChampionFacets.Patch(entry.getKey(), entry.getValue())).toList();
         ChampionFacets.Facets facets = new ChampionFacets.Facets(
-            facetOptions(patchCounts, query.selectedPatch(), Comparator.naturalOrder()),
+            facetOptions(patchCounts, query.selectedPatch(), PatchUtils::comparePatches),
             facetOptions(queueCounts, query.queue(), Comparator.naturalOrder()),
             facetOptions(laneCounts, query.lane() == null ? null : query.lane().name(), Comparator.naturalOrder()),
             facetOptions(championCounts, query.champion(), Comparator.naturalOrder()));

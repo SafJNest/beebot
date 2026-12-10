@@ -53,6 +53,7 @@ import com.safjnest.utils.JsonCodec;
 import no.stelar7.api.r4j.basic.constants.api.regions.LeagueShard;
 import no.stelar7.api.r4j.basic.constants.types.lol.GameQueueType;
 import no.stelar7.api.r4j.basic.constants.types.lol.LaneType;
+import no.stelar7.api.r4j.basic.constants.types.lol.TierType;
 
 public final class MongoAnalytics {
 
@@ -332,14 +333,28 @@ public final class MongoAnalytics {
         for (ChampionStatsScope scope : scopes)
             keys.put(scope.toKey(), scope);
 
+        return readChampionTierManifests(Filters.in("_id", keys.keySet()), keys::get);
+    }
+
+    public static Map<ChampionStatsScope, ChampionTierManifest> findChampionFacetManifests(TierType rank, LeagueShard region) {
+        Bson scope = Filters.and(Filters.eq("scope.rank", rank == null ? null : rank.name()),
+            Filters.eq("scope.region", region == null ? null : region.name()),
+            Filters.eq("scope.rankBehavior", Filter.RankBehavior.GREATER_OR_EQUAL.name()),
+            Filters.ne("scope.queue", null), Filters.exists(STATISTICS + ".generation"),
+            Filters.ne(STATISTICS + ".invalid", true));
+        return readChampionTierManifests(scope, ChampionStatsScope::fromKey);
+    }
+
+    private static Map<ChampionStatsScope, ChampionTierManifest> readChampionTierManifests(Bson filter,
+            Function<String, ChampionStatsScope> scopeFromId) {
         Map<ChampionStatsScope, ChampionTierManifest> result = new HashMap<>();
-        for (Document document : collection(CHAMPION_MANIFEST).find(Filters.in("_id", keys.keySet()))
+        for (Document document : collection(CHAMPION_MANIFEST).find(filter)
                 .projection(Projections.include(STATISTICS + ".generation", STATISTICS + ".updatedAt",
                     STATISTICS + ".invalid", STATISTICS + ".games", STATISTICS + ".banGames",
                     STATISTICS + ".tierFormulaVersion", STATISTICS + ".champions"))) {
             ChampionTierManifest view = readChampionTierManifest(section(document, STATISTICS));
             if (view != null)
-                result.put(keys.get(document.getString("_id")), view);
+                result.put(scopeFromId.apply(document.getString("_id")), view);
         }
         return result;
     }

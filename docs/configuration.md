@@ -291,8 +291,8 @@ The job reports updated, skipped and failed scopes. It preserves the statistics
 generation and timestamp, and skips a manifest if a newer generation wins the
 update. The job updates tier metadata in MongoDB and clears the affected Redis
 entries. If an immediate Cloudflare refresh is needed, purge `tier-list-16.23`
-and `champion-facets-16.23` for the affected patch. Bulk responses carry tags for
-each patch.
+for the affected patch and `champion-facets` for the historical facet catalog.
+Bulk tier lists carry tags for each requested patch.
 
 `GET /api/lol/champions/tier-list?patches=16.21,16.22,16.23,16.24` returns the
 tier list by patch, with disjunctive facets and compact champion rows. `queue`,
@@ -302,8 +302,9 @@ selections. The existing `patch` request returns the full tier list. Pass
 
 `GET /api/lol/champions/facets?patches=16.23,16.24&patch=16.24` returns
 coverage grouped by patch, queue and lane, plus disjunctive options. Omit
-`patches` to use the selected patch or the current patch. `patch`, `queue`,
-`lane` and `champion` are disjunctive selections. `rank` and `region` restrict
+`patches` to search all published patches in the requested scope. The grouped
+coverage applies every selection and drops empty groups. Each facet ignores
+its own selection among `patch`, `queue`, `lane` and `champion`. `rank` and `region` restrict
 the underlying statistics scope. Option totals count patch/queue/lane/champion
 combinations. ARAM and Arena use `ALL` in the coverage map. Both endpoints
 accept up to four comma-separated patches and use the standard LoL Bearer.

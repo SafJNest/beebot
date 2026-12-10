@@ -92,9 +92,8 @@ public class ChampionController {
             @RequestParam(value = "champion", required = false) String championValue
     ) {
         String selectedPatch = LolApiParameters.patch(patchValue);
-        List<String> patchList = patchesValue == null ? List.of(selectedPatch == null ? PatchUtils.getPatch() : selectedPatch)
-            : patches(patchesValue);
-        if (selectedPatch != null && !patchList.contains(selectedPatch))
+        List<String> patchList = patchesValue == null ? List.of() : patches(patchesValue);
+        if (selectedPatch != null && !patchList.isEmpty() && !patchList.contains(selectedPatch))
             throw LolApiParameters.invalid("patch", "must be included in patches");
 
         ChampionFacets.Query query = new ChampionFacets.Query(patchList, selectedPatch,
