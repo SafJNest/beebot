@@ -136,9 +136,13 @@ sequence, so transitions between the two samples can still occur.
 | `beebot_jobs_deduplicated_total` | Counter, submissions | `scheduler` | Submissions attached to an existing execution. | `sum(rate(beebot_jobs_deduplicated_total[5m]))` | Twelve concurrent submissions share one PID and produce eleven deduplications |
 | `beebot_jobs_retries_total` | Counter, retry attempts | `scheduler` | Explicit calls to the shared `Job.retry()` hook. Existing domain algorithms are instrumented in their own tasks. | `sum by (scheduler) (increase(beebot_jobs_retries_total[5m]))` | Retry hook and monotone scoped progress |
 
-The job detail keeps up to 96 active progress keys and the last 16 completed
-keys in memory. A key combines queue, region, tier, group, batch and unit. The
-detail includes up to 48 rows and signals further rows with `progressTruncated`.
+The job keeps active progress and completed aggregates until it finishes. It
+retains up to 16 completed group or batch details, evicting batches first.
+`progressDetailsEvicted` signals retention eviction. The job keeps only the
+identities of evicted details so retries cannot reopen committed scopes.
+`progressTruncated` signals the separate 48-row response limit. The response
+places aggregates before details. A key combines queue, region, tier, group,
+batch and unit. Job lifecycle events continue when event metrics fail to record.
 Callers advance logical work separately from physical work. They close a scope
 once its logical work is committed. A total can be null. ETA needs a positive
 observed rate and a running, non-waiting scope. The 60-second threshold is a

@@ -17,6 +17,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 import com.safjnest.lol.model.status.JobProgress;
@@ -28,6 +29,7 @@ import com.safjnest.lol.queue.job.JobPriority;
 import com.safjnest.lol.queue.job.JobOutcome;
 import com.safjnest.lol.queue.job.JobWait;
 import com.safjnest.lol.queue.job.ProgressKey;
+import com.safjnest.lol.queue.job.ProgressScope;
 import com.safjnest.lol.queue.job.WorkProgress;
 import com.safjnest.lol.queue.scheduler.ComputeScheduler;
 import com.safjnest.lol.queue.scheduler.RiotScheduler;
@@ -45,11 +47,18 @@ public final class Registry {
     public record OperationalJob(long pid, long parentPid, Long followingPid, String scheduler, JobPriority priority,
             JobState state, JobOutcome outcome, JobWait waitReason, boolean suspectedStall, int retries,
             long queuedAt, Long startedAt, Long completedAt, long lastProgressAt, long elapsedMillis,
-            int childrenPending, int callbacksPending) {}
+            int childrenPending, int callbacksPending, String name, String phase, String patch, ProgressScope scope) {
+        private OperationalJob withoutDescription() {
+            return new OperationalJob(pid, parentPid, followingPid, scheduler, priority, state, outcome, waitReason,
+                suspectedStall, retries, queuedAt, startedAt, completedAt, lastProgressAt, elapsedMillis,
+                childrenPending, callbacksPending, null, null, patch, scope);
+        }
+    }
 
     public record Progress(ProgressKey key, WorkProgress work, Double percent, Double perSecond, Long etaSeconds) {}
 
-    public record JobDetail(String instanceId, OperationalJob job, JobProgress legacyProgress, List<Progress> progress, boolean progressTruncated) {}
+    public record JobDetail(String instanceId, OperationalJob job, JobProgress legacyProgress, List<Progress> progress,
+            boolean progressTruncated, boolean progressDetailsEvicted) {}
 
     public enum LiveState { QUEUED, RUNNING, WAITING, SUSPECTED_STALL }
 
@@ -93,6 +102,7 @@ public final class Registry {
 
     private final String instanceId = UUID.randomUUID().toString();
     private final LinkedHashMap<Long, JobDetail> recent = new LinkedHashMap<>();
+    private boolean keepHistory;
     private volatile JobMetrics metrics;
 
     private final AtomicLong nextPid;
@@ -124,11 +134,8 @@ public final class Registry {
         long pid = nextPid.incrementAndGet();
         JobPriority effectivePriority = parent == null ? priority : inheritedPriority(parent.job.priority(), priority);
         Job<T> job = new Job<>(pid, ppid, scheduler, route, key, name, effectivePriority, work, clock,
-            parent == null ? time -> {} : parent.job::advancedAt, () -> {
-                JobMetrics observer = metrics;
-                if (observer != null)
-                    observer.retried(scheduler);
-            });
+            parent == null ? time -> {} : parent.job::advancedAt,
+            () -> recordMetrics(observer -> observer.retried(scheduler)));
         String dedupeKey = dedupeKey(scheduler, route, key);
         Long followingPid = active.get(dedupeKey);
         Entry<T> entry = new Entry<>(job, followingPid, clock.millis());
@@ -141,11 +148,9 @@ public final class Registry {
         if (followingPid == null) {
             active.put(dedupeKey, pid);
         } else {
-            JobMetrics observer = metrics;
-            if (observer != null)
-                observer.deduplicated(scheduler);
             Entry<T> source = entry(followingPid);
             source.future.whenComplete((value, failure) -> completeFollower(entry, value, failure));
+            recordMetrics(observer -> observer.deduplicated(scheduler));
         }
         return job;
     }
@@ -183,9 +188,7 @@ public final class Registry {
             if (entry.followingPid != null || entry.state != JobState.QUEUED) return false;
             entry.startedAt = clock.millis();
             entry.state = JobState.RUNNING;
-            JobMetrics observer = metrics;
-            if (observer != null)
-                observer.started(job, Math.max(0, entry.startedAt - entry.queuedAt));
+            recordMetrics(observer -> observer.started(job, Math.max(0, entry.startedAt - entry.queuedAt)));
             return true;
         }
     }
@@ -332,8 +335,22 @@ public final class Registry {
         return instanceId;
     }
 
-    public void observe(JobMetrics metrics) {
+    public synchronized void observe(JobMetrics metrics, boolean keepHistory) {
         this.metrics = metrics;
+        this.keepHistory = keepHistory;
+        if (!keepHistory)
+            recent.clear();
+    }
+
+    private void recordMetrics(Consumer<JobMetrics> record) {
+        JobMetrics observer = metrics;
+        if (observer != null) {
+            try {
+                record.accept(observer);
+            } catch (RuntimeException | LinkageError ignored) {
+                // Lifecycle state must survive a failed meter registration or recording.
+            }
+        }
     }
 
     public synchronized LiveSnapshot liveSnapshot() {
@@ -381,20 +398,29 @@ public final class Registry {
             ? LiveState.WAITING : LiveState.RUNNING;
     }
 
-    public synchronized List<OperationalJob> activeJobs(int limit) {
+    public List<OperationalJob> activeJobs(int limit) {
+        return activeJobs(limit, false);
+    }
+
+    public synchronized List<OperationalJob> activeJobs(int limit, boolean startedOnly) {
         if (limit < 1)
             return List.of();
 
         long now = clock.millis();
-        PriorityQueue<Entry<?>> oldest = new PriorityQueue<>(Comparator.<Entry<?>>comparingLong(e -> e.job.pid()).reversed());
+        Comparator<Entry<?>> order = Comparator.comparingLong(entry -> entry.job.pid());
+        if (startedOnly)
+            order = Comparator.<Entry<?>, Boolean>comparing(entry -> entry.job.ppid() != 0).thenComparing(order);
+        PriorityQueue<Entry<?>> oldest = new PriorityQueue<>(order.reversed());
         for (Entry<?> entry : entries.values()) {
-            if (!entry.state.terminal() && (oldest.size() < limit || entry.job.pid() < oldest.element().job.pid())) {
+            if (entry.state.terminal() || (startedOnly && (entry.startedAt == 0 || entry.followingPid != null)))
+                continue;
+            if (oldest.size() < limit || order.compare(entry, oldest.element()) < 0) {
                 oldest.add(entry);
                 if (oldest.size() > limit)
                     oldest.remove();
             }
         }
-        return oldest.stream().sorted(Comparator.comparingLong(e -> e.job.pid())).map(e -> operational(e, now)).toList();
+        return oldest.stream().sorted(order).map(e -> operational(e, now)).toList();
     }
 
     public synchronized JobDetail jobDetail(long pid) {
@@ -410,20 +436,21 @@ public final class Registry {
         return recent.reversed().values().stream().map(JobDetail::job)
             .filter(job -> job.outcome() == JobOutcome.FAILED || job.outcome() == JobOutcome.PARTIAL
                 || job.state() == JobState.CANCELLED)
-            .limit(limit).toList();
+            .limit(limit).map(OperationalJob::withoutDescription).toList();
     }
 
     private JobDetail detail(Entry<?> entry, long now) {
-        Map<ProgressKey, WorkProgress> snapshot = entry.job.workProgress();
+        Job.ProgressSnapshot snapshot = entry.job.progressSnapshot();
         OperationalJob job = operational(entry, now);
         boolean estimate = job.state() == JobState.RUNNING && job.waitReason() == JobWait.NONE && !job.suspectedStall();
-        List<Progress> details = snapshot.entrySet().stream().limit(DETAIL_LIMIT).map(item -> {
+        List<Progress> details = snapshot.work().entrySet().stream().limit(DETAIL_LIMIT).map(item -> {
             WorkProgress work = item.getValue();
             Double rate = work.perSecond();
             return new Progress(item.getKey(), work, work.percent(), rate, estimate ? work.etaSeconds(rate) : null);
         }).toList();
 
-        return new JobDetail(instanceId, job, progress(entry), details, snapshot.size() > DETAIL_LIMIT);
+        return new JobDetail(instanceId, job, progress(entry), details, snapshot.work().size() > DETAIL_LIMIT,
+            snapshot.detailsEvicted());
     }
 
     private OperationalJob operational(Entry<?> entry, long now) {
@@ -437,11 +464,13 @@ public final class Registry {
         long last = Math.max(entry.startedAt, job.lastProgressAt());
         boolean stall = stalled(entry, observedWait, now);
         long end = entry.state.terminal() ? entry.completedAt : now;
+        Job.Context context = job.context();
         return new OperationalJob(job.pid(), job.ppid(), entry.followingPid, SchedulerKind.of(job.scheduler()).label(),
             job.priority(), entry.state, entry.outcome, wait, stall, job.retries(), entry.queuedAt,
             entry.startedAt == 0 ? null : entry.startedAt, entry.state.terminal() ? entry.completedAt : null,
             last, Math.max(0, end - (entry.startedAt == 0 ? entry.queuedAt : entry.startedAt)),
-            entry.activeChildren, entry.pendingCallbacks);
+            entry.activeChildren, entry.pendingCallbacks, job.name(), job.phase(),
+            context == null ? null : context.patch(), context == null ? null : context.scope());
     }
 
     private static boolean stalled(Entry<?> entry, WaitStatus wait, long now) {
@@ -491,15 +520,15 @@ public final class Registry {
             if (entry.outcome == JobOutcome.SUCCEEDED && entry.childUnsuccessful)
                 entry.outcome = JobOutcome.PARTIAL;
         }
-        if (entry.followingPid == null) {
-            recent.put(job.pid(), detail(entry, entry.completedAt));
-            if (recent.size() > RECENT_LIMIT)
-                recent.pollFirstEntry();
-            JobMetrics observer = metrics;
-            if (observer != null)
-                observer.finished(job, entry.state, entry.outcome);
-        }
         active.remove(dedupeKey(job.scheduler(), job.route(), job.key()), job.pid());
+        if (entry.followingPid == null) {
+            if (keepHistory) {
+                recent.put(job.pid(), detail(entry, entry.completedAt));
+                if (recent.size() > RECENT_LIMIT)
+                    recent.pollFirstEntry();
+            }
+            recordMetrics(observer -> observer.finished(job, entry.state, entry.outcome));
+        }
         if (entry.failure == null) complete(entry);
         else entry.future.completeExceptionally(entry.failure);
         Entry<?> parent = entries.get(job.ppid());

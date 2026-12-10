@@ -24,8 +24,95 @@ import com.safjnest.spring.ObservationTestServer;
 
 import io.micrometer.prometheusmetrics.PrometheusConfig;
 import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
+import io.micrometer.core.instrument.Meter;
+import io.micrometer.core.instrument.config.MeterFilter;
 
 public class RegistryObservationTest {
+
+    @Test
+    public void brokenMetricsDoNotInterruptSubmissionRetryOrCompletion() throws Exception {
+        Registry jobs = new Registry(Clock.systemUTC());
+        Router router = new Router(jobs);
+        Fixture scheduler = new Fixture(jobs);
+        router.register(scheduler);
+        PrometheusMeterRegistry registry = metrics(jobs, router);
+        Set<String> attempted = ConcurrentHashMap.newKeySet();
+        Set<String> broken = Set.of("beebot.job.queue.wait", "beebot.jobs.completed",
+            "beebot.jobs.deduplicated", "beebot.jobs.retries");
+        registry.config().meterFilter(new MeterFilter() {
+            @Override
+            public Meter.Id map(Meter.Id id) {
+                if (broken.contains(id.getName())) {
+                    attempted.add(id.getName());
+                    throw new IllegalStateException("metrics unavailable");
+                }
+                return id;
+            }
+        });
+        CountDownLatch running = new CountDownLatch(1);
+        CountDownLatch finish = new CountDownLatch(1);
+        CompletableFuture<Integer> child = new CompletableFuture<>();
+        try {
+            Router.Submission<Integer> parent = router.submitTracked(Fixture.class, "one", "parent", "parent",
+                JobPriority.NORMAL, job -> {
+                    router.<Integer>submit(Fixture.class, "one", "child", "child", JobPriority.NORMAL, ignored -> 3)
+                        .whenComplete((value, error) -> {
+                            if (error == null) child.complete(value);
+                            else child.completeExceptionally(error);
+                        });
+                    job.retry();
+                    running.countDown();
+                    await(finish);
+                    return 2;
+                });
+            assertTrue(running.await(2, TimeUnit.SECONDS));
+            Router.Submission<Integer> follower = router.submitTracked(Fixture.class, "one", "parent", "parent",
+                JobPriority.NORMAL, ignored -> { throw new AssertionError("deduplicated job executed"); });
+            assertEquals(parent.pid(), follower.pid());
+            finish.countDown();
+            assertEquals(Integer.valueOf(3), child.get(3, TimeUnit.SECONDS));
+            assertEquals(Integer.valueOf(2), parent.future().get(3, TimeUnit.SECONDS));
+            assertEquals(Integer.valueOf(2), follower.future().get(3, TimeUnit.SECONDS));
+            Router.Submission<Integer> next = router.submitTracked(Fixture.class, "one", "parent", "parent",
+                JobPriority.NORMAL, ignored -> 4);
+            assertNotEquals(parent.pid(), next.pid());
+            assertEquals(Integer.valueOf(4), next.future().get(3, TimeUnit.SECONDS));
+            assertEquals(broken, attempted);
+            assertEquals(1, jobs.jobDetail(parent.pid()).job().retries());
+            ObservationTestServer.await(() -> scheduler.occupied() == 0 && jobs.activeJobs(40).isEmpty());
+        } finally {
+            finish.countDown();
+            scheduler.shutdownDispatcher();
+            registry.close();
+        }
+    }
+
+    @Test
+    public void doesNotKeepHistoryWhenObservabilityHasNoConsumer() {
+        Registry jobs = new Registry(Clock.systemUTC());
+        Job<Integer> job = jobs.create(Fixture.class, "one", "history", "history", JobPriority.NORMAL, ignored -> 3);
+        CompletableFuture<Integer> result = jobs.future(job);
+        assertTrue(jobs.started(job));
+        jobs.execute(job);
+        jobs.released(job);
+        assertEquals(Integer.valueOf(3), result.join());
+        assertNull(jobs.jobDetail(job.pid()));
+        assertTrue(jobs.recentErrors(40).isEmpty());
+    }
+
+    @Test
+    public void acceptsProgressBeyondTheOldActiveLimit() {
+        Registry jobs = new Registry(Clock.systemUTC());
+        Job<Void> job = jobs.create(Fixture.class, "one", "large-progress", "large", JobPriority.NORMAL, ignored -> null);
+        for (long batch = 0; batch < 100; batch++)
+            job.setWorkProgress(new ProgressScope("SOLO", null, null, 0L, batch), ProgressUnit.GAMES, 1, 2L);
+        job.setWorkProgress(ProgressScope.GLOBAL, ProgressUnit.GAMES, 100, 200L);
+        assertEquals(101, job.workProgress().size());
+        Registry.JobDetail detail = jobs.jobDetail(job.pid());
+        assertEquals(100, detail.progress().getFirst().work().current());
+        assertTrue(detail.progressTruncated());
+        assertFalse(detail.progressDetailsEvicted());
+    }
 
     @Test
     public void deduplicatesConcurrentSubmissionsAndExpiresLiveCounts() throws Exception {
@@ -230,24 +317,49 @@ public class RegistryObservationTest {
         assertEquals(20, work.physical());
         assertEquals(WorkPhase.FETCHING, work.phase());
         assertEquals(Double.valueOf(10), work.percent());
-        assertEquals(Long.valueOf(9), work.etaSeconds());
+        assertEquals(Long.valueOf(9), work.etaSeconds(work.perSecond()));
         WorkProgress global = job.workProgress().get(new ProgressKey(ProgressScope.GLOBAL, ProgressUnit.GAMES));
         assertNull(global.total());
         assertNull(global.percent());
-        assertNull(global.etaSeconds());
+        assertNull(global.etaSeconds(global.perSecond()));
 
+        ProgressScope queue = new ProgressScope("SOLO", null, null, null, null);
+        ProgressScope group = new ProgressScope("SOLO", null, null, 2L, null);
+        job.finishWorkProgress(ProgressScope.GLOBAL, ProgressUnit.GAMES);
+        job.setWorkProgress(queue, ProgressUnit.GAMES, 150, 150L);
+        job.finishWorkProgress(queue, ProgressUnit.GAMES);
+        job.setWorkProgress(group, ProgressUnit.GAMES, 150, 150L);
+        job.finishWorkProgress(group, ProgressUnit.GAMES);
         for (long batch = 0; batch < 150; batch++) {
             ProgressScope scope = new ProgressScope("SOLO", null, null, 2L, batch);
             job.setWorkProgress(scope, ProgressUnit.GAMES, 1, 1L);
             job.finishWorkProgress(scope, ProgressUnit.GAMES);
         }
-        assertEquals(19, job.workProgress().size());
+        assertEquals(20, job.workProgress().size());
         assertEquals(20, job.workProgress().get(new ProgressKey(na, ProgressUnit.GAMES)).current());
+        assertTrue(job.workProgress().get(new ProgressKey(ProgressScope.GLOBAL, ProgressUnit.GAMES)).finished());
+        assertEquals(150, job.workProgress().get(new ProgressKey(queue, ProgressUnit.GAMES)).current());
+        assertTrue(job.workProgress().get(new ProgressKey(group, ProgressUnit.GAMES)).finished());
+
+        ProgressScope oldBatch = new ProgressScope("SOLO", null, null, 2L, 0L);
+        long lastProgress = job.lastProgressAt();
+        clock.now.addAndGet(1000);
+        job.retry();
+        job.setWorkProgress(oldBatch, ProgressUnit.GAMES, 1, 1L);
+        job.addPhysicalWork(oldBatch, ProgressUnit.GAMES, 1);
+        job.finishWorkProgress(oldBatch, ProgressUnit.GAMES);
+        assertFalse(job.workProgress().containsKey(new ProgressKey(oldBatch, ProgressUnit.GAMES)));
+        assertEquals(lastProgress, job.lastProgressAt());
+        assertEquals(1, job.retries());
+        Registry.JobDetail detail = jobs.jobDetail(job.pid());
+        assertFalse(detail.progressTruncated());
+        assertTrue(detail.progressDetailsEvicted());
     }
 
     @Test
     public void preservesCallbackFailureUntilTheBodyAndCallbackAreFinished() {
         Registry jobs = new Registry(Clock.systemUTC());
+        jobs.observe(null, true);
         Job<Integer> job = jobs.create(Fixture.class, "one", "callback", "private",
             JobPriority.NORMAL, task -> {
                 jobs.retain(task);
@@ -263,8 +375,11 @@ public class RegistryObservationTest {
         assertTrue(future.isCompletedExceptionally());
         assertEquals(JobState.FAILED, jobs.jobDetail(job.pid()).job().state());
         assertEquals(JobOutcome.FAILED, jobs.recentErrors(1).getFirst().outcome());
+        assertNull(jobs.recentErrors(1).getFirst().name());
         jobs.released(job);
         assertEquals(Long.valueOf(0), jobs.activeCounts().get(LiveState.RUNNING));
+        jobs.observe(null, false);
+        assertNull(jobs.jobDetail(job.pid()));
     }
 
     private static double live(PrometheusMeterRegistry registry, String state) {
@@ -273,7 +388,7 @@ public class RegistryObservationTest {
 
     private static PrometheusMeterRegistry metrics(Registry jobs, Router router) {
         PrometheusMeterRegistry registry = new PrometheusMeterRegistry(PrometheusConfig.DEFAULT);
-        jobs.observe(new JobMetrics(registry, jobs, router));
+        jobs.observe(new JobMetrics(registry, jobs, router), true);
         return registry;
     }
 

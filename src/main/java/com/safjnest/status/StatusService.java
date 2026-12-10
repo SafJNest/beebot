@@ -19,6 +19,9 @@ import com.safjnest.lol.queue.Registry.OperationalJob;
 import com.safjnest.lol.queue.Router;
 import com.safjnest.lol.queue.Router.SchedulerLoad;
 import com.safjnest.lol.queue.job.JobPriority;
+import com.safjnest.lol.queue.job.JobState;
+import com.safjnest.lol.queue.job.JobWait;
+import com.safjnest.lol.queue.job.ProgressScope;
 import com.safjnest.lol.queue.scheduler.AbstractScheduler.Load;
 import com.safjnest.lol.queue.scheduler.AbstractScheduler.QueueLoad;
 import com.safjnest.lol.queue.scheduler.ComputeScheduler;
@@ -38,7 +41,10 @@ public class StatusService {
     private static final int ROUTE_LIMIT = 64;
 
     public record Summary(String instanceId, Map<LiveState, Long> jobs, Workers workers,
-            Map<Component, ComponentHealth.State> health, String freshness) {}
+            Map<Component, ComponentHealth.State> health, String freshness, List<RunningJob> runningJobs) {}
+
+    public record RunningJob(long pid, String name, String phase, JobState state, JobWait waitReason,
+            String patch, ProgressScope scope) {}
 
     public record Workers(int capacity, int occupied, Map<JobPriority, Integer> queued) {}
 
@@ -91,7 +97,10 @@ public class StatusService {
         Workers workers = new Workers(capacity, occupied, Map.copyOf(queues));
         Map<Component, ComponentHealth.State> states = new EnumMap<>(Component.class);
         health.snapshot().forEach((component, snapshot) -> states.put(component, snapshot.state()));
-        return new Summary(jobs.instanceId(), jobs.activeCounts(), workers, Map.copyOf(states), "UNKNOWN");
+        List<RunningJob> running = jobs.activeJobs(8, true).stream()
+            .map(job -> new RunningJob(job.pid(), job.name(), job.phase(), job.state(), job.waitReason(), job.patch(), job.scope()))
+            .toList();
+        return new Summary(jobs.instanceId(), jobs.activeCounts(), workers, Map.copyOf(states), "UNKNOWN", running);
     }
 
     public Items<OperationalJob> jobs() {

@@ -107,6 +107,8 @@ Percorsi Java relativi a `src/main/java/com/safjnest`. Aggiungere i test sotto `
 
 **Verifica Task 3** — Package Maven riuscito con 28 test. Coperti concorrenza, deduplica, cancellazione, callback fallita, attese legittime, progresso multidimensionale, risultati parziali e azzeramento delle metriche live. API e MCP amministrativi verificati in loopback. Il replay completo del catalogo HTTP/MCP e il controllo promtool sono nel contratto metriche. Canary, MariaDB reale e verifica Cloudflare edge restano aperti.
 
+**Revisione prima del Task 4** — Le API amministrative REST restano disponibili con un executor dedicato. Il trasporto MCP amministrativo è rimandato e il protocollo condiviso resta nel MCP pubblico. Lo storico operativo è raccolto solo con exporter e credenziale operativa abilitati.
+
 ### 4. Redis e semantica della cache · P0
 
 **File** — `database/redis/RedisClient.java`, `RedisKey.java` nello stesso package e chiamanti verificati nella matrice sotto. Creare `observability/metrics/CacheMetrics.java`.

@@ -3,9 +3,11 @@ package com.safjnest.lol.queue.job;
 import java.time.Clock;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -16,8 +18,7 @@ import com.safjnest.lol.model.status.JobProgress;
 
 public final class Job<T> {
 
-    private static final int MAX_ACTIVE_PROGRESS = 96;
-    private static final int MAX_FINISHED_PROGRESS = 16;
+    private static final int MAX_FINISHED_DETAILS = 16;
 
     private static final String PENDING = "PENDING";
     private static final String DONE = "DONE";
@@ -25,6 +26,8 @@ public final class Job<T> {
     private static final String FAILED = "FAILED";
 
     public record WaitStatus(JobWait reason, long changedAt) {}
+    public record Context(String patch, ProgressScope scope) {}
+    public record ProgressSnapshot(Map<ProgressKey, WorkProgress> work, boolean detailsEvicted) {}
 
     private static final WaitStatus NO_WAIT = new WaitStatus(JobWait.NONE, 0);
 
@@ -32,9 +35,11 @@ public final class Job<T> {
     private final LongConsumer parentProgress;
     private final Runnable retryObserver;
     private final AtomicLong lastProgress = new AtomicLong();
-    private final Map<ProgressKey, WorkProgress> workProgress = new LinkedHashMap<>();
-    private final LinkedHashMap<ProgressKey, WorkProgress> finishedProgress = new LinkedHashMap<>();
+    private final LinkedHashMap<ProgressKey, WorkProgress> workProgress = new LinkedHashMap<>();
+    private Set<ProgressKey> evictedDetails = Set.of();
+    private int finishedDetails;
     private volatile WaitStatus wait = NO_WAIT;
+    private volatile Context context;
     private volatile JobOutcome reportedOutcome;
     private int successfulItems;
     private int unsuccessfulItems;
@@ -105,6 +110,8 @@ public final class Job<T> {
     public void failed(String value) { terminal(value, FAILED); }
 
     public String phase() { return phase; }
+    public Context context() { return context; }
+    public void context(String patch, ProgressScope scope) { context = new Context(patch, scope); }
     public String currentItem() { return currentItem; }
     public JobProgress progress() {
         int count = progressTotal >= 0 ? progressTotal : total.get();
@@ -122,7 +129,7 @@ public final class Job<T> {
         WorkProgress previous = workProgress.get(key);
         if (current < 0 || (total != null && total < 0))
             throw new IllegalArgumentException("Negative progress");
-        if (previous == null && (workProgress.size() >= MAX_ACTIVE_PROGRESS || finishedProgress.containsKey(key)))
+        if (evictedDetails.contains(key) || (previous != null && previous.finished()))
             return;
 
         long now = clock.millis();
@@ -141,27 +148,39 @@ public final class Job<T> {
 
         ProgressKey key = new ProgressKey(scope, unit);
         WorkProgress progress = workProgress.get(key);
-        if (progress != null && amount > 0)
+        if (progress != null && !progress.finished() && amount > 0)
             workProgress.put(key, progress.addPhysical(amount));
     }
 
     public synchronized void finishWorkProgress(ProgressScope scope, ProgressUnit unit) {
         ProgressKey key = new ProgressKey(scope, unit);
-        WorkProgress progress = workProgress.remove(key);
-        if (progress == null)
+        WorkProgress progress = workProgress.get(key);
+        if (progress == null || progress.finished())
             return;
 
-        finishedProgress.put(key, progress.complete());
-        if (finishedProgress.size() > MAX_FINISHED_PROGRESS)
-            finishedProgress.pollFirstEntry();
+        workProgress.putLast(key, progress.complete());
+        if (scope.detail() && ++finishedDetails > MAX_FINISHED_DETAILS)
+            evictFinishedDetail();
 
         advancedAt(clock.millis());
     }
 
-    public synchronized Map<ProgressKey, WorkProgress> workProgress() {
-        Map<ProgressKey, WorkProgress> snapshot = new LinkedHashMap<>(workProgress);
-        snapshot.putAll(finishedProgress);
-        return Collections.unmodifiableMap(snapshot);
+    public Map<ProgressKey, WorkProgress> workProgress() {
+        return progressSnapshot().work();
+    }
+
+    public synchronized ProgressSnapshot progressSnapshot() {
+        Map<ProgressKey, WorkProgress> snapshot = new LinkedHashMap<>();
+        workProgress.forEach((key, work) -> {
+            if (!key.scope().detail())
+                snapshot.put(key, work);
+        });
+        workProgress.forEach((key, work) -> {
+            if (!work.finished())
+                snapshot.put(key, work);
+        });
+        snapshot.putAll(workProgress);
+        return new ProgressSnapshot(Collections.unmodifiableMap(snapshot), !evictedDetails.isEmpty());
     }
 
     public JobWait waitReason() { return wait.reason(); }
@@ -194,6 +213,25 @@ public final class Job<T> {
     public void advancedAt(long timestamp) {
         lastProgress.accumulateAndGet(timestamp, Math::max);
         parentProgress.accept(timestamp);
+    }
+
+    private void evictFinishedDetail() {
+        ProgressKey oldest = null;
+        for (Map.Entry<ProgressKey, WorkProgress> entry : workProgress.entrySet()) {
+            ProgressKey key = entry.getKey();
+            if (!entry.getValue().finished() || !key.scope().detail())
+                continue;
+            if (oldest == null || key.scope().batch() != null)
+                oldest = key;
+            if (key.scope().batch() != null)
+                break;
+        }
+        workProgress.remove(oldest);
+        if (evictedDetails.isEmpty())
+            evictedDetails = new HashSet<>();
+        // A retry must not reopen an already committed scope.
+        evictedDetails.add(oldest);
+        finishedDetails--;
     }
 
     private synchronized void terminal(String value, String target) {

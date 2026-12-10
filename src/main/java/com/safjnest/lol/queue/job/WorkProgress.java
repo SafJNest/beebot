@@ -5,10 +5,6 @@ import java.util.Objects;
 public record WorkProgress(long current, Long total, long physical, long baseline,
         long startedAt, long updatedAt, boolean finished, WorkPhase phase) {
 
-    public WorkProgress(long current, Long total) {
-        this(current, total, 0, current, 0, 0, false, null);
-    }
-
     public Double percent() {
         return total == null || total <= 0 ? null : Math.min(100.0, current * 100.0 / total);
     }
@@ -16,10 +12,6 @@ public record WorkProgress(long current, Long total, long physical, long baselin
     public Double perSecond() {
         return updatedAt <= startedAt || current <= baseline ? null
             : (current - baseline) * 1000.0 / (updatedAt - startedAt);
-    }
-
-    public Long etaSeconds() {
-        return etaSeconds(perSecond());
     }
 
     public Long etaSeconds(Double rate) {

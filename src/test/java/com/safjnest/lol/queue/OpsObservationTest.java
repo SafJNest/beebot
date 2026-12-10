@@ -2,12 +2,16 @@ package com.safjnest.lol.queue;
 
 import static org.junit.Assert.*;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
 import java.net.InetAddress;
 import java.net.ServerSocket;
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.*;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 
 import org.junit.Test;
@@ -24,11 +28,27 @@ public class OpsObservationTest {
     private static final ObjectMapper JSON = new ObjectMapper();
 
     @Test
-    public void exposesAuthenticatedOperationsAndSeparateReadOnlyMcp() throws Exception {
-        int port;
-        try (ServerSocket socket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
-            port = socket.getLocalPort();
+    public void incompleteAdminBodyDoesNotBlockScrapes() throws Exception {
+        int port = freePort();
+        assertTrue(Observability.start(new Settings.Runtime(false, "test", "test", null,
+            new Settings.Observability(port, TOKEN))));
+        try (Socket stalled = new Socket("127.0.0.1", port); HttpClient client = HttpClient.newHttpClient()) {
+            stalled.setSoTimeout(2000);
+            String headers = "POST /ops/mcp HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer " + TOKEN
+                + "\r\nExpect: 100-continue\r\nContent-Length: 1024\r\n\r\n";
+            stalled.getOutputStream().write(headers.getBytes(StandardCharsets.US_ASCII));
+            BufferedReader response = new BufferedReader(new InputStreamReader(stalled.getInputStream(), StandardCharsets.US_ASCII));
+            assertTrue(response.readLine().startsWith("HTTP/1.1 100"));
+            assertEquals(200, send(client, port, "GET", "/metrics", false, "").statusCode());
+            assertEquals(200, send(client, port, "GET", "/ops/health", true, "").statusCode());
+        } finally {
+            Observability.close();
         }
+    }
+
+    @Test
+    public void exposesAuthenticatedReadOnlyOperations() throws Exception {
+        int port = freePort();
         assertTrue(Observability.start(new Settings.Runtime(false, "test", "test", null,
             new Settings.Observability(port, TOKEN))));
         Registry jobs = Registry.instance();
@@ -36,42 +56,42 @@ public class OpsObservationTest {
 
         try (HttpClient client = HttpClient.newHttpClient()) {
             assertEquals(401, send(client, port, "GET", "/ops/summary", false, "").statusCode());
-            assertEquals(401, send(client, port, "POST", "/ops/mcp", false, "{}").statusCode());
-            assertEquals(405, send(client, port, "POST", "/ops/summary", true, "{}").statusCode());
+            assertEquals(405, send(client, port, "POST", "/ops/summary", true, "").statusCode());
+            assertEquals(404, send(client, port, "GET", "/ops/mcp", true, "").statusCode());
             assertEquals(404, send(client, port, "GET", "/ops/jobs/" + job.pid() + "?instanceId=old", true, "").statusCode());
             assertEquals(404, send(client, port, "GET", "/ops/jobs/" + job.pid(), true, "").statusCode());
 
             jobs.started(job);
+            job.phase("READING");
+            job.context("16.23", new ProgressScope("SOLO", "EUW1", "GOLD", null, null));
             job.setWorkProgress(ProgressScope.GLOBAL, ProgressUnit.GAMES, 8, 24L, WorkPhase.READING);
             job.addPhysicalWork(ProgressScope.GLOBAL, ProgressUnit.GAMES, 10);
             job.setWorkProgress(new ProgressScope("SOLO", "EUW1", "GOLD", 1L, 2L), ProgressUnit.GAMES, 8, null);
 
             String summary = send(client, port, "GET", "/ops/summary", true, "").body();
-            assertEquals(1, JSON.readTree(summary).path("jobs").path("RUNNING").intValue());
+            JsonNode summaryView = JSON.readTree(summary);
+            assertEquals(1, summaryView.path("jobs").path("RUNNING").intValue());
+            JsonNode running = summaryView.path("runningJobs").get(0);
+            assertEquals(job.pid(), running.path("pid").longValue());
+            assertEquals("private-name", running.path("name").asText());
+            assertEquals("READING", running.path("phase").asText());
+            assertEquals("16.23", running.path("patch").asText());
+            assertEquals("SOLO", running.path("scope").path("queue").asText());
             String path = "/ops/jobs/" + job.pid() + "?instanceId=" + jobs.instanceId();
             String detail = send(client, port, "GET", path, true, "").body();
             JsonNode jobView = JSON.readTree(detail);
             assertEquals(jobs.instanceId(), jobView.path("instanceId").asText());
             assertEquals(2, jobView.path("progress").size());
             assertFalse(detail.contains("private-key"));
-            assertFalse(detail.contains("private-name"));
+            JsonNode details = jobView.path("job");
+            assertEquals(running.path("name"), details.path("name"));
+            assertEquals(running.path("phase"), details.path("phase"));
+            assertEquals(running.path("patch"), details.path("patch"));
+            assertEquals(running.path("scope"), details.path("scope"));
 
             for (String endpoint : new String[] { "jobs", "scheduler", "health", "freshness", "errors" })
                 assertEquals(200, send(client, port, "GET", "/ops/" + endpoint, true, "").statusCode());
 
-            JsonNode catalog = JSON.readTree(send(client, port, "POST", "/ops/mcp", true,
-                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}").body());
-            assertEquals(7, catalog.path("result").path("tools").size());
-            JsonNode duplicateMethod = JSON.readTree(send(client, port, "POST", "/ops/mcp", true,
-                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"method\":\"ping\"}").body());
-            assertEquals(-32700, duplicateMethod.path("error").path("code").intValue());
-            String adminInit = send(client, port, "POST", "/ops/mcp", true,
-                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}").body();
-            assertEquals("beebot-ops", JSON.readTree(adminInit).path("result").path("serverInfo").path("name").asText());
-            String mcp = send(client, port, "POST", "/ops/mcp", true,
-                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"get_summary\"}}").body();
-            JsonNode content = JSON.readTree(mcp).path("result").path("content").path(0).path("text");
-            assertEquals(JSON.readTree(summary), JSON.readTree(content.asText()));
             assertEquals(404, send(client, port, "POST", "/mcp", true, "{}").statusCode());
             String scrape = send(client, port, "GET", "/metrics", false, "").body();
             assertFalse(scrape.contains(jobs.instanceId()));
@@ -97,6 +117,12 @@ public class OpsObservationTest {
         } finally {
             jobs.shutdown("test cleanup");
             Observability.close();
+        }
+    }
+
+    private static int freePort() throws Exception {
+        try (ServerSocket socket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            return socket.getLocalPort();
         }
     }
 

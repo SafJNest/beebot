@@ -32,6 +32,7 @@ import com.safjnest.lol.queue.Router;
 import com.safjnest.lol.queue.Router.Submission;
 import com.safjnest.lol.queue.job.Job;
 import com.safjnest.lol.queue.job.JobPriority;
+import com.safjnest.lol.queue.job.ProgressScope;
 import com.safjnest.lol.service.ChampionService;
 import com.safjnest.lol.service.ChampionService.RefreshMode;
 import com.safjnest.lol.service.ProfileService;
@@ -195,6 +196,7 @@ public final class ComputeScheduler extends AbstractScheduler<DatabaseWorkerType
     private static Submission<Void> enqueueChampionNightly(String patch) {
         return submitChampion("champion-data-refresh:" + patch, "champion data refresh patch=" + patch,
             JobPriority.BACKGROUND, job -> {
+                job.context(patch, ProgressScope.GLOBAL);
                 CHAMPION_SERVICE.refresh(patch, false, job);
                 return null;
             });
@@ -206,6 +208,7 @@ public final class ComputeScheduler extends AbstractScheduler<DatabaseWorkerType
         String key = "champion-data-refresh:" + snapshot.patch() + ":full:" + mode.name() + ":" + snapshot.toKey();
         return submitChampion(key, "champion " + mode.name() + " FULL patch=" + snapshot.patch(),
             JobPriority.BACKGROUND, job -> {
+                job.context(snapshot.patch(), progressScope(snapshot));
                 CHAMPION_SERVICE.rebuild(snapshot, mode, job);
                 return null;
             });
@@ -214,7 +217,10 @@ public final class ComputeScheduler extends AbstractScheduler<DatabaseWorkerType
     public static Submission<ChampionService.TierRebuildResult> rebuildChampionTiers(String patch) {
         String selection = patch == null ? "all" : patch;
         return submitChampion("champion-data-refresh:tiers:" + selection, "champion tier rebuild patch=" + selection,
-            JobPriority.BACKGROUND, job -> CHAMPION_SERVICE.rebuildTiers(patch, job));
+            JobPriority.BACKGROUND, job -> {
+                job.context(patch, ProgressScope.GLOBAL);
+                return CHAMPION_SERVICE.rebuildTiers(patch, job);
+            });
     }
 
     public static Submission<Boolean> rebuildProfile(String puuid, LeagueShard shard, ProfileSection section) {
@@ -414,8 +420,10 @@ public final class ComputeScheduler extends AbstractScheduler<DatabaseWorkerType
             ChampionMatrixRequest request = new ChampionMatrixRequest();
             request.tryAddBuild(buildFilter);
             Submission<ChampionService.MatrixRefreshResult> submission = submitChampion(key,
-                "champion stats matrix patch=" + patch + " queue=" + queue.name(), job ->
-                    CHAMPION_SERVICE.refreshStatisticsMatrix(patch, queue, request.startAndGetBuildFilters(), false, job));
+                "champion stats matrix patch=" + patch + " queue=" + queue.name(), job -> {
+                    job.context(patch, new ProgressScope(queue.name(), null, null, null, null));
+                    return CHAMPION_SERVICE.refreshStatisticsMatrix(patch, queue, request.startAndGetBuildFilters(), false, job);
+                });
             request.setSubmission(submission);
             CHAMPION_MATRICES.put(key, request);
             submission.future().whenComplete((result, failure) -> CHAMPION_MATRICES.remove(key, request));
@@ -456,10 +464,17 @@ public final class ComputeScheduler extends AbstractScheduler<DatabaseWorkerType
     private static Submission<Boolean> startChampionBuild(Filter filter) {
         String key = (filter.queue() == GameQueueType.CHERRY ? "champion-arena:" : "champion-build:") + filter.toKey();
         return submitChampion(key, "champion build filter=" + filter.toKey(), job -> {
+            job.context(filter.patch(), progressScope(filter));
             if (CHAMPION_SERVICE.buildFresh(filter))
                 return true;
             return CHAMPION_SERVICE.refreshBuild(filter, job);
         });
+    }
+
+    private static ProgressScope progressScope(Filter filter) {
+        return new ProgressScope(filter.queue() == null ? null : filter.queue().name(),
+            filter.region() == null ? null : filter.region().name(),
+            filter.rank() == null ? null : filter.rank().name(), null, null);
     }
 
     private static <T> Submission<T> submitChampion(String key, String name, Function<Job<T>, T> work) {

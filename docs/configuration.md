@@ -48,20 +48,19 @@ listener within the existing private management path.
 
 | Route | Response |
 | --- | --- |
-| `GET /ops/summary` | Process instance ID, aggregate queued/running/waiting/stall counts, workers, queue depth by priority and component health states. |
+| `GET /ops/summary` | Process instance ID, job and worker counts, queue depths, health and up to eight started jobs, with root jobs first. |
 | `GET /ops/jobs` | Up to 40 active entries, including deduplicated submissions with their source PID when present. |
-| `GET /ops/jobs/{pid}?instanceId={instanceId}` | One job with up to 48 progress rows. Read the instance ID from the summary or job list. A missing or mismatched ID returns 404. |
+| `GET /ops/jobs/{pid}?instanceId={instanceId}` | Job name, phase and up to 48 progress rows. Patch and scope are available when the domain supplies them. A missing or mismatched instance ID returns 404. |
 | `GET /ops/scheduler` | Worker capacity, occupancy and queue depth by priority. Each registered scheduler returns up to 64 queues. |
 | `GET /ops/health` | Current health assessment and the observation and last-success timestamps. |
 | `GET /ops/freshness` | UNKNOWN until publication observations are wired. |
 | `GET /ops/errors` | Up to 40 sanitized terminal job outcomes from bounded in-memory history. |
-| `POST /ops/mcp` | Dedicated authenticated JSON-RPC endpoint with seven read-only tools over the same operations service. |
 
-Completed execution details are retained in memory for the most recent 128
-executions. Restarting changes the instance ID and clears the history. The
-private MCP endpoint supports initialize, ping, tools/list and tools/call. It
-rejects browser Origin headers. A ChatGPT client would need private access and
-the operator credential. The public Iodid MCP remains on its original transport.
+With the exporter and operator credential enabled, BeeBot retains the most
+recent 128 completed execution details in memory. Restarting changes the
+instance ID and clears the history. Operations use a separate bounded executor
+on the loopback listener. Send requests without a body. The administrative MCP
+transport is deferred. The public Iodid MCP is served on its original transport.
 
 ### Canary verification on the VPS
 

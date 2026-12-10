@@ -11,6 +11,10 @@ public record ProgressScope(String queue, String region, String tier, Long group
             throw new IllegalArgumentException("Invalid progress ordinal");
     }
 
+    public boolean detail() {
+        return group != null || batch != null;
+    }
+
     private static void validate(String value) {
         if (value != null && !value.matches("[A-Z0-9_]{1,48}"))
             throw new IllegalArgumentException("Invalid progress dimension");

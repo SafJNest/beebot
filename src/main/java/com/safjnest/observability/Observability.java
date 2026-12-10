@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
@@ -48,7 +49,7 @@ public final class Observability {
         DISABLED.config().meterFilter(MeterFilter.deny());
     }
 
-    private record Exporter(HttpServer server, ThreadPoolExecutor executor, PrometheusMeterRegistry registry,
+    private record Exporter(HttpServer server, ThreadPoolExecutor executor, ThreadPoolExecutor opsExecutor, PrometheusMeterRegistry registry,
             JvmGcMetrics gcMetrics, MariaDbMetrics mariaDb) {}
 
     private static volatile Exporter exporter;
@@ -69,6 +70,7 @@ public final class Observability {
         JvmGcMetrics gcMetrics = null;
         HttpServer server = null;
         ThreadPoolExecutor executor = null;
+        ThreadPoolExecutor opsExecutor = null;
 
         try {
             registry = new PrometheusMeterRegistry(PrometheusConfig.DEFAULT);
@@ -91,16 +93,20 @@ public final class Observability {
 
             PrometheusMeterRegistry scrapeRegistry = registry;
             server.createContext("/metrics", exchange -> scrape(exchange, scrapeRegistry, jobMetrics));
-            server.createContext("/ops/", new OpsHandler(new StatusService(jobs, router, HEALTH),
-                settings.observability().opsBearerToken()));
-            Exporter started = new Exporter(server, executor, registry, gcMetrics, new MariaDbMetrics(registry));
+            String opsToken = settings.observability().opsBearerToken();
+            opsExecutor = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(8),
+                Thread.ofPlatform().daemon().name("beebot-ops-", 0).factory());
+            ThreadPoolExecutor admin = opsExecutor;
+            OpsHandler ops = new OpsHandler(new StatusService(jobs, router, HEALTH), opsToken);
+            server.createContext("/ops/", exchange -> dispatchOps(exchange, admin, ops));
+            Exporter started = new Exporter(server, executor, opsExecutor, registry, gcMetrics, new MariaDbMetrics(registry));
             startDaemon(server);
-            jobs.observe(jobMetrics);
+            jobs.observe(jobMetrics, opsToken != null && !opsToken.isBlank());
             HEALTH.record(Component.EXPORTER, State.UP);
             exporter = started;
             return true;
         } catch (IOException | RuntimeException | LinkageError failure) {
-            release(server, executor, gcMetrics, registry);
+            release(server, executor, opsExecutor, gcMetrics, registry);
             HEALTH.record(Component.EXPORTER, State.DOWN);
             LOG.warn("Cannot start the metrics listener on loopback port {} ({})", port,
                 failure.getClass().getSimpleName());
@@ -130,8 +136,8 @@ public final class Observability {
         Exporter current = exporter;
         exporter = null;
         if (current != null) {
-            Registry.instance().observe(null);
-            release(current.server(), current.executor(), current.gcMetrics(), current.registry());
+            Registry.instance().observe(null, false);
+            release(current.server(), current.executor(), current.opsExecutor(), current.gcMetrics(), current.registry());
             HEALTH.record(Component.EXPORTER, State.DISABLED);
         }
     }
@@ -149,7 +155,7 @@ public final class Observability {
         started.join();
     }
 
-    private static void release(HttpServer server, ThreadPoolExecutor executor, JvmGcMetrics gcMetrics,
+    private static void release(HttpServer server, ThreadPoolExecutor executor, ThreadPoolExecutor opsExecutor, JvmGcMetrics gcMetrics,
             PrometheusMeterRegistry registry) {
         try {
             if (server != null)
@@ -157,6 +163,8 @@ public final class Observability {
         } finally {
             if (executor != null)
                 executor.shutdownNow();
+            if (opsExecutor != null)
+                opsExecutor.shutdownNow();
             try {
                 if (gcMetrics != null)
                     gcMetrics.close();
@@ -164,6 +172,20 @@ public final class Observability {
                 if (registry != null)
                     registry.close();
             }
+        }
+    }
+
+    private static void dispatchOps(HttpExchange exchange, ThreadPoolExecutor executor, OpsHandler handler) {
+        try {
+            executor.execute(() -> {
+                try {
+                    handler.handle(exchange);
+                } catch (IOException ignored) {
+                    // The exchange was closed by the handler.
+                }
+            });
+        } catch (RejectedExecutionException ignored) {
+            exchange.close();
         }
     }
 
