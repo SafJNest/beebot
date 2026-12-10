@@ -18,7 +18,7 @@ import com.safjnest.lol.service.MatchService;
 import com.safjnest.lol.service.StaticDataService;
 import com.safjnest.observability.Observability;
 import com.safjnest.spring.SpringServer;
-import com.safjnest.status.SystemMetricsSampler;
+import com.safjnest.status.LeagueMetricsStore;
 import com.safjnest.status.log.BotLogger;
 import com.safjnest.utils.SafJNest;
 import com.safjnest.utils.twitch.TwitchClient;
@@ -28,6 +28,7 @@ public final class App {
     private static Bot bot;
     private static SpringServer springServer;
     private static ScheduledFuture<?> staticDataRefresh;
+    private static ScheduledFuture<?> leagueMetricsRefresh;
 
     private App() { }
 
@@ -56,7 +57,9 @@ public final class App {
         springServer = startSpring(settings.api());
 
         TwitchClient.init();
-        SystemMetricsSampler.start();
+        if (!settings.runtime().testing())
+            LeagueMetricsStore.refresh();
+        leagueMetricsRefresh = Chronos.scheduleAtFixedRate(LeagueMetricsStore::refresh, 10, 10, TimeUnit.SECONDS);
         QueueHandler.start();
         ComputeScheduler.startChampionRefresh(settings.runtime());
         LeaderboardService.warmupIndexAsync();
@@ -91,6 +94,9 @@ public final class App {
     private static void stop() {
         if (staticDataRefresh != null)
             staticDataRefresh.cancel(false);
+
+        if (leagueMetricsRefresh != null)
+            leagueMetricsRefresh.cancel(false);
 
         if (springServer != null) {
             try {

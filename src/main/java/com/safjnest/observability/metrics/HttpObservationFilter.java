@@ -12,6 +12,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.apache.catalina.connector.ClientAbortException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.slf4j.spi.LoggingEventBuilder;
 import org.springframework.web.servlet.HandlerMapping;
 
 import com.safjnest.observability.metrics.RequestObservation.Completion;
@@ -34,6 +37,8 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 public final class HttpObservationFilter implements Filter, ServletRequestListener {
+
+    private static final Logger ACCESS_LOG = LoggerFactory.getLogger("beebot.http.access");
 
     private static final Duration[] BUCKETS = {
         Duration.ofMillis(5), Duration.ofMillis(10), Duration.ofMillis(25), Duration.ofMillis(50),
@@ -69,8 +74,9 @@ public final class HttpObservationFilter implements Filter, ServletRequestListen
 
     public HttpObservationFilter(MeterRegistry registry) {
         this.registry = registry;
-        mcp = new McpMetrics(registry);
-        Gauge.builder("beebot.http.requests.in.flight", inFlight, AtomicInteger::get).register(registry);
+        mcp = registry == null ? null : new McpMetrics(registry);
+        if (registry != null)
+            Gauge.builder("beebot.http.requests.in.flight", inFlight, AtomicInteger::get).register(registry);
     }
 
     @Override
@@ -120,6 +126,9 @@ public final class HttpObservationFilter implements Filter, ServletRequestListen
             return;
 
         try {
+            logCompletion(result);
+            if (registry == null)
+                return;
             registry.counter("beebot.http.requests", "route", result.route(), "method", result.method(),
                 "status", Integer.toString(result.status())).increment();
             durations.computeIfAbsent(result.route(), route -> latency("beebot.http.request.duration", "route", route, registry))
@@ -133,6 +142,21 @@ public final class HttpObservationFilter implements Filter, ServletRequestListen
         } finally {
             inFlight.decrementAndGet();
         }
+    }
+
+    private static void logCompletion(Completion result) {
+        LoggingEventBuilder event = ACCESS_LOG.atInfo()
+            .addKeyValue("method", result.method())
+            .addKeyValue("route", result.route())
+            .addKeyValue("status", result.status())
+            .addKeyValue("durationMs", TimeUnit.NANOSECONDS.toMillis(result.durationNanos()));
+        if (result.traceId() != null)
+            event.addKeyValue("traceId", result.traceId());
+        if (result.jobPid() != null)
+            event.addKeyValue("jobPid", result.jobPid());
+        if (result.mcp() != null && !"none".equals(result.mcp().tool()))
+            event.addKeyValue("tool", result.mcp().tool());
+        event.log("request completed");
     }
 
     static Timer latency(String name, String key, String value, MeterRegistry registry) {

@@ -7,12 +7,15 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.SpanContext;
 import jakarta.servlet.ServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 public final class RequestObservation {
 
     static final String ATTRIBUTE = RequestObservation.class.getName();
+    public static final ScopedValue<RequestObservation> MCP_REQUEST = ScopedValue.newInstance();
 
     public enum Outcome { READY, PARTIAL, PENDING, NOT_FOUND, ERROR, REDIRECT }
     public enum Termination { COMPLETE, TIMEOUT, CLIENT_ABORT, IO_ERROR, ERROR }
@@ -23,7 +26,7 @@ public final class RequestObservation {
             long toolNanos, WorkerEvent workerEvent) {}
 
     public record Completion(String route, String method, int status, long durationNanos,
-            Outcome outcome, Termination termination, McpCall mcp) {}
+            Outcome outcome, Termination termination, McpCall mcp, String traceId, Long jobPid) {}
 
     private final long startedAt = System.nanoTime();
     private final AtomicBoolean finished = new AtomicBoolean();
@@ -31,6 +34,8 @@ public final class RequestObservation {
     private final AtomicReference<Termination> termination = new AtomicReference<>(Termination.COMPLETE);
     private final HttpServletResponse response;
     private final String method;
+    private final String traceId;
+    private volatile Long jobPid;
     private volatile String route;
     private volatile Outcome outcome;
     private volatile boolean mcp;
@@ -45,6 +50,8 @@ public final class RequestObservation {
     RequestObservation(HttpServletResponse response, String method) {
         this.response = response;
         this.method = method;
+        SpanContext span = Span.current().getSpanContext();
+        traceId = span.isValid() ? span.getTraceId() : null;
     }
 
     public static RequestObservation get(ServletRequest request) {
@@ -55,6 +62,12 @@ public final class RequestObservation {
         RequestObservation observation = current();
         if (observation != null)
             observation.outcome = outcome;
+    }
+
+    public static synchronized void recordJob(long pid) {
+        RequestObservation observation = current();
+        if (observation != null && observation.jobPid == null)
+            observation.jobPid = pid;
     }
 
     public synchronized UUID requestId() {
@@ -110,7 +123,7 @@ public final class RequestObservation {
             : mcpOutcome, toolNanos, workerEvent) : null;
 
         return new Completion(normalizedRoute, method, status, System.nanoTime() - startedAt,
-            functionalOutcome(status, reason, call), reason, call);
+            functionalOutcome(status, reason, call), reason, call, traceId, jobPid);
     }
 
     private Outcome functionalOutcome(int status, Termination reason, McpCall call) {
@@ -135,6 +148,8 @@ public final class RequestObservation {
     }
 
     private static RequestObservation current() {
+        if (MCP_REQUEST.isBound())
+            return MCP_REQUEST.get();
         if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes)
             return get(attributes.getRequest());
         return null;

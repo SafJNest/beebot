@@ -13,6 +13,7 @@ import com.safjnest.lol.queue.scheduler.AbstractScheduler;
 import com.safjnest.lol.queue.scheduler.AbstractScheduler.Load;
 import com.safjnest.lol.queue.scheduler.SyncScheduler;
 import com.safjnest.status.log.BotLogger;
+import com.safjnest.observability.metrics.RequestObservation;
 
 public final class Router {
 
@@ -87,6 +88,7 @@ public final class Router {
             }
             registry.released(job);
         }
+        RequestObservation.recordJob(pid);
         return new Submission<>(pid, future);
     }
 

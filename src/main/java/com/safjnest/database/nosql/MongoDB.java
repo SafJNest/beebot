@@ -378,39 +378,6 @@ public final class MongoDB {
         collectionsReady = false;
     }
 
-    public static long commandCount() {
-        MongoCommandMonitor.ClientOpcounters counters = MongoCommandMonitor.clientOpcounters();
-        return counters.insert() + counters.query() + counters.update()
-                + counters.delete() + counters.command() + counters.getmore();
-    }
-
-    public static MongoServerStatusSnapshot serverStatusSnapshot() {
-        try {
-            Document response = getClient().getDatabase("admin").runCommand(new Document("serverStatus", 1)
-                    .append("opcounters", 1)
-                    .append("connections", 1)
-                    .append("mem", 1));
-            if (response == null) return null;
-            Document opcounters = response.get("opcounters", Document.class);
-            Document connections = response.get("connections", Document.class);
-            Document mem = response.get("mem", Document.class);
-            if (opcounters == null) return null;
-            MongoCommandMonitor.ClientOpcounters counters = new MongoCommandMonitor.ClientOpcounters(
-                    number(opcounters, "insert"),
-                    number(opcounters, "query"),
-                    number(opcounters, "update"),
-                    number(opcounters, "delete"),
-                    number(opcounters, "command"),
-                    number(opcounters, "getmore"));
-            Long currentConnections = connections == null ? null : number(connections, "current");
-            Long residentMb = mem == null ? null : number(mem, "resident");
-            Long virtualMb = mem == null ? null : number(mem, "virtual");
-            return new MongoServerStatusSnapshot(counters, currentConnections, residentMb, virtualMb);
-        } catch (RuntimeException ignored) {
-            return null;
-        }
-    }
-
     public static Document collectionStats(String collection) {
         if (collection == null || collection.isBlank()) throw new IllegalArgumentException("Mongo collection is required");
         return database().runCommand(new Document("collStats", collection).append("scale", 1));

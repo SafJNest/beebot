@@ -66,8 +66,7 @@ public class SpringServer {
 
         Context context = tomcat.addContext(CONTEXT_PATH, new File(".").getAbsolutePath());
         MeterRegistry registry = Observability.enabled() ? Observability.registry() : null;
-        if (registry != null)
-            registerObservation(context, registry, tomcat.getConnector());
+        registerObservation(context, registry, tomcat.getConnector());
         registerFilter(context, "beebotAuth", "/*", new AuthFilter(auth::authenticate));
         registerFilter(context, "lolCors", LOL_API_MAPPING, lolCors());
         registerFilter(context, "lolBearerAuth", LOL_API_MAPPING, new LolBearerAuthFilter(api.lolBearerToken()));
@@ -89,7 +88,7 @@ public class SpringServer {
         HttpObservationFilter observations = new HttpObservationFilter(registry);
         registerFilter(context, "httpObservation", "/*", observations);
         context.addServletContainerInitializer((classes, servletContext) -> servletContext.addListener(observations), Set.of());
-        if (connector.getProtocolHandler() instanceof AbstractProtocol<?> protocol)
+        if (registry != null && connector.getProtocolHandler() instanceof AbstractProtocol<?> protocol)
             Gauge.builder("beebot.http.connections", protocol, AbstractProtocol::getConnectionCount).register(registry);
     }
 

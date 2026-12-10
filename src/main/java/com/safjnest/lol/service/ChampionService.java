@@ -955,7 +955,7 @@ public class ChampionService {
         if (filters == null || filters.isEmpty()) return;
         Set<String> keys = new HashSet<>();
         for (Filter filter : filters) if (filter != null) keys.add(tierListKey(filter));
-        CacheInvalidationService.clearRedis(RedisKey.CHAMPION_TIER_LIST, new ArrayList<>(keys));
+        CacheInvalidationService.clearRedis(new ArrayList<>(keys));
     }
 
     private static boolean isStale(long lastUpdate) {

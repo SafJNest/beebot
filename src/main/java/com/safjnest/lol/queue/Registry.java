@@ -37,6 +37,9 @@ import com.safjnest.lol.queue.scheduler.SyncScheduler;
 import com.safjnest.observability.metrics.JobMetrics;
 import com.safjnest.lol.queue.job.JobState;
 
+import io.opentelemetry.context.Context;
+import io.opentelemetry.context.Scope;
+
 public final class Registry {
 
     private static final int RECENT_LIMIT = 128;
@@ -199,7 +202,7 @@ public final class Registry {
         T result = null;
         Entry<?> previous = current.get();
         current.set(entry);
-        try {
+        try (Scope ignored = entry.traceContext.makeCurrent()) {
             result = job.work().apply(job);
             return result;
         } catch (Throwable exception) {
@@ -228,7 +231,7 @@ public final class Registry {
         Entry<?> entry = entry(job);
         Entry<?> previous = current.get();
         current.set(entry);
-        try {
+        try (Scope ignored = entry.traceContext.makeCurrent()) {
             callback.run();
         } catch (Throwable failure) {
             synchronized (this) {
@@ -664,6 +667,7 @@ public final class Registry {
     private static final class Entry<T> {
 
         private final Job<T> job;
+        private final Context traceContext = Context.current();
         private final CompletableFuture<T> future;
         private final List<Long> children;
         private final Long followingPid;

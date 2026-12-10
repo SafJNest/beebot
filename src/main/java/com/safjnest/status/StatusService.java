@@ -6,12 +6,8 @@ import java.util.Map;
 
 import com.safjnest.lol.model.status.BotStatus;
 import com.safjnest.lol.model.status.LeagueMetrics;
-import com.safjnest.lol.model.status.JvmMetrics;
-import com.safjnest.lol.model.status.MongoMetrics;
 import com.safjnest.lol.model.status.SchedulerStatus;
 import com.safjnest.lol.model.status.JobStatus;
-import com.safjnest.lol.model.status.RedisMetrics;
-import com.safjnest.lol.model.status.SystemMetrics;
 import com.safjnest.lol.queue.Registry;
 import com.safjnest.lol.queue.Registry.JobDetail;
 import com.safjnest.lol.queue.Registry.LiveState;
@@ -61,17 +57,10 @@ public class StatusService {
     }
 
     public BotStatus current() {
-        SampledMetrics sampled = SystemMetricsSampler.snapshot();
-        if (sampled == null) sampled = SampledMetrics.empty();
-
         LeagueMetrics league = leagueMetrics();
         List<SchedulerStatus> dispatchers = dispatcherStatus();
         List<JobStatus> jobStatuses = jobs.statusSnapshot(STATUS_FULL_JOB_DEPTH, STATUS_NEXT_JOB_DEPTH_LIMIT);
-        JvmMetrics process = sampled.jvm();
-        SystemMetrics system = sampled.system();
-        RedisMetrics redis = sampled.redis();
-        MongoMetrics mongo = sampled.mongo();
-        return BotStatus.online(league, dispatchers, jobStatuses, process, system, redis, mongo);
+        return BotStatus.online(league, dispatchers, jobStatuses);
     }
 
     public Summary summary() {

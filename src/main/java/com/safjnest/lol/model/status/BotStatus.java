@@ -1,38 +1,14 @@
 package com.safjnest.lol.model.status;
 
+import java.util.List;
+
 public record BotStatus(
     String status,
     LeagueMetrics league,
-    java.util.List<SchedulerStatus> dispatchers,
-    java.util.List<JobStatus> jobs,
-    JvmMetrics process,
-    SystemMetrics system,
-    RedisMetrics redis,
-    MongoMetrics mongo
+    List<SchedulerStatus> dispatchers,
+    List<JobStatus> jobs
 ) {
-
-    public static final String ONLINE = "online";
-
-    public static BotStatus online(
-        LeagueMetrics league,
-        java.util.List<SchedulerStatus> dispatchers,
-        JvmMetrics process,
-        SystemMetrics system,
-        RedisMetrics redis,
-        MongoMetrics mongo
-    ) {
-        return online(league, dispatchers, java.util.List.of(), process, system, redis, mongo);
-    }
-
-    public static BotStatus online(
-        LeagueMetrics league,
-        java.util.List<SchedulerStatus> dispatchers,
-        java.util.List<JobStatus> jobs,
-        JvmMetrics process,
-        SystemMetrics system,
-        RedisMetrics redis,
-        MongoMetrics mongo
-    ) {
-        return new BotStatus(ONLINE, league, dispatchers, jobs, process, system, redis, mongo);
+    public static BotStatus online(LeagueMetrics league, List<SchedulerStatus> dispatchers, List<JobStatus> jobs) {
+        return new BotStatus("online", league, dispatchers, jobs);
     }
 }

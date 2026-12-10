@@ -5,8 +5,6 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.safjnest.observability.Observability;
 import com.safjnest.observability.metrics.CacheMetrics;
 import com.safjnest.observability.metrics.CacheMetrics.Lookup;
-import com.safjnest.observability.metrics.CacheMetrics.Operation;
-import com.safjnest.observability.metrics.CacheMetrics.Stage;
 import com.safjnest.utils.JsonCodec;
 
 import java.nio.charset.StandardCharsets;
@@ -27,7 +25,6 @@ import redis.clients.jedis.Pipeline;
 import redis.clients.jedis.Response;
 import redis.clients.jedis.Transaction;
 import redis.clients.jedis.exceptions.JedisConnectionException;
-import redis.clients.jedis.exceptions.JedisException;
 import redis.clients.jedis.params.SetParams;
 
 public class RedisClient {
@@ -43,42 +40,15 @@ public class RedisClient {
         NORMAL, CHECK_ONLY, RAW, OPTIONAL, STRICT, BUILD
     }
 
-    private static final class Connection {
-        private final JedisPool pool;
-        private volatile long disabledUntil;
+    private static volatile long disabledUntil;
 
-        private Connection(JedisPool pool) {
-            this.pool = pool;
-        }
-
-        private boolean available() {
-            return System.currentTimeMillis() >= disabledUntil;
-        }
+    private static final class PoolHolder {
+        private static final JedisPool POOL = createPool();
     }
-
-    private static final class DefaultConnection {
-        private static final Connection INSTANCE = new Connection(createPool());
-    }
-
-    private record Fixture(Connection connection, CacheMetrics metrics) {}
 
     @FunctionalInterface
     private interface Decoder<T> {
         T read(String value) throws JsonProcessingException;
-    }
-
-    private static final ScopedValue<Fixture> TEST_CONNECTION = ScopedValue.newInstance();
-
-    static void withPool(JedisPool pool, CacheMetrics metrics, Runnable test) {
-        ScopedValue.where(TEST_CONNECTION, new Fixture(new Connection(pool), metrics)).run(test);
-    }
-
-    private static Connection connection() {
-        return TEST_CONNECTION.isBound() ? TEST_CONNECTION.get().connection() : DefaultConnection.INSTANCE;
-    }
-
-    private static CacheMetrics metrics() {
-        return TEST_CONNECTION.isBound() ? TEST_CONNECTION.get().metrics() : Observability.cache();
     }
 
     private static JedisPool createPool() {
@@ -116,12 +86,12 @@ public class RedisClient {
     public static <T> void set(RedisKey key, T value, Object... args) {
         if (key == null) return;
         String redisKey = key.of(args);
-        set(key, redisKey, JsonCodec.toJson(value), key.ttlSeconds(), Operation.SET);
+        set(redisKey, JsonCodec.toJson(value), key.ttlSeconds());
     }
 
     public static boolean claim(RedisKey key, String value, Object... args) {
         if (key == null) return false;
-        return execute(Operation.SET, key, Access.NORMAL, false, jedis -> {
+        return execute(false, jedis -> {
             int ttl = key.ttlSeconds();
             SetParams params = SetParams.setParams().nx();
             if (ttl > 0) params.ex(ttl);
@@ -130,16 +100,16 @@ public class RedisClient {
     }
 
     public static boolean setValue(String key, String value, int ttlSeconds) {
-        return set(null, key, value, ttlSeconds, Operation.SET);
+        return set(key, value, ttlSeconds);
     }
 
     public static boolean setCached(RedisKey key, String value, Object... args) {
-        return key != null && set(key, key.of(args), value, key.ttlSeconds(), Operation.SET);
+        return key != null && set(key.of(args), value, key.ttlSeconds());
     }
 
-    private static boolean set(RedisKey family, String key, String value, int ttl, Operation operation) {
+    private static boolean set(String key, String value, int ttl) {
         if (key == null || value == null) return false;
-        return execute(operation, family, false, jedis -> {
+        return execute(false, jedis -> {
             if (ttl > 0) jedis.setex(key, ttl, value);
             else jedis.set(key, value);
             return true;
@@ -167,11 +137,11 @@ public class RedisClient {
     }
 
     public static void recordLookup(RedisKey family, Lookup outcome) {
-        observe(metrics(), m -> m.lookup(family, outcome));
+        observe(m -> m.lookup(family, outcome));
     }
 
     public static void recordMongoFallback(RedisKey family) {
-        observe(metrics(), m -> m.mongoFallback(family));
+        observe(m -> m.mongoFallback(family));
     }
 
     public static <T> T get(String key, Class<T> type) {
@@ -204,7 +174,7 @@ public class RedisClient {
 
     private static <T> T read(RedisKey family, String key, Decoder<T> decoder, boolean recordHit) {
         String raw = readRaw(family, key);
-        return raw == null ? null : decode(Operation.GET, family, raw, decoder, recordHit);
+        return raw == null ? null : decode(family, raw, decoder, recordHit);
     }
 
     private static String getRaw(RedisKey family, String key, Lookup present) {
@@ -215,7 +185,7 @@ public class RedisClient {
     }
 
     private static String readRaw(RedisKey family, String key) {
-        AuthValue<String> reply = execute(Operation.GET, family, Access.NORMAL, null,
+        AuthValue<String> reply = execute(Access.NORMAL, null, family, 1,
             jedis -> new AuthValue<>(true, jedis.get(key)));
         if (reply == null) return null;
         if (reply.value() == null)
@@ -238,7 +208,7 @@ public class RedisClient {
     private static <T> Map<String, T> get(RedisKey family, List<String> keys, Class<T> type, boolean recordHit) {
         Map<String, T> result = new HashMap<>();
         if (keys == null || keys.isEmpty()) return result;
-        List<String> values = execute(Operation.MGET, family, Access.NORMAL, null, keys.size(),
+        List<String> values = execute(Access.NORMAL, null, family, keys.size(),
             jedis -> jedis.mget(keys.toArray(new String[0])));
         if (values == null) return result;
         for (int i = 0; i < keys.size(); i++) {
@@ -246,19 +216,18 @@ public class RedisClient {
             if (value == null) {
                 recordLookup(family, Lookup.MISS);
             } else {
-                result.put(keys.get(i), decode(Operation.MGET, family, value, raw -> JsonCodec.readJson(raw, type), recordHit));
+                result.put(keys.get(i), decode(family, value, raw -> JsonCodec.readJson(raw, type), recordHit));
             }
         }
         return result;
     }
 
-    private static <T> T decode(Operation operation, RedisKey family, String raw, Decoder<T> decoder,
+    private static <T> T decode(RedisKey family, String raw, Decoder<T> decoder,
             boolean recordHit) {
         T value;
         try {
             value = decoder.read(raw);
         } catch (JsonProcessingException | RuntimeException ignored) {
-            observe(metrics(), m -> m.failure(operation, Stage.DECODE));
             recordLookup(family, Lookup.INVALID);
             return null;
         }
@@ -270,61 +239,44 @@ public class RedisClient {
     }
 
     public static AuthValue<Object> authEval(String script, List<String> keys, List<String> arguments) {
-        return execute(Operation.AUTH, null, Access.NORMAL, new AuthValue<>(false, null),
+        return execute(new AuthValue<>(false, null),
             jedis -> new AuthValue<>(true, jedis.eval(script, keys, arguments)));
     }
 
     public static AuthValue<String> authGet(String key) {
         AuthValue<String> unavailable = new AuthValue<>(false, null);
         if (key == null) return unavailable;
-        return execute(Operation.AUTH, null, Access.NORMAL, unavailable,
+        return execute(unavailable,
             jedis -> new AuthValue<>(true, jedis.get(key)));
     }
 
     public static boolean authSet(String key, String value, int ttlSeconds) {
-        return ttlSeconds > 0 && set(null, key, value, ttlSeconds, Operation.AUTH);
+        return ttlSeconds > 0 && set(key, value, ttlSeconds);
     }
 
     public static boolean authDelete(String key) {
-        return key != null && delete(null, key, Operation.AUTH);
+        return key != null && delete(key);
     }
 
     public static boolean delete(String key) {
-        return delete(null, key, Operation.DELETE);
-    }
-
-    public static boolean delete(RedisKey family, Object... args) {
-        return family != null && delete(family, family.of(args), Operation.DELETE);
-    }
-
-    private static boolean delete(RedisKey family, String key, Operation operation) {
-        return execute(operation, family, Access.NORMAL, false, jedis -> {
-            long removed = jedis.del(key);
-            observe(metrics(), m -> m.invalidated(family, removed));
+        return execute(false, jedis -> {
+            jedis.del(key);
             return true;
         });
     }
 
     public static void delete(List<String> keys) {
-        delete(null, keys);
-    }
-
-    public static void delete(RedisKey family, List<String> keys) {
         if (keys == null || keys.isEmpty()) return;
-        execute(Operation.DELETE, family, null, jedis -> {
-            long removed = jedis.unlink(keys.toArray(new String[0]));
-            observe(metrics(), m -> m.invalidated(family, removed));
-            return null;
-        });
+        execute(null, jedis -> jedis.unlink(keys.toArray(new String[0])));
     }
 
     public static boolean exists(String key) {
-        return execute(Operation.EXISTS, null, Access.RAW, false, jedis -> jedis.exists(key));
+        return execute(Access.RAW, false, jedis -> jedis.exists(key));
     }
 
     public static long rpush(RedisKey key, String element, Object... args) {
         if (key == null || element == null) return 0;
-        return execute(Operation.LIST, key, 0L, jedis -> {
+        return execute(0L, jedis -> {
             String redisKey = key.of(args);
             long count = jedis.rpush(redisKey, element);
             applyTtl(jedis, redisKey, key.ttlSeconds());
@@ -334,7 +286,7 @@ public class RedisClient {
 
     public static long sadd(RedisKey key, String element, Object... args) {
         if (key == null || element == null) return 0;
-        return execute(Operation.SET_MEMBERS, key, Access.CHECK_ONLY, 0L, jedis -> {
+        return execute(Access.CHECK_ONLY, 0L, jedis -> {
             String redisKey = key.of(args);
             long count = jedis.sadd(redisKey, element);
             applyTtl(jedis, redisKey, key.ttlSeconds());
@@ -343,26 +295,26 @@ public class RedisClient {
     }
 
     public static Set<String> members(String key) {
-        return execute(Operation.SET_MEMBERS, null, Access.RAW, Set.of(), jedis -> {
+        return execute(Access.RAW, Set.of(), jedis -> {
             Set<String> members = jedis.smembers(key);
             return members != null && !members.isEmpty() ? Set.copyOf(members) : Set.of();
         });
     }
 
     public static long countMembers(String key) {
-        return execute(Operation.SET_MEMBERS, null, Access.OPTIONAL, 0L, jedis -> jedis.scard(key));
+        return execute(Access.OPTIONAL, 0L, jedis -> jedis.scard(key));
     }
 
     public static long removeMember(String key, String element) {
-        return execute(Operation.SET_MEMBERS, null, Access.OPTIONAL, 0L, jedis -> jedis.srem(key, element));
+        return execute(Access.OPTIONAL, 0L, jedis -> jedis.srem(key, element));
     }
 
     public static List<String> lrangeAll(String key) {
-        return execute(Operation.LIST, null, Access.RAW, null, jedis -> copyList(jedis.lrange(key, 0, -1)));
+        return execute(Access.RAW, null, jedis -> copyList(jedis.lrange(key, 0, -1)));
     }
 
     public static List<String> popList(String key) {
-        return execute(Operation.TRANSACTION, null, Access.RAW, null, jedis -> {
+        return execute(Access.RAW, null, jedis -> {
             Transaction tx = jedis.multi();
             Response<List<String>> range = tx.lrange(key, 0, -1);
             tx.del(key);
@@ -372,7 +324,7 @@ public class RedisClient {
     }
 
     public static Set<String> smembers(String key) {
-        return execute(Operation.TRANSACTION, null, Access.RAW, Set.of(), jedis -> {
+        return execute(Access.RAW, Set.of(), jedis -> {
             Transaction tx = jedis.multi();
             Response<Set<String>> members = tx.smembers(key);
             tx.del(key);
@@ -397,26 +349,18 @@ public class RedisClient {
     }
 
     public static long ttl(String key) {
-        return ttl(null, key);
-    }
-
-    public static long ttl(RedisKey family, String key) {
         if (key == null) return -2;
-        return execute(Operation.TTL, family, -2L, jedis -> jedis.ttl(key));
+        return execute(-2L, jedis -> jedis.ttl(key));
     }
 
     public static void expire(RedisKey key, Object... args) {
         if (key != null)
-            expire(key, key.of(args), key.ttlSeconds());
+            expire(key.of(args), key.ttlSeconds());
     }
 
     public static void expire(String key, int seconds) {
-        expire(null, key, seconds);
-    }
-
-    public static void expire(RedisKey family, String key, int seconds) {
         if (key == null) return;
-        execute(Operation.EXPIRE, family, null, jedis -> {
+        execute(null, jedis -> {
             applyTtl(jedis, key, seconds);
             return null;
         });
@@ -424,7 +368,7 @@ public class RedisClient {
 
     public static void addPersistentMember(String key, String member) {
         if (key == null || member == null) return;
-        execute(Operation.SET_MEMBERS, null, null, jedis -> {
+        execute(null, jedis -> {
             jedis.sadd(key, member);
             applyTtl(jedis, key, 0);
             return null;
@@ -432,33 +376,17 @@ public class RedisClient {
     }
 
     public static void setPersistent(String key, long value) {
-        set(null, key, Long.toString(value), 0, Operation.SET);
-    }
-
-    public static Long dbSize() {
-        return execute(Operation.SERVER, null, null, Jedis::dbSize);
-    }
-
-    public static Long usedMemory() {
-        return execute(Operation.SERVER, null, null, jedis -> RedisMemoryParser.parseUsedMemory(jedis.info("memory")));
+        set(key, Long.toString(value), 0);
     }
 
     public static boolean sortedSetExists(String key) {
-        return sortedSetExists(null, key);
-    }
-
-    public static boolean sortedSetExists(RedisKey family, String key) {
-        return key != null && execute(Operation.EXISTS, family, false, jedis -> jedis.exists(key));
+        return key != null && execute(false, jedis -> jedis.exists(key));
     }
 
     public static Set<String> existingSortedSets(List<String> keys) {
-        return existingSortedSets(null, keys);
-    }
-
-    public static Set<String> existingSortedSets(RedisKey family, List<String> keys) {
         Set<String> result = new HashSet<>();
         if (keys == null || keys.isEmpty()) return result;
-        return execute(Operation.PIPELINE, family, result, jedis -> {
+        return execute(result, jedis -> {
             Pipeline pipeline = jedis.pipelined();
             List<Response<Boolean>> responses = new ArrayList<>(keys.size());
             for (String key : keys) responses.add(pipeline.exists(key));
@@ -472,25 +400,17 @@ public class RedisClient {
     }
 
     public static void addSortedSet(String key, List<SortedSetEntry> entries) {
-        addSortedSet(null, key, entries);
-    }
-
-    public static void addSortedSet(RedisKey family, String key, List<SortedSetEntry> entries) {
         if (key == null || entries == null || entries.isEmpty()) return;
         requireRedis();
-        execute(Operation.SORTED_SET, family, Access.STRICT, null, jedis -> {
+        execute(Access.STRICT, null, jedis -> {
             writeSortedSet(jedis, key, entries, 0);
             return null;
         });
     }
 
     public static void removeSortedSetMember(String key, byte[] member) {
-        removeSortedSetMember(null, key, member);
-    }
-
-    public static void removeSortedSetMember(RedisKey family, String key, byte[] member) {
         if (key == null || member == null || !available()) return;
-        execute(Operation.SORTED_SET, family, Access.STRICT, null, jedis -> {
+        execute(Access.STRICT, null, jedis -> {
             jedis.eval("if redis.call('TYPE',KEYS[1]).ok=='zset' then return redis.call('ZREM',KEYS[1],ARGV[1]) end; return 0".getBytes(StandardCharsets.UTF_8),
                 List.of(key.getBytes(StandardCharsets.UTF_8)), List.of(member));
             return null;
@@ -501,27 +421,27 @@ public class RedisClient {
             RedisKey redisKey, Object[] values, Consumer<Consumer<SortedSetEntry>> source) {
         String key = redisKey.of(values);
         if (!available()) return false;
-        if (sortedSetExists(redisKey, key)) return true;
+        if (sortedSetExists(key)) return true;
         String temporary = temporaryRedisKey.of(temporaryValues);
         List<SortedSetEntry> batch = new ArrayList<>(SORTED_SET_BATCH_SIZE);
         try {
-            return execute(Operation.SORTED_SET, redisKey, Access.BUILD, false, jedis -> {
+            return execute(Access.BUILD, false, jedis -> {
                 source.accept(entry -> {
                     batch.add(entry);
                     if (batch.size() < SORTED_SET_BATCH_SIZE) return;
-                    timedSortedSet(temporaryRedisKey, () -> writeSortedSet(jedis, temporary, batch, temporaryRedisKey.ttlSeconds()));
+                    writeSortedSet(jedis, temporary, batch, temporaryRedisKey.ttlSeconds());
                     batch.clear();
                 });
                 if (!batch.isEmpty())
-                    timedSortedSet(temporaryRedisKey, () -> writeSortedSet(jedis, temporary, batch, temporaryRedisKey.ttlSeconds()));
-                timedSortedSet(redisKey, () -> jedis.eval("if redis.call('EXISTS',KEYS[2])==1 then return 1 end; "
+                    writeSortedSet(jedis, temporary, batch, temporaryRedisKey.ttlSeconds());
+                jedis.eval("if redis.call('EXISTS',KEYS[2])==1 then return 1 end; "
                     + "if redis.call('EXISTS',KEYS[1])==0 then redis.call('SET',KEYS[2],'','EX',60); return 1 end; "
                     + "redis.call('RENAME',KEYS[1],KEYS[2]); if tonumber(ARGV[1])>0 then redis.call('EXPIRE',KEYS[2],ARGV[1]) else redis.call('PERSIST',KEYS[2]) end; return 1",
-                    List.of(temporary, key), List.of(Integer.toString(redisKey.ttlSeconds()))));
+                    List.of(temporary, key), List.of(Integer.toString(redisKey.ttlSeconds())));
                 return true;
             });
         } finally {
-            delete(temporaryRedisKey, temporary, Operation.DELETE);
+            delete(temporary);
         }
     }
 
@@ -537,24 +457,10 @@ public class RedisClient {
             List.of(key.getBytes(StandardCharsets.UTF_8)), args);
     }
 
-    private static void timedSortedSet(RedisKey family, Runnable command) {
-        CacheMetrics metrics = metrics();
-        long start = metrics == null ? 0 : System.nanoTime();
-        try {
-            command.run();
-        } finally {
-            observe(metrics, m -> m.command(Operation.SORTED_SET, family, System.nanoTime() - start));
-        }
-    }
-
     public static List<Long> reverseRanks(List<String> keys, List<byte[]> members) {
-        return reverseRanks(null, keys, members);
-    }
-
-    public static List<Long> reverseRanks(RedisKey family, List<String> keys, List<byte[]> members) {
         List<Long> result = new ArrayList<>();
         if (keys == null || members == null || keys.size() != members.size()) return result;
-        return execute(Operation.PIPELINE, family, result, jedis -> {
+        return execute(result, jedis -> {
             Pipeline pipeline = jedis.pipelined();
             List<Response<Object>> responses = new ArrayList<>(keys.size());
             for (int index = 0; index < keys.size(); index++)
@@ -568,37 +474,29 @@ public class RedisClient {
     }
 
     public static List<byte[]> reverseRange(String key, long start, long stop) {
-        return reverseRange(null, key, start, stop);
-    }
-
-    public static List<byte[]> reverseRange(RedisKey family, String key, long start, long stop) {
         if (key == null || start < 0 || stop < start) return List.of();
-        return execute(Operation.SORTED_SET, family, List.of(), jedis -> {
+        return execute(List.of(), jedis -> {
             if (!"zset".equals(jedis.type(key))) return List.of();
             return new ArrayList<>(jedis.zrevrange(key.getBytes(StandardCharsets.UTF_8), start, stop));
         });
     }
 
     public static long sortedSetCardinality(String key) {
-        return sortedSetCardinality(null, key);
-    }
-
-    public static long sortedSetCardinality(RedisKey family, String key) {
         if (key == null) return 0;
-        return execute(Operation.SORTED_SET, family, 0L, jedis -> ((Number) jedis.eval(
+        return execute(0L, jedis -> ((Number) jedis.eval(
             "if redis.call('TYPE',KEYS[1]).ok=='zset' then return redis.call('ZCARD',KEYS[1]) end; return 0",
             List.of(key), List.of())).longValue());
     }
 
     public static Long memoryUsage(String key) {
         if (key == null) return null;
-        return execute(Operation.SERVER, null, null, jedis -> jedis.memoryUsage(key));
+        return execute(null, jedis -> jedis.memoryUsage(key));
     }
 
     public static Map<String, Long> getHashLongs(String key) {
         Map<String, Long> result = new HashMap<>();
         if (key == null) return result;
-        return execute(Operation.HASH, null, result, jedis -> {
+        return execute(result, jedis -> {
             for (Map.Entry<String, String> entry : jedis.hgetAll(key).entrySet()) {
                 try { result.put(entry.getKey(), Long.parseLong(entry.getValue())); }
                 catch (NumberFormatException ignored) {}
@@ -614,7 +512,7 @@ public class RedisClient {
             args.add(value.getKey());
             args.add(value.getValue().toString());
         }
-        execute(Operation.HASH, null, Access.STRICT, null, jedis -> {
+        execute(Access.STRICT, null, jedis -> {
             jedis.eval("redis.call('DEL',KEYS[1]); if #ARGV>0 then redis.call('HSET',KEYS[1],unpack(ARGV)) end; return 1", List.of(key), args);
             return null;
         });
@@ -622,7 +520,7 @@ public class RedisClient {
 
     public static void setHashLong(String key, String field, long value) {
         if (key == null || field == null) return;
-        execute(Operation.HASH, null, null, jedis -> {
+        execute(null, jedis -> {
             jedis.hset(key, field, Long.toString(value));
             applyTtl(jedis, key, 0);
             return null;
@@ -631,68 +529,49 @@ public class RedisClient {
 
     public static void removeHashField(String key, String field) {
         if (key == null || field == null) return;
-        execute(Operation.HASH, null, null, jedis -> jedis.hdel(key, field));
+        execute(null, jedis -> jedis.hdel(key, field));
     }
 
     public static void close() {
-        connection().pool.close();
+        PoolHolder.POOL.close();
     }
 
     public static boolean available() {
-        return connection().available();
+        return System.currentTimeMillis() >= disabledUntil;
     }
 
     private static void requireRedis() {
         if (!available()) throw new IllegalStateException("Redis is unavailable");
     }
 
-    private static <T> T execute(Operation operation, RedisKey family, T fallback, Function<Jedis, T> command) {
-        return execute(operation, family, Access.NORMAL, fallback, command);
+    private static <T> T execute(T fallback, Function<Jedis, T> command) {
+        return execute(Access.NORMAL, fallback, command);
     }
 
-    private static <T> T execute(Operation operation, RedisKey family, Access access, T fallback,
-            Function<Jedis, T> command) {
-        return execute(operation, family, access, fallback, operation == Operation.GET ? 1 : 0, command);
+    private static <T> T execute(Access access, T fallback, Function<Jedis, T> command) {
+        return execute(access, fallback, null, 0, command);
     }
 
-    private static <T> T execute(Operation operation, RedisKey family, Access access, T fallback,
+    private static <T> T execute(Access access, T fallback, RedisKey family,
             int lookups, Function<Jedis, T> command) {
-        Connection connection = connection();
-        CacheMetrics metrics = metrics();
-        observe(metrics, m -> m.bindPool(connection.pool));
-        if ((access == Access.NORMAL || access == Access.CHECK_ONLY) && !connection.available()) {
+        if ((access == Access.NORMAL || access == Access.CHECK_ONLY) && !available()) {
             if (lookups > 0)
-                observe(metrics, m -> m.lookup(family, Lookup.UNAVAILABLE, lookups));
+                observe(m -> m.lookup(family, Lookup.UNAVAILABLE, lookups));
             return fallback;
         }
-        Stage stage = Stage.ACQUIRE;
-        long beforeAcquire = metrics == null ? 0 : System.nanoTime();
-        try (Jedis jedis = connection.pool.getResource()) {
-            observe(metrics, m -> m.acquisition(System.nanoTime() - beforeAcquire, true));
-            stage = Stage.COMMAND;
-            long beforeCommand = metrics == null ? 0 : System.nanoTime();
-            T result;
-            try {
-                result = command.apply(jedis);
-            } finally {
-                if (access != Access.BUILD)
-                    observe(metrics, m -> m.command(operation, family, System.nanoTime() - beforeCommand));
-            }
+        boolean acquired = false;
+        try (Jedis jedis = PoolHolder.POOL.getResource()) {
+            acquired = true;
+            T result = command.apply(jedis);
             if (access == Access.NORMAL || access == Access.CHECK_ONLY || access == Access.STRICT)
-                connection.disabledUntil = 0;
-            stage = Stage.RELEASE;
+                disabledUntil = 0;
             return result;
         } catch (RuntimeException failure) {
             if (access == Access.NORMAL || access == Access.STRICT || access == Access.BUILD)
-                connection.disabledUntil = System.currentTimeMillis() + RETRY_AFTER_FAILURE_MS;
-            if (stage == Stage.ACQUIRE)
-                observe(metrics, m -> m.acquisition(System.nanoTime() - beforeAcquire, false));
-            Stage reason = isConnectionFailure(failure) ? Stage.CONNECTION : stage;
-            if (access != Access.BUILD || stage != Stage.COMMAND || failure instanceof JedisException)
-                observe(metrics, m -> m.failure(operation, reason));
+                disabledUntil = System.currentTimeMillis() + RETRY_AFTER_FAILURE_MS;
             if (lookups > 0) {
-                Lookup outcome = stage == Stage.ACQUIRE || reason == Stage.CONNECTION ? Lookup.UNAVAILABLE : Lookup.ERROR;
-                observe(metrics, m -> m.lookup(family, outcome, lookups));
+                Lookup outcome = !acquired || isConnectionFailure(failure) ? Lookup.UNAVAILABLE : Lookup.ERROR;
+                observe(m -> m.lookup(family, outcome, lookups));
             }
             if (access == Access.STRICT || access == Access.BUILD || access == Access.RAW)
                 throw failure;
@@ -712,7 +591,8 @@ public class RedisClient {
         else jedis.persist(key);
     }
 
-    private static void observe(CacheMetrics metrics, Consumer<CacheMetrics> observer) {
+    private static void observe(Consumer<CacheMetrics> observer) {
+        CacheMetrics metrics = Observability.cache();
         if (metrics != null) {
             try {
                 observer.accept(metrics);
