@@ -59,7 +59,7 @@ public class PatchUtils {
 		return secondSeparator < 0 ? value : value.substring(0, secondSeparator);
 	}
 
-	private static int comparePatches(String left, String right) {
+	public static int comparePatches(String left, String right) {
 		String[] leftParts = left.split("\\.");
 		String[] rightParts = right.split("\\.");
 		int length = Math.max(leftParts.length, rightParts.length);

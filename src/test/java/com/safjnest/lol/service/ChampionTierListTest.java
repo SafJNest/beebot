@@ -1,7 +1,6 @@
 package com.safjnest.lol.service;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 import java.util.List;
@@ -64,9 +63,38 @@ public class ChampionTierListTest {
         assertTrue(result.facets().queue().contains(new Option<>(flex, 1, false)));
         assertTrue(result.facets().queue().contains(new Option<>(solo, 0, true)));
         assertTrue(result.facets().lane().contains(new Option<>("TOP", 1, false)));
+        assertTrue(result.patches().isEmpty());
+    }
+
+    @Test
+    public void globalCoverageIncludesPublishedPatchesAndAppliesChampionSelection() {
+        GameQueueType solo = GameQueueType.TEAM_BUILDER_RANKED_SOLO;
+        Map<ChampionStatsScope, ChampionTierManifest> manifests = Map.of(
+            scope("16.4", solo), manifest(412, "UTILITY", 7),
+            scope("16.24", solo), manifest(99, "TOP", 14),
+            scope("16.24", GameQueueType.ARAM), manifest(412, "NONE", 20));
+
+        ChampionFacets.Query all = new ChampionFacets.Query(List.of(), null, null, null, null, null, null);
+        ChampionFacets result = ChampionService.championFacets(all, manifests);
+        assertEquals(List.of("16.4", "16.24"), result.patches().stream().map(ChampionFacets.Patch::patch).toList());
         assertEquals(List.of(412), result.patches().getLast().queues().get(GameQueueType.ARAM).get("ALL"));
-        assertNotNull(result.patches().getFirst().queues().get(flex));
-        assertTrue(result.patches().getFirst().queues().get(flex).isEmpty());
+
+        ChampionFacets.Query champion = new ChampionFacets.Query(List.of(), null, null, null, 412, null, null);
+        ChampionFacets filtered = ChampionService.championFacets(champion, manifests);
+        assertEquals(Map.of(GameQueueType.ARAM, Map.of("ALL", List.of(412))), filtered.patches().getLast().queues());
+        assertTrue(filtered.facets().champion().contains(new Option<>(99, 1, false)));
+    }
+
+    @Test
+    public void selectingOnePatchPreservesAlternativesFromAllPublishedPatches() {
+        GameQueueType solo = GameQueueType.TEAM_BUILDER_RANKED_SOLO;
+        ChampionFacets.Query query = new ChampionFacets.Query(List.of(), "16.24", null, null, null, null, null);
+        ChampionFacets result = ChampionService.championFacets(query, Map.of(
+            scope("16.4", solo), manifest(412, "UTILITY", 7),
+            scope("16.24", solo), manifest(99, "TOP", 14)));
+
+        assertEquals(List.of("16.24"), result.patches().stream().map(ChampionFacets.Patch::patch).toList());
+        assertEquals(List.of(new Option<>("16.4", 1, false), new Option<>("16.24", 1, true)), result.facets().patch());
     }
 
     private static ChampionStatsScope scope(String patch, GameQueueType queue) {
