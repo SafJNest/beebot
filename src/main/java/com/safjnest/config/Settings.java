@@ -29,14 +29,38 @@ public record Settings(Runtime runtime, Api api, BotSettings bot, ServiceSetting
         return database.getDatabaseName();
     }
 
-    public record Runtime(boolean testing, String host, String bot, ChampionRefresh championRefresh) {
+    public record Runtime(boolean testing, String host, String bot, ChampionRefresh championRefresh,
+            Observability observability) {
         public Runtime(boolean testing, String host, String bot) {
-            this(testing, host, bot, null);
+            this(testing, host, bot, null, null);
+        }
+
+        public Runtime(boolean testing, String host, String bot, ChampionRefresh championRefresh) {
+            this(testing, host, bot, championRefresh, null);
         }
 
         public Runtime {
             if (championRefresh == null)
                 championRefresh = new ChampionRefresh(null, null, null, null, null, null);
+            if (observability == null)
+                observability = new Observability(0);
+        }
+    }
+
+    public record Observability(int metricsPort,
+            @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) String opsBearerToken) {
+        public Observability(int metricsPort) {
+            this(metricsPort, null);
+        }
+
+        @Override
+        public String toString() {
+            return "Observability[metricsPort=" + metricsPort + "]";
+        }
+
+        public Observability {
+            if (metricsPort < 0 || metricsPort > 65535)
+                throw new IllegalArgumentException("Invalid metrics port");
         }
     }
 

@@ -70,6 +70,15 @@ public final class JobQueue {
         }
     }
 
+    public int size(JobPriority priority) {
+        lock.lock();
+        try {
+            return lane(priority).size();
+        } finally {
+            lock.unlock();
+        }
+    }
+
     public List<Job<?>> snapshot(int maxSize) {
         lock.lock();
         try {

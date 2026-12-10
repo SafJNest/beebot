@@ -2,6 +2,7 @@ package com.safjnest.lol.queue;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 
@@ -25,6 +26,10 @@ public final class Router {
 
     public static Router global() {
         return GLOBAL;
+    }
+
+    public synchronized List<AbstractScheduler<?>> schedulers() {
+        return List.copyOf(schedulers.values());
     }
 
     public synchronized void register(AbstractScheduler<?> scheduler) {

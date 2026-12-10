@@ -2,6 +2,8 @@ package com.safjnest.lol.queue.scheduler;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.EnumMap;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
@@ -138,6 +140,33 @@ public abstract class AbstractScheduler<R> {
         for (JobWorker<R> worker : stoppedWorkers) worker.awaitStopped();
     }
 
+    public record QueueLoad(String route, int capacity, int occupied, Map<JobPriority, Integer> queued) {}
+
+    public List<QueueLoad> operationalLoad(int limit) {
+        List<QueueLoad> result = new ArrayList<>();
+        for (Map.Entry<R, JobWorker<R>> entry : workers.entrySet()) {
+            JobWorker<R> worker = entry.getValue();
+            Map<JobPriority, Integer> queued = new EnumMap<>(JobPriority.class);
+            for (JobPriority priority : JobPriority.values())
+                queued.put(priority, worker.queued(priority));
+            result.add(new QueueLoad(routeName(entry.getKey()), worker.availableForWork() ? 1 : 0,
+                worker.occupied() ? 1 : 0, Map.copyOf(queued)));
+        }
+        return result.stream().sorted(java.util.Comparator.comparing(QueueLoad::route)).limit(limit).toList();
+    }
+
+    public int capacity() {
+        return (int) workers.values().stream().filter(JobWorker::availableForWork).count();
+    }
+
+    public int occupied() {
+        return (int) workers.values().stream().filter(JobWorker::occupied).count();
+    }
+
+    public int queued(JobPriority priority) {
+        return workers.values().stream().mapToInt(worker -> worker.queued(priority)).sum();
+    }
+
     public final SchedulerStatus snapshot() {
         synchronized (lifecycleLock) {
             List<QueueStatus> statuses = new ArrayList<>();
@@ -156,7 +185,8 @@ public abstract class AbstractScheduler<R> {
 
     public final Throwable execute(Job<?> job, R queueRoute, int worker) {
         try {
-            registry.started(job);
+            if (!registry.started(job))
+                return null;
             onStarted(job);
             registry.execute(job);
             onBodyCompleted(job);

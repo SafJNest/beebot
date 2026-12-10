@@ -6,6 +6,8 @@ import com.safjnest.discord.auth.DiscordAuthService.Authorization;
 import com.safjnest.discord.auth.DiscordAuthService.Session;
 import com.safjnest.exception.Exception;
 import com.safjnest.exception.Exception.Type;
+import com.safjnest.observability.metrics.RequestObservation;
+import com.safjnest.observability.metrics.RequestObservation.SessionEvent;
 import com.safjnest.spring.config.AuthFilter;
 
 import jakarta.servlet.http.HttpServletResponse;
@@ -52,12 +54,15 @@ public class DiscordAuthController {
         if (request == null)
             throw new Exception(Type.INVALID_REQUEST, "invalid_request", "A JSON request body is required");
 
-        return auth.exchangeSession(context, request.code(), request.state(), request.redirectUri());
+        Session session = auth.exchangeSession(context, request.code(), request.state(), request.redirectUri());
+        RequestObservation.recordSession(SessionEvent.CREATED);
+        return session;
     }
 
     @PostMapping("/auth/logout")
     public ResponseEntity<Void> logout(@RequestAttribute(AuthFilter.AUTH_CONTEXT) AuthContext context) {
         auth.logout(context);
+        RequestObservation.recordSession(SessionEvent.LOGOUT);
 
         return ResponseEntity.noContent().build();
     }

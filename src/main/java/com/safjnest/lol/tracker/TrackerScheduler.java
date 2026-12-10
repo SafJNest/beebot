@@ -11,6 +11,7 @@ import com.safjnest.bot.Chronos.ChronoTask;
 import com.safjnest.lol.service.RankService;
 import com.safjnest.status.log.BotLogger;
 import com.safjnest.lol.queue.job.Job;
+import com.safjnest.lol.queue.job.JobWait;
 import com.safjnest.utils.TimeConstant;
 
 import no.stelar7.api.r4j.basic.constants.types.lol.GameQueueType;
@@ -57,7 +58,15 @@ public final class TrackerScheduler {
     }
 
     public static void awaitTracking(Job<?> job) {
-        submitWhenTrackingIdle(() -> job.phase("WAITING_FOR_TRACKER"), () -> null);
+        JobWait previous = job.waitReason();
+        try {
+            submitWhenTrackingIdle(() -> {
+                job.phase("WAITING_FOR_TRACKER");
+                job.waitReason(JobWait.DEPENDENCY);
+            }, () -> null);
+        } finally {
+            job.waitReason(previous);
+        }
     }
 
     public static <T> T submitWhenTrackingIdle(Runnable onPause, Supplier<T> submit) {

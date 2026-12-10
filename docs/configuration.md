@@ -5,6 +5,38 @@ integrations. It loads one YAML configuration at startup with Jackson. The file
 contains `runtime`, `api`, `bot` and `services`. Each integration keeps its
 settings type under `com.safjnest.config`.
 
+## Metrics listener
+
+Set a free port in `beebot.yml` to enable the Task 1 exporter. The listener binds to `127.0.0.1` and is separate from the public API.
+
+```yaml
+runtime:
+  observability:
+    metricsPort: 9464
+```
+
+Run `curl --fail http://127.0.0.1:9464/metrics` from the BeeBot host. For a Prometheus process in the same network namespace, add this scrape job.
+
+```yaml
+scrape_configs:
+  - job_name: beebot
+    scrape_interval: 10s
+    scrape_timeout: 2s
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["127.0.0.1:9464"]
+```
+
+To roll back exposure, set `metricsPort: 0` or remove the block, then restart BeeBot and remove the scrape target. A bind error logs a startup warning and BeeBot continues without the exporter. Deploy metadata is read from the build artifact. See the [metrics contract](../ops/observability/metrics.md) for series, coverage and annotation queries.
+
+### Canary verification on the VPS
+
+Use a planned existing-instance replacement to validate in production. Stop the previous BeeBot instance and confirm its process has exited before starting the candidate with the same service configuration. Confirm there is one scheduler and one production worker set. A parallel process is appropriate only in an isolated environment with scheduler and external production writes disabled and separate data and credentials.
+
+On the VPS verify the single loopback target, close/reopen and port rollback, JVM and MariaDB pool signals, HTTP/MCP samples and cardinality. Compare comparable windows with the exporter enabled and disabled using CPU, heap after GC, request p95, scrape duration and size, disk and active series. Check origin headers through the configured edge with authorized read-only requests. An absent endpoint is distinct from an old health value. Health evidence older than 60 s appears as UNKNOWN, retaining observation and success timestamps. Explicit DISABLED remains stable. No scrape initiates a database query or a health probe.
+
+The H2 benchmark is a local microbenchmark. Validate the real MariaDB pool and the shared `AbstractDB` timings on the VPS or an isolated MariaDB fixture. JDBC calls issued directly by DAOs are covered by pool-level metrics only.
+
 ## Choose the instance configuration
 
 Copy [the example YAML](../beebot.example.yml) to `beebot.yml` in the project

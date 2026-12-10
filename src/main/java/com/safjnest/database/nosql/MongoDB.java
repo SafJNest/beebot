@@ -130,8 +130,8 @@ public final class MongoDB {
     private static final String COMPRESSED_STORAGE_ENGINE_CONFIG = "block_compressor=zstd";
     private static final String MATCH_INDEX_COLLECTION = "match_index";
     private static final Logger CHAMPION_INPUT_LOG = LoggerFactory.getLogger("ChampionInput");
-    private static final int CHAMPION_MATCH_BATCH_SIZE = 10_000;
-    private static final int CHAMPION_EVENT_BATCH_SIZE = 5_000;
+    public static final int CHAMPION_MATCH_BATCH_SIZE = 10_000;
+    public static final int CHAMPION_EVENT_BATCH_SIZE = 5_000;
     private static final int CHAMPION_TIMELINES_IN_FLIGHT = 8;
     private static final List<String> CHAMPION_BUILD_PARTICIPANT_PROJECTION_FIELDS = List.of(
             "participants.id", "participants.puuid", "participants.champion", "participants.lane", "participants.win",

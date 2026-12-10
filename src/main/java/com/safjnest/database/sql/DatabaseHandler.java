@@ -8,6 +8,10 @@ import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import com.safjnest.config.DatabaseSettings;
 import com.safjnest.config.Settings;
+import com.safjnest.observability.Observability;
+import com.safjnest.observability.health.ComponentHealth.Component;
+import com.safjnest.observability.health.ComponentHealth.State;
+import com.safjnest.observability.metrics.MariaDbMetrics;
 
 
 // TheAllHandler che gestisce connessioni e quuery a livello query e cose varie
@@ -42,14 +46,33 @@ public class DatabaseHandler {
         config.setConnectionTimeout(10000);
         config.setMaxLifetime(1800000);
 
-        dataSource = new HikariDataSource(config);
+        MariaDbMetrics metrics = Observability.mariaDb();
+        if (metrics != null)
+            metrics.bindPool(config);
+
+        try {
+            dataSource = new HikariDataSource(config);
+            Observability.health().record(Component.MARIADB, State.UP);
+        } catch (RuntimeException failure) {
+            Observability.health().record(Component.MARIADB, State.DOWN);
+            throw failure;
+        }
     }
 
     protected static Connection getConnection(String db) throws SQLException {
         if (dataSource == null) {
             throw new IllegalStateException("Call initialize() first!");
         }
-        Connection conn = dataSource.getConnection();
+        Connection conn;
+        try {
+            conn = dataSource.getConnection();
+            if (Observability.mariaDb() != null)
+                Observability.health().confirmAvailable(Component.MARIADB);
+        } catch (SQLException failure) {
+            if (Observability.mariaDb() != null)
+                Observability.health().record(Component.MARIADB, State.DEGRADED);
+            throw failure;
+        }
 
         // Switch to subclass database
         try (Statement stmt = conn.createStatement()) {

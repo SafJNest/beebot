@@ -1,0 +1,96 @@
+# BeeBot metrics contract
+
+## Task 1 — Exporter, JVM, pool and deployment identity
+
+Metrics are available from the BeeBot origin on the configured loopback listener. Sample every 10 seconds. Series below use Prometheus names. Timer families export `_count`, `_sum` and `_max`. Their means use rates of counts and sums. A scrape reads the process, JVM, and in-memory pool or health state.
+
+| Series | Type and unit | Labels | Source and meaning | Grafana query | Verification |
+| --- | --- | --- | --- | --- | --- |
+| `beebot_build_info` | Gauge, 1 | `version`, `commit`, `dirty`, `java_version` | JAR manifest, build-time Git metadata and running JVM. `unknown` when build metadata is absent. | `beebot_build_info` | Exporter and packaged JAR checks |
+| `beebot_start_time_seconds` | Gauge, Unix seconds | None | JVM start time from its runtime MXBean. | `time() - beebot_start_time_seconds` | Exporter test |
+| `beebot_champion_timeline_workers_configured` | Gauge, workers | None | Effective static runtime setting. Worker occupancy is measured separately later. | `beebot_champion_timeline_workers_configured` | Exporter test with 3 workers |
+| `beebot_champion_timeline_parser_info` | Gauge, 1 | `strategy` | Configured parsing branch, `streaming` or `json_object`. | `beebot_champion_timeline_parser_info` | Exporter test with object parser |
+| `beebot_champion_batch_size_configured` | Gauge, items | `kind` | Configured filter batch and current match, event and delta limits used in code. | `beebot_champion_batch_size_configured` | Exporter test with all four kinds |
+| `beebot_component_state` | Gauge, one-hot | `component`, `state` | Exporter startup and shutdown, HTTP startup and completed requests, MariaDB pool initialization and checkouts. Enum state domain. Observations older than 60 s become UNKNOWN, except explicit DISABLED. | `beebot_component_state == 1` | State transitions and port collision |
+| `beebot_component_observed_timestamp_seconds`, `beebot_component_last_success_timestamp_seconds` | Gauge, Unix seconds | `component` | Last health evidence and last successful evidence. Unknown timestamps are NaN. | `time() - beebot_component_last_success_timestamp_seconds` | Fixed-clock health test |
+| `beebot_component_consecutive_failures` | Gauge, observations | `component` | Consecutive failed or degraded observations, cleared on recovery or explicit reset. | `beebot_component_consecutive_failures > 0` | Fixed-clock health test |
+| `jvm_memory_{used,committed,max}_bytes`, `jvm_buffer_{count_buffers,memory_used_bytes,total_capacity_bytes}` when emitted by the installed JDK binder | Gauge, bytes or buffers | `area`, `id` or `id` only | Micrometer JVM memory binder. Memory pools and direct buffers. | `sum by (area) (jvm_memory_used_bytes)` | Scrape and JDK pool labels |
+| `jvm_gc_pause_seconds`, `jvm_gc_concurrent_phase_time_seconds` when emitted | Timer, seconds | Bounded JVM `action`, `cause`, `gc` where present | Micrometer GC listener. Pause and concurrent phase timing are separate. | `rate(jvm_gc_pause_seconds_sum[5m])` | Binder lifecycle and scrape |
+| `jvm_gc_memory_{allocated,promoted}_bytes_total`, `jvm_gc_{live_data_size,max_data_size}_bytes`, `jvm_gc_cpu_time_ns_total` | Counters bytes/nanoseconds and gauges bytes | None | JDK GC listener allocation, promotion, long-lived heap, and CPU time attributable to GC. Availability depends on GC. | `rate(jvm_gc_memory_allocated_bytes_total[5m])` | Binder lifecycle and scrape |
+| `jvm_threads_{live,daemon,peak,states}_threads`, `jvm_threads_started_threads_total` | Gauges and counter, threads | `state` for states | JVM ThreadMXBean via Micrometer. No application or worker IDs. | `jvm_threads_live_threads` | Exporter scrape |
+| `jvm_classes_loaded_classes`, `jvm_classes_{loaded_count,unloaded}_classes_total` | Gauge and counter, classes | None | JVM class loader MXBean. | `jvm_classes_loaded_classes` | Exporter scrape |
+| `process_cpu_usage`, `system_cpu_usage`, `system_cpu_count`, `system_load_average_1m` and `process_cpu_time_ns_total` where supported | Gauge and counter, ratio/cores/nanoseconds as exposed by binders | None | Processor binder and platform MXBean. CPU usage is recent load, not a percent-point gauge. | `100 * process_cpu_usage` | Exporter scrape |
+| `hikaricp_connections`, `hikaricp_connections_{active,idle,pending,max,min}` | Gauge, connections/requesters | `pool` | Hikari tracker, actual open, in use, idle, waiters and configured maximum/minimum. | `hikaricp_connections_active / hikaricp_connections_max` | Saturated Hikari fixture |
+| `hikaricp_connections_{acquire,usage,creation}_seconds` | Timer, seconds | `pool` | Hikari acquisition, time borrowed, and connection creation. Usage is not SQL execution time. | `rate(hikaricp_connections_acquire_seconds_sum[5m]) / rate(hikaricp_connections_acquire_seconds_count[5m])` | Saturated Hikari fixture |
+| `hikaricp_connections_timeout_total` | Counter, timeouts | `pool` | Failed checkout at the pool timeout. | `increase(hikaricp_connections_timeout_total[5m])` | Saturated Hikari fixture |
+| `beebot_mariadb_operation_seconds` | Timer, seconds | `operation` in `query,transaction,commit,rollback` and `outcome` in `success,error` | `AbstractDB` statement execution through row consumption, transaction elapsed after checkout through commit or error recovery, and explicit commit/rollback in its shared helpers. DAO calls that execute directly are outside this timer. No query text or values. | `sum by (operation,outcome) (rate(beebot_mariadb_operation_seconds_sum[5m])) / sum by (operation,outcome) (rate(beebot_mariadb_operation_seconds_count[5m]))` | SQL metric outcomes and exporter tests |
+
+### Grafana deployment annotations
+
+Use the following Prometheus annotation query with a 1-minute evaluation step. The annotation text can show `commit`, `dirty`, `version` and `java_version`. This indicates observed process restarts. On first adoption there may be no earlier start sample. Compare the commit label to tell a new build from a restart of the same build.
+
+```promql
+beebot_build_info
+  and on (job, instance)
+  (changes(beebot_start_time_seconds[1m]) > 0)
+```
+
+For worker or parser performance comparisons, use the configurations above as separate panels, aligned by time with the annotations. A working tree build reports `dirty="true"` when Git detects uncommitted changes. Git and Java version labels are confined to the build-info series. No scrape probes or retries are made from BeeBot to Prometheus or Grafana. Production dashboard provisioning follows in task 8.
+
+### Local cost check
+
+BeeBot 10.0 packaged JAR, Java 26.0.2 on macOS, Hikari backed by one in-memory H2 connection. Three alternating exporter-off/on runs with 300,000 warmed-up checkouts each. Each on run also measured 100 sequential local scrapes after warming up the HTTP path.
+
+| Signal | Observed |
+| --- | --- |
+| Heap after requested GC | Median 15.11 MB off, 16.81 MB on, approximately +1.71 MB |
+| Process CPU for checkout loop | Median 50.80 ms off, 104.37 ms on, approximately +0.18 µs per checkout |
+| Scrape duration | p95 4.71–10.56 ms across the three runs |
+| Scrape payload | Approximately 14.6 kB and 134 samples with the test pool |
+
+The checkout loop isolates the exporter and Hikari hooks. It does not model real MariaDB RTT, full BeeBot traffic, SQL payloads or production CPU/GC behavior. The CPU delta is a baseline to compare against on the canary, not a live budget verdict.
+
+## Task 2 — HTTP, MCP and authentication
+
+BeeBot origin only. Each family below is produced at request completion except occupancy gauges. MVC routes are the templates selected by Spring. MCP has the fixed route `/mcp`. An early rejection, a preflight resolved before MVC, or a request without a handler is `unmatched`. Methods use a fixed HTTP set plus `OTHER`, and status is the final numeric status observed by Tomcat. There are no raw URLs, IDs, origin headers, credentials, exception messages or request/response bodies in labels.
+
+| Series | Type and unit | Labels | Source and meaning | Grafana query | Verification |
+| --- | --- | --- | --- | --- | --- |
+| `beebot_http_requests_total` | Counter, requests | `route,method,status` | One Tomcat request destruction after synchronous processing or the last async cycle. Includes early rejection and preflight. | `sum(rate(beebot_http_requests_total[5m]))` for req/s, multiply by 60 for req/min | Auth, CORS, 404, 500, MCP, repeated async |
+| `beebot_http_requests_in_flight` | Gauge, requests | None | Increment before auth/CORS, decrement at final completion. Includes requests that have suspended for async. | `sum(beebot_http_requests_in_flight)` | One suspended async request, four occupied MCP calls, zero after completion |
+| `beebot_http_request_duration_seconds` | Classic histogram, seconds | `route`, plus `le` for buckets | Monotonic time from ingress filter to Tomcat request destruction. Includes async wait. Fixed buckets below. | `histogram_quantile(0.95, sum by (route,le) (rate(beebot_http_request_duration_seconds_bucket[5m])))` | Template route and bucket scrape |
+| `beebot_http_outcomes_total` | Counter, requests | `route,outcome` | Explicit API result where classified, MCP result, otherwise final HTTP semantics. Values `ready,partial,pending,not_found,error,redirect`. | `sum by (route,outcome) (rate(beebot_http_outcomes_total[5m]))` | Partial on 200, HTTP status, MCP tool and protocol errors |
+| `beebot_http_terminations_total` | Counter, events | `reason` | First abnormal termination observed. Values `timeout,client_abort,io_error,error`. Client abort requires a Tomcat client-abort exception. | `sum by (reason) (increase(beebot_http_terminations_total[5m]))` | Async timeout and unhandled server exception |
+| `beebot_http_body_declared_bytes` | Summary, bytes | `direction` = `request,response` | Content-Length if known at ingress or completion. Counts explicit zero values. Skips unknown lengths, HEAD responses and bodyless status responses. | `sum by (direction) (rate(beebot_http_body_declared_bytes_sum[5m]))` | MCP JSON response and regular HTTP |
+| `beebot_http_connections` | Gauge, connections | None | Active connector sockets from Tomcat protocol handler. Includes keep-alive sockets. | `sum(beebot_http_connections)` | Embedded Tomcat connector check |
+| `beebot_http_auth_checks_total` | Counter, requests | `scheme,outcome` | Last observed BeeBot/LoL auth-filter decision per request. Schemes `beebot,lol`. Outcomes `allowed,denied,invalid_session,error`. Skips preflight short-circuited ahead of auth. | `sum by (scheme,outcome) (rate(beebot_http_auth_checks_total[5m]))` | Real LoL bearer filter and injected BeeBot rejection |
+| `beebot_http_auth_sessions_total` | Counter, session actions | `event` | Successful Discord session exchange or logout at the controller, `created,logout`. Expiry, revocation or absence detected as `invalid_session` cannot be distinguished reliably by the existing auth lookup. | `sum by (event) (increase(beebot_http_auth_sessions_total[5m]))` | Controller path and request context completion |
+| `beebot_mcp_requests_total` | Counter, MCP requests | `method,version,outcome` | RPC or transport outcome independent of HTTP status. Method from fixed RPC set or `preflight,other`. Protocol versions from catalog or `unspecified,unsupported`. Outcomes `ready,partial,pending,rpc_error,tool_error,timeout,busy,rate_limited,rejected`. | `sum by (outcome) (rate(beebot_mcp_requests_total[5m]))` | 200 RPC failure, supported/unsupported protocol, 429 |
+| `beebot_mcp_tool_calls_total` | Counter, tool attempts | `tool,outcome` | Named catalog tool that reaches call handling, including invalid tool arguments caught in call handling, deadline and busy rejection. Unknown names are only counted at the RPC level. | `sum by (tool,outcome) (rate(beebot_mcp_tool_calls_total[5m]))` | Ready, tool error, partial, busy, timeout |
+| `beebot_mcp_tool_duration_seconds` | Classic histogram, seconds | `tool`, plus `le` for buckets | From tool call entry to the measured result, including argument validation and serialization of structured data. Outer HTTP timings include transport and envelope. | `histogram_quantile(0.99, sum by (tool,le) (rate(beebot_mcp_tool_duration_seconds_bucket[5m])))` | Tool timer recorded exactly once |
+| `beebot_mcp_workers_active`, `beebot_mcp_workers_capacity` | Gauges, workers | None | Active executor threads and configured limit. No waiting queue. A handler can still occupy a worker after its caller's deadline if it ignores cancellation. | `beebot_mcp_workers_active / beebot_mcp_workers_capacity` | Four held workers and a fifth rejected request |
+| `beebot_mcp_worker_events_total` | Counter, events | `event` | `deadline,rejected,interrupted`. Deadline counts even when a partial result is sent. | `sum by (event) (increase(beebot_mcp_worker_events_total[5m]))` | Two deadline events with different tool outcomes, and a saturation rejection |
+
+Histogram bucket upper bounds in seconds are **0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 8, 15, 30 and +Inf**. Calculate p50, p95 and p99 with the same expression using `0.50`, `0.95` and `0.99`. Histograms use one route or one tool label. HTTP status, HTTP method, protocol version and functional outcome are counted in separate metric families.
+
+The request attribute containing `RequestObservation` survives redispatch. Use that context and its completion snapshot when adding the Request History writer in Task 6. The request ID is internal and lazy. The current task does not persist or inject it in the wire response.
+
+### Local HTTP/MCP replay
+
+Embedded Tomcat on macOS and Java 26.0.2. Three alternating off/on JVM pairs, 250 warm-up requests and 1,000 sequential timed GETs per run, without business work. The probe varied the path IDs under a single route template. It then sent two MCP requests, one successful known tool and one RPC error. With monitoring enabled the fixture yielded **190 exposed samples** with **69 HTTP/MCP samples/series** and about **19.1 kB** per scrape. Production counts depend on the routes, tools, statuses and other outcomes that occur.
+
+| Signal | Filter off, median of runs | Filter on, median of runs |
+| --- | --- | --- |
+| Client p50 | 0.731 ms | 0.841 ms |
+| Client p95 | 2.226 ms | 3.632 ms |
+| Combined client and server CPU per 1,000 requests | 1,923.3 ms | 2,250.0 ms |
+
+The p95 ranges overlap, at 2.003–7.218 ms off and 1.900–3.680 ms on. This compares lightweight local fixtures. It does not isolate production marginal CPU or validate the VPS latency budget.
+
+```prometheus
+beebot_http_requests_total{method="GET",route="/probe/{id}",status="204"} 1250.0
+beebot_http_requests_total{method="POST",route="/mcp",status="200"} 2.0
+beebot_mcp_requests_total{method="tools/call",outcome="ready",version="2025-11-25"} 1.0
+beebot_mcp_requests_total{method="tools/call",outcome="rpc_error",version="2025-11-25"} 1.0
+beebot_mcp_workers_capacity 4.0
+```

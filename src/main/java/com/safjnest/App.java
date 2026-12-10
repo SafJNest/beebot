@@ -16,6 +16,9 @@ import com.safjnest.lol.queue.scheduler.SyncScheduler;
 import com.safjnest.lol.service.LeaderboardService;
 import com.safjnest.lol.service.MatchService;
 import com.safjnest.lol.service.StaticDataService;
+import com.safjnest.observability.Observability;
+import com.safjnest.observability.health.ComponentHealth.Component;
+import com.safjnest.observability.health.ComponentHealth.State;
 import com.safjnest.spring.SpringServer;
 import com.safjnest.status.SystemMetricsSampler;
 import com.safjnest.status.log.BotLogger;
@@ -34,7 +37,17 @@ public final class App {
         SafJNest.bee();
         new BotLogger("Beebot", null);
 
-        var settings = Settings.get();
+        Settings settings = Settings.get();
+        Observability.start(settings.runtime());
+        try {
+            start(settings);
+        } catch (RuntimeException | Error failure) {
+            Observability.close();
+            throw failure;
+        }
+    }
+
+    private static void start(Settings settings) {
         var r2 = settings.services().getR2();
 
         R2.configure(r2);
@@ -57,10 +70,12 @@ public final class App {
     private static SpringServer startSpring(Settings.Api api) {
         try {
             var server = SpringServer.start(api);
+            Observability.health().record(Component.HTTP, State.UP);
             BotLogger.info("Spring API started on port " + api.port());
 
             return server;
         } catch (Exception e) {
+            Observability.health().record(Component.HTTP, State.DOWN);
             BotLogger.error("Failed to start Spring API: " + e.getMessage());
 
             return null;
@@ -70,12 +85,21 @@ public final class App {
     public static void shutdown() {
         BotLogger.trace("Shutting down the bot");
 
+        try {
+            stop();
+        } finally {
+            Observability.close();
+        }
+    }
+
+    private static void stop() {
         if (staticDataRefresh != null)
             staticDataRefresh.cancel(false);
 
         if (springServer != null) {
             try {
                 springServer.stop();
+                Observability.health().record(Component.HTTP, State.DISABLED);
             } catch (Exception e) {
                 BotLogger.error("Failed to stop Spring API: " + e.getMessage());
             }

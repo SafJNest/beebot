@@ -114,6 +114,10 @@ public class ChampionService {
             .setRank(filter.rank()).setRankBehavior(filter.rankBehavior()).setRegion(filter.region());
     }
 
+    public static int championDeltaPageSize() {
+        return ChampionBuildRefresh.DELTA_PAGE_SIZE;
+    }
+
     public boolean refreshArena(Filter filter, ArenaItemCatalog catalog, Job<?> job) {
         Filter snapshot = arenaFilterSnapshot(filter);
         Objects.requireNonNull(job, "Arena job required");

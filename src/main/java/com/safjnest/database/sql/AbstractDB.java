@@ -13,6 +13,9 @@ import java.util.concurrent.CompletableFuture;
 
 import com.safjnest.App;
 import com.safjnest.bot.Chronos.ChronoTask;
+import com.safjnest.observability.Observability;
+import com.safjnest.observability.metrics.MariaDbMetrics;
+import com.safjnest.observability.metrics.MariaDbMetrics.Operation;
 import com.safjnest.status.log.BotLogger;
 
 public abstract class AbstractDB {
@@ -28,17 +31,24 @@ public abstract class AbstractDB {
         Statement stmt = null;
         List<QueryRecord> result = new ArrayList<>();
 
+        MariaDbMetrics metrics = Observability.mariaDb();
+        long startedAt = 0;
+        boolean committed = false;
+
         try {
             c = DatabaseHandler.getConnection(getDatabase());
+            if (metrics != null)
+                startedAt = System.nanoTime();
             if (c == null) throw new SQLException("Connection to the database failed!");
             stmt = c.createStatement();
             result = query(stmt, query);
-            c.commit();
+            finishTransaction(c, Operation.COMMIT);
+            committed = true;
         } catch (SQLException ex) {
             if (c != null) {
                 try {
                     if (stmt != null) stmt.close();
-                    c.rollback();
+                    finishTransaction(c, Operation.ROLLBACK);
                 } catch (SQLException rollbackEx) {
                     System.out.println("Rollback failed: " + rollbackEx.getMessage());
                 }
@@ -46,6 +56,8 @@ public abstract class AbstractDB {
             System.out.println("Query execution failed: " + ex.getMessage());
             throw new IllegalStateException("Query execution failed", ex);
         } finally {
+            if (startedAt != 0)
+                metrics.record(Operation.TRANSACTION, startedAt, committed);
             if (c != null) {
                 try {
                     if (stmt != null) stmt.close();
@@ -67,18 +79,46 @@ public abstract class AbstractDB {
      */
     public List<QueryRecord> query(Statement stmt, String query) throws SQLException {
         if (App.isTesting()) BotLogger.trace(query);
-        List<QueryRecord> result;
-        boolean hasResult = (stmt instanceof PreparedStatement pstmt)
+        MariaDbMetrics metrics = Observability.mariaDb();
+        long startedAt = metrics == null ? 0 : System.nanoTime();
+        boolean succeeded = false;
+
+        try {
+            boolean hasResult = (stmt instanceof PreparedStatement pstmt)
                 ? pstmt.execute()
                 : stmt.execute(query, Statement.RETURN_GENERATED_KEYS);
 
-        ResultSet resultSet = hasResult ? stmt.getResultSet() : stmt.getGeneratedKeys();
-        try {
-            result = elaborate(resultSet);
+            List<QueryRecord> result;
+            ResultSet resultSet = hasResult ? stmt.getResultSet() : stmt.getGeneratedKeys();
+            try {
+                result = elaborate(resultSet);
+            } finally {
+                if (resultSet != null)
+                    resultSet.close();
+            }
+            succeeded = true;
+            return result;
         } finally {
-            if (resultSet != null) resultSet.close();
+            if (metrics != null)
+                metrics.record(Operation.QUERY, startedAt, succeeded);
         }
-        return result;
+    }
+
+    private static void finishTransaction(Connection connection, Operation operation) throws SQLException {
+        MariaDbMetrics metrics = Observability.mariaDb();
+        long startedAt = metrics == null ? 0 : System.nanoTime();
+        boolean succeeded = false;
+
+        try {
+            if (operation == Operation.COMMIT)
+                connection.commit();
+            else
+                connection.rollback();
+            succeeded = true;
+        } finally {
+            if (metrics != null)
+                metrics.record(operation, startedAt, succeeded);
+        }
     }
 
     private List<QueryRecord> elaborate(ResultSet set) throws SQLException {
@@ -90,8 +130,14 @@ public abstract class AbstractDB {
         Connection c = null;
         Statement stmt = null;
 
+        MariaDbMetrics metrics = Observability.mariaDb();
+        long startedAt = 0;
+        boolean committed = false;
+
         try {
             c = DatabaseHandler.getConnection(getDatabase());
+            if (metrics != null)
+                startedAt = System.nanoTime();
             if (c == null) throw new SQLException("Connection to the database failed!");
 
             stmt = c.createStatement();
@@ -101,18 +147,21 @@ public abstract class AbstractDB {
                 results.add(result);
             }
 
-            c.commit();
+            finishTransaction(c, Operation.COMMIT);
+            committed = true;
         } catch (SQLException ex) {
             if (c != null) {
                 try {
                     if (stmt != null) stmt.close();
-                    c.rollback();
+                    finishTransaction(c, Operation.ROLLBACK);
                 } catch (SQLException rollbackEx) {
                     System.out.println("Rollback failed: " + rollbackEx.getMessage());
                 }
             }
             System.out.println("Query execution failed: " + ex.getMessage());
         } finally {
+            if (startedAt != 0)
+                metrics.record(Operation.TRANSACTION, startedAt, committed);
             if (c != null) {
                 try {
                     if (stmt != null) stmt.close();
@@ -221,7 +270,7 @@ public abstract class AbstractDB {
         } catch (SQLException ex) {
             if (c != null) {
                 try {
-                    c.rollback();
+                    finishTransaction(c, Operation.ROLLBACK);
                 } catch (SQLException rollbackEx) {
                     System.out.println("Rollback failed: " + rollbackEx.getMessage());
                 }
