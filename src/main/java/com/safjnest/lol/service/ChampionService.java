@@ -154,7 +154,7 @@ public class ChampionService {
         MongoDB.ChampionPublication publication = publication(filter);
         Availability availability = availability(publication);
         if (availability.missing()) {
-            RedisClient.cacheBypass(RedisKey.CHAMPION_PAGE);
+            RedisClient.recordLookup(RedisKey.CHAMPION_PAGE, Lookup.BYPASS);
             return pending(filter, availability);
         }
 
@@ -170,14 +170,16 @@ public class ChampionService {
 
         String key = RedisKey.CHAMPION_PAGE.of(filter.champion(), filter.pageKey());
         boolean arena = filter.queue() == GameQueueType.CHERRY;
-        CachedPage cached = RedisClient.getValidated(RedisKey.CHAMPION_PAGE, key, CachedPage.class, value -> {
-            if (value.page() == null || value.page().stats() == null
-                    || (arena ? value.page().build() == null : value.page().builds() == null))
-                return Lookup.INVALID;
-            return availability.equals(value.availability()) ? Lookup.HIT : Lookup.STALE;
-        });
+        CachedPage cached = RedisClient.getForValidation(RedisKey.CHAMPION_PAGE, key, CachedPage.class);
         ChampionView rawPage;
+        boolean usable = cached != null && cached.page() != null && cached.page().stats() != null
+            && (arena ? cached.page().build() != null : cached.page().builds() != null);
+        boolean fresh = usable && availability.equals(cached.availability());
         if (cached != null) {
+            Lookup outcome = !usable ? Lookup.INVALID : fresh ? Lookup.HIT : Lookup.STALE;
+            RedisClient.recordLookup(RedisKey.CHAMPION_PAGE, outcome);
+        }
+        if (fresh) {
             rawPage = cached.page();
         } else {
             ChampionData data = readData(filter, publication);
@@ -311,6 +313,7 @@ public class ChampionService {
         if (cached != null) return ApiResult.ready(cached, cached.metadata());
 
         ChampionStatsScope baseScope = ChampionStatsScope.from(base);
+        RedisClient.recordMongoFallback(RedisKey.CHAMPION_TIER_LIST);
         MongoAnalytics.TierPublication publication = MongoAnalytics.findChampionTierPublication(baseScope, true);
         long lastUpdate = publication == null ? 0 : publication.manifest().updatedAt();
         boolean refresh = publication == null || (currentPatch && isStale(lastUpdate));

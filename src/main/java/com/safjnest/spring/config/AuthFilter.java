@@ -7,9 +7,6 @@ import com.safjnest.discord.auth.DiscordAuthService.AuthContext;
 import com.safjnest.discord.auth.DiscordAuthService.SessionPolicy;
 import com.safjnest.exception.Exception;
 import com.safjnest.exception.Exception.Type;
-import com.safjnest.observability.metrics.RequestObservation;
-import com.safjnest.observability.metrics.RequestObservation.AuthOutcome;
-import com.safjnest.observability.metrics.RequestObservation.AuthScheme;
 import com.safjnest.spring.exception.ApiErrors;
 
 import jakarta.servlet.Filter;
@@ -63,15 +60,7 @@ public final class AuthFilter implements Filter {
         try {
             AuthContext context = verifier.verify(http.getHeader("X-API-Key"), http.getHeader("Authorization"), policy(http.getMethod(), path));
             http.setAttribute(AUTH_CONTEXT, context);
-            RequestObservation.recordAuth(http, AuthScheme.BEEBOT, AuthOutcome.ALLOWED);
         } catch (Exception exception) {
-            AuthOutcome outcome = switch (exception.getType()) {
-                case UNAUTHENTICATED -> "invalid_session".equals(exception.getCode())
-                    ? AuthOutcome.INVALID_SESSION : AuthOutcome.DENIED;
-                case FORBIDDEN -> AuthOutcome.DENIED;
-                default -> AuthOutcome.ERROR;
-            };
-            RequestObservation.recordAuth(http, AuthScheme.BEEBOT, outcome);
             ApiErrors.write(http, result, exception);
 
             return;

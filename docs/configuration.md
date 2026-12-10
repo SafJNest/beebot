@@ -48,11 +48,11 @@ listener within the existing private management path.
 
 | Route | Response |
 | --- | --- |
-| `GET /ops/summary` | Process instance ID, job and worker counts, queue depths, health and up to eight started jobs, with root jobs first. |
+| `GET /ops/summary` | Process instance ID, job and worker counts, queue depths and up to eight started jobs, with root jobs first. |
 | `GET /ops/jobs` | Up to 40 active entries, including deduplicated submissions with their source PID when present. |
 | `GET /ops/jobs/{pid}?instanceId={instanceId}` | Job name, phase and up to 48 progress rows. Patch and scope are available when the domain supplies them. A missing or mismatched instance ID returns 404. |
 | `GET /ops/scheduler` | Worker capacity, occupancy and queue depth by priority. Each registered scheduler returns up to 64 queues. |
-| `GET /ops/health` | Current health assessment and the observation and last-success timestamps. |
+| `GET /ops/health` | Returns `{"state":"UNKNOWN"}` while component availability is sourced externally. |
 | `GET /ops/freshness` | UNKNOWN until publication observations are wired. |
 | `GET /ops/errors` | Up to 40 sanitized terminal job outcomes from bounded in-memory history. |
 
@@ -66,9 +66,13 @@ transport is deferred. The public Iodid MCP is served on its original transport.
 
 Use a planned existing-instance replacement to validate in production. Stop the previous BeeBot instance and confirm its process has exited before starting the candidate with the same service configuration. Confirm there is one scheduler and one production worker set. A parallel process is appropriate only in an isolated environment with scheduler and external production writes disabled and separate data and credentials.
 
-On the VPS verify the single loopback target, close/reopen and port rollback, JVM and MariaDB pool signals, HTTP/MCP samples and cardinality. Compare windows at equivalent request mix, concurrency and offered load with instrumentation enabled and disabled. Measure BeeBot process CPU independently of the load generator, request latency (P50/P95/P99) and completed throughput. Record heap after GC, scrape duration and size, disk and active series. The local HTTP p95 median increased 63.2% (1.406 ms). The production latency budget remains open until the canary. Check origin headers through the configured edge with authorized read-only requests. An absent endpoint is distinct from an old health value. Health evidence older than 60 s appears as UNKNOWN, retaining observation and success timestamps. Explicit DISABLED remains stable. No scrape initiates a database query or a health probe.
+On the VPS verify the single loopback target, close/reopen and port rollback, JVM and MariaDB pool signals, HTTP/MCP samples and cardinality. Compare windows at equivalent request mix, concurrency and offered load with instrumentation enabled and disabled. Measure BeeBot process CPU independently of the load generator, request latency (P50/P95/P99) and completed throughput. Record heap after GC, scrape duration and size, disk and active series. The local HTTP p95 median increased 63.2% (1.406 ms). The production latency budget remains open until the canary. Check origin headers through the configured edge with authorized read-only requests. Use Prometheus `up` for scrape availability and Blackbox probes for HTTP. No BeeBot scrape initiates a database query or a probe.
 
-The H2 benchmark is a local microbenchmark. Validate the real MariaDB pool and the shared `AbstractDB` timings on the VPS or an isolated MariaDB fixture. JDBC calls issued directly by DAOs are covered by pool-level metrics only.
+The H2 checkout benchmark predates this simplification. Validate native
+Hikari metrics with a real MariaDB pool. MariaDB, MongoDB and Redis server
+metrics come from their respective exporters. Trace supported JDBC calls when
+the OpenTelemetry Agent is verified. For HTTP authentication, use status
+401/403. Read network traffic from Apache, Cloudflare and infrastructure exporters.
 
 ## Choose the instance configuration
 

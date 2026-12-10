@@ -16,6 +16,7 @@ import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.safjnest.database.redis.RedisClient;
 import com.safjnest.database.redis.RedisKey;
+import com.safjnest.observability.metrics.CacheMetrics.Lookup;
 import com.safjnest.lol.LeagueHandler;
 import com.safjnest.lol.model.rune.PageRunes;
 import com.safjnest.lol.model.rune.Rune;
@@ -150,9 +151,13 @@ public final class StaticDataService {
 
     public static JSONArray getRunePages(String version) {
         return RUNES.get(version, release -> {
-            JSONArray cached = RedisClient.getParsed(RedisKey.DDRAGON_RUNES, StaticDataService::parseRunePages, release);
-            if (cached != null)
-                return cached;
+            String stored = RedisClient.getForValidation(RedisKey.DDRAGON_RUNES, release);
+            if (stored != null) {
+                JSONArray cached = parseRunePages(stored);
+                RedisClient.recordLookup(RedisKey.DDRAGON_RUNES, cached == null ? Lookup.INVALID : Lookup.HIT);
+                if (cached != null)
+                    return cached;
+            }
 
             String json = readUrl(RUNES_URL.formatted(release));
             JSONArray pages = parseRunePages(json);

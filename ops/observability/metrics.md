@@ -2,7 +2,13 @@
 
 ## Task 1 — Exporter, JVM, pool and deployment identity
 
-Metrics are available from the BeeBot origin on the configured loopback listener. Sample every 10 seconds. Series below use Prometheus names. Timer families export `_count`, `_sum` and `_max`. Their means use rates of counts and sums. A scrape reads the process, JVM, and in-memory pool or health state.
+The fixture and benchmark results in this document predate the post-Task 4
+simplification. The current simplification was compiled without running tests.
+
+Metrics are available from the BeeBot origin on the configured loopback listener. Sample every 10 seconds. Series below use Prometheus names. Timer families export `_count`, `_sum` and `_max`. Their means use rates of counts and sums. A scrape reads process, JVM and in-memory pool state. Prometheus `up` measures
+scrape availability. Use Blackbox for HTTP availability and server exporters
+for MariaDB, Redis and MongoDB. MariaDB exposes the native Hikari pool metrics.
+JDBC tracing is deferred to supported OpenTelemetry Agent instrumentation.
 
 | Series | Type and unit | Labels | Source and meaning | Grafana query | Verification |
 | --- | --- | --- | --- | --- | --- |
@@ -11,9 +17,6 @@ Metrics are available from the BeeBot origin on the configured loopback listener
 | `beebot_champion_timeline_workers_configured` | Gauge, workers | None | Effective static runtime setting. Worker occupancy is measured separately later. | `beebot_champion_timeline_workers_configured` | Exporter test with 3 workers |
 | `beebot_champion_timeline_parser_info` | Gauge, 1 | `strategy` | Configured parsing branch, `streaming` or `json_object`. | `beebot_champion_timeline_parser_info` | Exporter test with object parser |
 | `beebot_champion_batch_size_configured` | Gauge, items | `kind` | Configured filter batch and current match, event and delta limits used in code. | `beebot_champion_batch_size_configured` | Exporter test with all four kinds |
-| `beebot_component_state` | Gauge, one-hot | `component`, `state` | Exporter startup and shutdown, HTTP startup and completed requests, MariaDB pool initialization and checkouts. Enum state domain. Observations older than 60 s become UNKNOWN, except explicit DISABLED. | `beebot_component_state == 1` | State transitions and port collision |
-| `beebot_component_observed_timestamp_seconds`, `beebot_component_last_success_timestamp_seconds` | Gauge, Unix seconds | `component` | Last health evidence and last successful evidence. Unknown timestamps are NaN. | `time() - beebot_component_last_success_timestamp_seconds` | Fixed-clock health test |
-| `beebot_component_consecutive_failures` | Gauge, observations | `component` | Consecutive failed or degraded observations, cleared on recovery or explicit reset. | `beebot_component_consecutive_failures > 0` | Fixed-clock health test |
 | `jvm_memory_{used,committed,max}_bytes`, `jvm_buffer_{count_buffers,memory_used_bytes,total_capacity_bytes}` when emitted by the installed JDK binder | Gauge, bytes or buffers | `area`, `id` or `id` only | Micrometer JVM memory binder. Memory pools and direct buffers. | `sum by (area) (jvm_memory_used_bytes)` | Scrape and JDK pool labels |
 | `jvm_gc_pause_seconds`, `jvm_gc_concurrent_phase_time_seconds` when emitted | Timer, seconds | Bounded JVM `action`, `cause`, `gc` where present | Micrometer GC listener. Pause and concurrent phase timing are separate. | `rate(jvm_gc_pause_seconds_sum[5m])` | Binder lifecycle and scrape |
 | `jvm_gc_memory_{allocated,promoted}_bytes_total`, `jvm_gc_{live_data_size,max_data_size}_bytes`, `jvm_gc_cpu_time_ns_total` | Counters bytes/nanoseconds and gauges bytes | None | JDK GC listener allocation, promotion, long-lived heap, and CPU time attributable to GC. Availability depends on GC. | `rate(jvm_gc_memory_allocated_bytes_total[5m])` | Binder lifecycle and scrape |
@@ -23,7 +26,6 @@ Metrics are available from the BeeBot origin on the configured loopback listener
 | `hikaricp_connections`, `hikaricp_connections_{active,idle,pending,max,min}` | Gauge, connections/requesters | `pool` | Hikari tracker, actual open, in use, idle, waiters and configured maximum/minimum. | `hikaricp_connections_active / hikaricp_connections_max` | Saturated Hikari fixture |
 | `hikaricp_connections_{acquire,usage,creation}_seconds` | Timer, seconds | `pool` | Hikari acquisition, time borrowed, and connection creation. Usage is not SQL execution time. | `rate(hikaricp_connections_acquire_seconds_sum[5m]) / rate(hikaricp_connections_acquire_seconds_count[5m])` | Saturated Hikari fixture |
 | `hikaricp_connections_timeout_total` | Counter, timeouts | `pool` | Failed checkout at the pool timeout. | `increase(hikaricp_connections_timeout_total[5m])` | Saturated Hikari fixture |
-| `beebot_mariadb_operation_seconds` | Timer, seconds | `operation` in `query,transaction,commit,rollback` and `outcome` in `success,error` | `AbstractDB` statement execution through row consumption, transaction elapsed after checkout through commit or error recovery, and explicit commit/rollback in its shared helpers. DAO calls that execute directly are outside this timer. No query text or values. | `sum by (operation,outcome) (rate(beebot_mariadb_operation_seconds_sum[5m])) / sum by (operation,outcome) (rate(beebot_mariadb_operation_seconds_count[5m]))` | SQL metric outcomes and exporter tests |
 
 ### Grafana deployment annotations
 
@@ -37,7 +39,7 @@ beebot_build_info
 
 For worker or parser performance comparisons, use the configurations above as separate panels, aligned by time with the annotations. A working tree build reports `dirty="true"` when Git detects uncommitted changes. Git and Java version labels are confined to the build-info series. No scrape probes or retries are made from BeeBot to Prometheus or Grafana. Production dashboard provisioning follows in task 8.
 
-### Local cost check
+### Historical local cost check before simplification
 
 BeeBot 10.0 packaged JAR, Java 26.0.2 on macOS, Hikari backed by one in-memory H2 connection. Three alternating exporter-off/on runs with 300,000 warmed-up checkouts each. Each on run also measured 100 sequential local scrapes after warming up the HTTP path.
 
@@ -61,10 +63,7 @@ BeeBot origin only. Each family below is produced at request completion except o
 | `beebot_http_request_duration_seconds` | Classic histogram, seconds | `route`, plus `le` for buckets | Monotonic time from ingress filter to Tomcat request destruction. Includes async wait. Fixed buckets below. | `histogram_quantile(0.95, sum by (route,le) (rate(beebot_http_request_duration_seconds_bucket[5m])))` | Template route and bucket scrape |
 | `beebot_http_outcomes_total` | Counter, requests | `route,outcome` | Explicit API result where classified, MCP result, otherwise final HTTP semantics. Values `ready,partial,pending,not_found,error,redirect`. | `sum by (route,outcome) (rate(beebot_http_outcomes_total[5m]))` | Partial on 200, HTTP status, MCP tool and protocol errors |
 | `beebot_http_terminations_total` | Counter, events | `reason` | First abnormal termination observed. Values `timeout,client_abort,io_error,error`. Client abort requires a Tomcat client-abort exception. | `sum by (reason) (increase(beebot_http_terminations_total[5m]))` | Async timeout and unhandled server exception |
-| `beebot_http_body_declared_bytes` | Summary, bytes | `direction` = `request,response` | Content-Length if known at ingress or completion. Counts explicit zero values. Skips unknown lengths, HEAD responses and bodyless status responses. | `sum by (direction) (rate(beebot_http_body_declared_bytes_sum[5m]))` | MCP JSON response and regular HTTP |
 | `beebot_http_connections` | Gauge, connections | None | Active connector sockets from Tomcat protocol handler. Includes keep-alive sockets. | `sum(beebot_http_connections)` | Embedded Tomcat connector check |
-| `beebot_http_auth_checks_total` | Counter, requests | `scheme,outcome` | Last observed BeeBot/LoL auth-filter decision per request. Schemes `beebot,lol`. Outcomes `allowed,denied,invalid_session,error`. Skips preflight short-circuited ahead of auth. | `sum by (scheme,outcome) (rate(beebot_http_auth_checks_total[5m]))` | Real LoL bearer filter and injected BeeBot rejection |
-| `beebot_http_auth_sessions_total` | Counter, session actions | `event` | Successful Discord session exchange or logout at the controller, `created,logout`. Expiry, revocation or absence detected as `invalid_session` cannot be distinguished reliably by the existing auth lookup. | `sum by (event) (increase(beebot_http_auth_sessions_total[5m]))` | Controller path and request context completion |
 | `beebot_mcp_requests_total` | Counter, MCP requests | `method,version,outcome` | RPC or transport outcome independent of HTTP status. Method from fixed RPC set or `preflight,other`. Protocol versions from catalog or `unspecified,unsupported`. Outcomes `ready,partial,pending,rpc_error,tool_error,timeout,busy,rate_limited,rejected`. | `sum by (outcome) (rate(beebot_mcp_requests_total[5m]))` | 200 RPC failure, supported/unsupported protocol, 429 |
 | `beebot_mcp_tool_calls_total` | Counter, tool attempts | `tool,outcome` | Named catalog tool that reaches call handling, including invalid tool arguments caught in call handling, deadline and busy rejection. Unknown names are only counted at the RPC level. | `sum by (tool,outcome) (rate(beebot_mcp_tool_calls_total[5m]))` | Ready, tool error, partial, busy, timeout |
 | `beebot_mcp_tool_duration_seconds` | Classic histogram, seconds | `tool`, plus `le` for buckets | From tool call entry to the measured result, including argument validation and serialization of structured data. Outer HTTP timings include transport and envelope. | `histogram_quantile(0.99, sum by (tool,le) (rate(beebot_mcp_tool_duration_seconds_bucket[5m])))` | Tool timer recorded exactly once |
@@ -73,9 +72,11 @@ BeeBot origin only. Each family below is produced at request completion except o
 
 Histogram bucket upper bounds in seconds are **0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 8, 15, 30 and +Inf**. Calculate p50, p95 and p99 with the same expression using `0.50`, `0.95` and `0.99`. Histograms use one route or one tool label. HTTP status, HTTP method, protocol version and functional outcome are counted in separate metric families.
 
+Use HTTP 401/403 in `beebot_http_requests_total` for authentication failures.
+Origin and edge traffic bytes come from Apache, Cloudflare and infrastructure.
 The request attribute containing `RequestObservation` survives redispatch. Use that context and its completion snapshot when adding the Request History writer in Task 6. The request ID is internal and lazy. The current task does not persist or inject it in the wire response.
 
-### Local HTTP/MCP replay
+### Historical local HTTP/MCP replay before simplification
 
 Embedded Tomcat on macOS and Java 26.0.2. Three alternating off/on JVM pairs, 250 warm-up requests and 1,000 sequential timed GETs per run, without business work. The probe varied the path IDs under a single route template. It then sent two MCP requests, one successful known tool and one RPC error. With monitoring enabled the fixture yielded **190 exposed samples** with **69 HTTP/MCP samples/series** and about **19.1 kB** per scrape. Production counts depend on the routes, tools, statuses and other outcomes that occur.
 
@@ -95,7 +96,7 @@ beebot_mcp_requests_total{method="tools/call",outcome="rpc_error",version="2025-
 beebot_mcp_workers_capacity 4.0
 ```
 
-### HTTP and MCP catalog coverage
+### Historical HTTP and MCP catalog coverage
 
 The synthetic catalog replay covered 105 MVC method and path mappings over 88
 normalized MVC paths, plus `/mcp`, and all 28 registered MCP tools. It recorded
@@ -150,10 +151,51 @@ suspicion signal. An internal library wait is invisible unless its owner
 reports it. Redis, MongoDB, Champion and Tracking business telemetry remain
 separate tasks.
 
-### Local scheduler scrape
+### Historical local scheduler scrape
 
 The loopback fixture exposed 166 series while its example job was running,
 including 45 Task 3 series. After completion the fixture exposed 168 series,
 including 47 Task 3 series. The running gauge returned to zero. The two added
 series are the execution-completion and functional-outcome counters. Production
 totals vary with the scheduler categories, priorities and outcomes observed.
+
+## Task 4 — Redis and cache decisions
+
+The family is the lowercase name of an explicitly supplied `RedisKey`. Legacy
+string callers use `other`. Keys, member values and payloads stay out of labels.
+Command timers cover a logical Redis invocation. A pipeline or transaction
+counts as one invocation. Sorted-set build timers cover Redis batches and
+publication, and exclude iteration of the data source. Pool acquisition and
+JSON conversion stay outside the command timer. Pool gauges sample the local Jedis
+pool without borrowing a connection or running a command.
+
+| Series | Type and unit | Labels | Source and semantics | PromQL example | Verification |
+| --- | --- | --- | --- | --- | --- |
+| `beebot_cache_lookups_total` | Counter, entries | `family,outcome` | One final decision per GET or MGET entry. An unavailable MGET counts each requested entry as unavailable. HIT and STALE are mutually exclusive. | `sum by (family,outcome) (rate(beebot_cache_lookups_total[5m]))` | Corrupt JSON, MGET, validation, negative marker, bypass and unavailable pool |
+| `beebot_redis_command_duration_seconds` | Timer, seconds | `operation,family` | Time inside the borrowed-connection command path, including Redis reply handling. Count includes failed commands that ran. Cooldown, pool acquisition and JSON conversion are outside this timer. | `sum by (operation) (rate(beebot_redis_command_duration_seconds_sum[5m])) / sum by (operation) (rate(beebot_redis_command_duration_seconds_count[5m]))` | Redis command and pipeline fixture, malformed JSON and pooled checkout |
+| `beebot_redis_failures_total` | Counter, failures | `operation,stage` | Stages: acquire, connection, command, release and decode. A connection error in the checkout cause chain is classified as connection. | `sum by (operation,stage) (rate(beebot_redis_failures_total[5m]))` | Verified on Task 4 fixtures before simplification |
+| `beebot_cache_mongo_fallbacks_total` | Counter, fallback reads | `family` | Counts existing MongoDB reads selected by cache fallback in profile statistics/matchups/activity, single champion tier list, match detail and summoner facets. A batched fallback counts once. | `sum by (family) (rate(beebot_cache_mongo_fallbacks_total[5m]))` | Call-site review |
+| `beebot_redis_invalidated_keys_total` | Counter, keys | `family` | Number Redis reports deleted by instrumented DEL/UNLINK. A successful removal command for an absent key adds zero. | `sum by (family) (increase(beebot_redis_invalidated_keys_total[5m]))` | Real UNLINK, followed by GET miss |
+| `beebot_redis_pool_active`, `beebot_redis_pool_idle`, `beebot_redis_pool_waiting`, `beebot_redis_pool_capacity` | Gauges, connections or waiting borrowers | None | JedisPool active leases, idle connections, borrowers waiting and configured maximum. Bound on first instrumented pool use. | `beebot_redis_pool_active / beebot_redis_pool_capacity` | Real pool borrow and capacity, scrape leaves borrow count unchanged |
+| `beebot_redis_pool_acquire_seconds` | Timer, seconds | `outcome` | Elapsed checkout time for acquired or failed attempts. A cooldown skip has no checkout observation. | `sum by (outcome) (rate(beebot_redis_pool_acquire_seconds_sum[5m])) / sum by (outcome) (rate(beebot_redis_pool_acquire_seconds_count[5m]))` | Successful and injected failed checkouts |
+
+Redis latency timers export count and sum for averages. This phase adds no
+histogram buckets to those timers. An application cache hit rate can use
+`sum by (family) (rate(beebot_cache_lookups_total{outcome=~"hit|negative_hit"}[5m]))`
+divided by `sum by (family) (rate(beebot_cache_lookups_total{outcome=~"hit|negative_hit|miss|stale|invalid"}[5m]))`.
+Graph unavailable, error and bypass independently. Redis command counts are
+operational data, separate from the cache decision denominator.
+
+### Cache paths covered
+
+- Profile statistics validate the existing leaf and spell-breakdown shape for both single reads and MGET. The profile overview reports a lookup for its cached payload, while rank, mastery and freshness work still follow their existing paths.
+- Champion pages validate the cached version against the manifest and classify absent publication as bypass. The single tier-list Redis lookup keeps its current refresh behavior. Bulk tier list and champion facets read their existing manifests directly.
+- Match detail, timeline, match list, rank history and summoner facets use separate logical families. Duplicate lookups already present in the match-list call graph remain observable.
+- Leaderboard page reads and sorted-set operations carry separate families. Data Dragon labels identify versions, catalogues and runes. Local in-process cache hits do not enter Redis counters.
+- Summoner negative entries are marked only on lookup of the two historical not-found markers. Typed invalidations identify their family. Mixed or legacy batches without an explicit family remain under `other`.
+
+The 60-second default override first appears in `e9bf1585`. Its commit message
+does not explain the reason. Declared exceptions, persistent zero and explicit
+overrides are preserved. The removed Redis payload-byte, codec-duration, TTL-distribution and cooldown
+skip series are retired. Redis exporter provides aggregate network traffic.
+The client retains the existing TTL reads and writes.

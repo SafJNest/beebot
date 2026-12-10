@@ -169,6 +169,7 @@ public final class MatchService {
             return cached;
         }
 
+        RedisClient.recordMongoFallback(RedisKey.MATCH_DETAIL);
         Match stored = MongoDB.findMatch(gameId, includeEvents);
         if (stored != null && includeEvents) {
             stored.restoreEvents();

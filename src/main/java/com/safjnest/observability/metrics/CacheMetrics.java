@@ -5,8 +5,10 @@ import java.util.concurrent.TimeUnit;
 
 import com.safjnest.database.redis.RedisKey;
 
+import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import redis.clients.jedis.JedisPool;
 
 public final class CacheMetrics {
@@ -25,7 +27,7 @@ public final class CacheMetrics {
     }
 
     public enum Stage {
-        ACQUIRE, CONNECTION, COMMAND, RELEASE, ENCODE, DECODE, SOURCE;
+        ACQUIRE, CONNECTION, COMMAND, RELEASE, DECODE;
 
         private final String label = name().toLowerCase(Locale.ROOT);
     }
@@ -43,35 +45,33 @@ public final class CacheMetrics {
         synchronized (this) {
             if (poolBound)
                 return;
-            Gauge.builder("beebot.redis.pool.active", pool, JedisPool::getNumActive).register(registry);
-            Gauge.builder("beebot.redis.pool.idle", pool, JedisPool::getNumIdle).register(registry);
-            Gauge.builder("beebot.redis.pool.waiting", pool, JedisPool::getNumWaiters).register(registry);
-            Gauge.builder("beebot.redis.pool.capacity", pool, JedisPool::getMaxTotal).register(registry);
+            Gauge.builder("beebot.redis.pool.active", pool, JedisPool::getNumActive)
+                .description("Borrowed Redis connections").register(registry);
+            Gauge.builder("beebot.redis.pool.idle", pool, JedisPool::getNumIdle)
+                .description("Idle Redis connections").register(registry);
+            Gauge.builder("beebot.redis.pool.waiting", pool, JedisPool::getNumWaiters)
+                .description("Callers waiting for a Redis connection").register(registry);
+            Gauge.builder("beebot.redis.pool.capacity", pool, JedisPool::getMaxTotal)
+                .description("Configured maximum Redis pool connections").register(registry);
             poolBound = true;
         }
     }
 
     public void acquisition(long nanos, boolean acquired) {
-        registry.timer("beebot.redis.pool.acquire", "outcome", acquired ? "acquired" : "error")
+        Timer.builder("beebot.redis.pool.acquire").description("Redis pool checkout duration")
+            .tag("outcome", acquired ? "acquired" : "error").register(registry)
             .record(nanos, TimeUnit.NANOSECONDS);
     }
 
     public void command(Operation operation, RedisKey key, long nanos) {
-        registry.timer("beebot.redis.command.duration", "operation", operation.label, "family", family(key))
-            .record(nanos, TimeUnit.NANOSECONDS);
-    }
-
-    public void codec(Operation operation, Stage stage, long nanos) {
-        registry.timer("beebot.redis.codec.duration", "operation", operation.label, "stage", stage.label)
+        Timer.builder("beebot.redis.command.duration").description("Redis command or pipeline duration")
+            .tags("operation", operation.label, "family", family(key)).register(registry)
             .record(nanos, TimeUnit.NANOSECONDS);
     }
 
     public void failure(Operation operation, Stage stage) {
-        registry.counter("beebot.redis.failures", "operation", operation.label, "stage", stage.label).increment();
-    }
-
-    public void skipped(Operation operation) {
-        registry.counter("beebot.redis.skipped", "operation", operation.label).increment();
+        Counter.builder("beebot.redis.failures").description("Failures observed at Redis client stages")
+            .tags("operation", operation.label, "stage", stage.label).register(registry).increment();
     }
 
     public void lookup(RedisKey key, Lookup outcome) {
@@ -79,24 +79,18 @@ public final class CacheMetrics {
     }
 
     public void lookup(RedisKey key, Lookup outcome, int count) {
-        registry.counter("beebot.cache.lookups", "family", family(key), "outcome", outcome.label).increment(count);
+        Counter.builder("beebot.cache.lookups").description("Final cache lookup outcomes per entry")
+            .tags("family", family(key), "outcome", outcome.label).register(registry).increment(count);
     }
 
-    public void bytes(Operation operation, RedisKey key, boolean write, long bytes) {
-        if (bytes > 0) {
-            registry.counter("beebot.redis.payload.bytes", "operation", operation.label, "family", family(key),
-                "direction", write ? "write" : "read").increment(bytes);
-        }
-    }
-
-    public void expiry(RedisKey key, String action, long seconds) {
-        registry.summary("beebot.redis.ttl.seconds", "family", family(key), "action", action,
-            "mode", seconds < 0 ? "persistent" : "expiring")
-            .record(Math.max(0, seconds));
+    public void mongoFallback(RedisKey key) {
+        Counter.builder("beebot.cache.mongo.fallbacks").description("Cache fallback reads sent to MongoDB")
+            .tag("family", family(key)).register(registry).increment();
     }
 
     public void invalidated(RedisKey key, long count) {
-        registry.counter("beebot.redis.invalidated.keys", "family", family(key)).increment(count);
+        Counter.builder("beebot.redis.invalidated.keys").description("Keys removed by instrumented Redis invalidations")
+            .tag("family", family(key)).register(registry).increment(count);
     }
 
     private static String family(RedisKey key) {

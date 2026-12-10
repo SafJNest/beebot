@@ -4,7 +4,7 @@
 
 **Obiettivo** — Capire che cosa sta facendo BeeBot, quanto lavoro resta, dove spende tempo e se Iodid serve dati freschi.
 
-**Architettura** — I moduli applicativi possiedono il proprio stato e i propri esiti. `com.safjnest.observability` integra Micrometer, salute dei componenti e OpenTelemetry. Status operativo, Prometheus e log leggono i dati dagli stessi punti di raccolta. Grafana unisce metriche e trace.
+**Architettura** — I moduli applicativi possiedono il proprio stato e i propri esiti. `com.safjnest.observability` integra Micrometer e prevede OpenTelemetry per il tracing. Status operativo, Prometheus e log leggono i dati dagli stessi punti di raccolta. Grafana unisce metriche e trace.
 
 **Stack** — Java 25 come target Maven, Spring MVC, Tomcat embedded, Micrometer Prometheus, OpenTelemetry W3C/OTLP, Prometheus, Grafana e Tempo per il pilot.
 
@@ -14,7 +14,7 @@
 
 - Exporter `GET /metrics` su listener di management configurabile in `Settings`, bind `127.0.0.1` per installazione sulla stessa VPS. Primo scrape ogni 10 s. Scrape di soli snapshot e contatori residenti in memoria.
 - Metriche applicative prefissate `beebot_`, secondi e byte come unità base. Label con domini chiusi per componente, operazione, queue, regione, tier, fase ed esito dove pertinenti. Patch attiva nel pannello freshness. Escludere ID individuali, URL concreti, chiavi dei filtri, dettagli degli errori, payload e segreti dalle serie. In trace e log strutturati ammettere ID tecnici di correlazione e rimuovere payload, token, indirizzi di contatto, PUUID e dettagli personali.
-- Stato salute `UP`, `DEGRADED`, `DOWN`, `DISABLED`, `UNKNOWN`. Conservare orario ultima osservazione, ultimo successo e fallimenti consecutivi. Un'integrazione a traffico sporadico richiede un segnale di disponibilità indipendente dall'ultimo evento. Eventuali probe sono a bassa frequenza, con timeout, fuori dallo scrape.
+- Disponibilità da Prometheus `up`, Blackbox per HTTP, exporter nativi per i database e stato effettivo già esposto da JDA e Twitch. Il tasso di errori viene dai confini applicativi. `/ops/health` restituisce `UNKNOWN`.
 - Il registro dei job possiede lifecycle, esito di esecuzione e deduplica. I servizi possiedono esito funzionale e unità di lavoro. Riutilizzare `progress` del JSON per i client attuali e aggiungere dettaglio a un accesso operativo verificato. Esprimere totale ignoto come `null` nello status e omettere il relativo totale nelle metriche live. Con più job concorrenti esportare aggregati e usare lo status per il dettaglio.
 - Polling dei job e stati pubblici mantengono i contratti correnti. Telemetria facoltativa e fail-open rispetto all'applicazione. Un arresto completo della VPS richiede un osservatore esterno per generare una notifica mentre è giù.
 - Rollout per fasi. Nessun requisito di eseguire query di conteggio preventive Champion nel primo rilascio o di cambiare pool, batch e parallelismo.
@@ -30,7 +30,7 @@
 | Cardinalità | ≤ 5.000 serie attive, ≤ 250 combinazioni per famiglia prima dei bucket. Misurare `scrape_samples_post_metric_relabeling` e serie attive. |
 | Scrape | Ogni 10 s, timeout 2 s, durata p95 ≤ 250 ms, payload ≤ 1 MiB. |
 | JVM e CPU | Incremento heap stabile ≤ 64 MiB e CPU ≤ 5 punti percentuali di un core a carico comparabile. Verificare anche la latenza p95 della workload, incremento ≤ 5%. |
-| Disco e Request History | ≤ 512 MiB di telemetria locale BeeBot. History JSONL a rotazione, ≤ 128 MiB totali o 7 giorni, al primo limite raggiunto. |
+| Disco e Request History | ≤ 512 MiB di telemetria locale BeeBot. Log strutturato delle richieste a rotazione, ≤ 128 MiB totali o 7 giorni, al primo limite raggiunto. |
 | Trace | Pilot HTTP 5%, 24 h, budget iniziale 256 MiB/giorno esportati. Monitorare span/secondo, byte e spazio di WAL/Tempo. |
 | Code e perdita | Request History ≤ 4.096 record, ≤ 4 KiB per record. Batch OTel ≤ 512 span, coda ≤ 2.048 span, timeout export ≤ 5 s. Obiettivo 0 scarti in canary normale e < 0,1% a carico nominale. In outage mantenere il servizio operativo e misurare gli scarti per causa. |
 
@@ -55,7 +55,7 @@ Checkout `main` a `9324bf2b`, con una modifica locale a `ChampionService.tierLis
 2. Un follower deduplicato conta come richiesta, con una sola esecuzione reale anche dopo il 202. Task 3 e 6.
 3. Redis indisponibile, JSON invalido e valore stale hanno esiti distinti. Una lettura invalida non apre il cooldown. Task 4.
 4. Un batch ripetuto fa crescere il lavoro fisico, con progresso logico contato una volta. Una pubblicazione parziale conserva la freshness degli scope rimasti indietro. Task 7.
-5. Silenzio Twitch e silenzio audio hanno significati diversi da disconnessione o underrun. Conservare entrambi i casi nelle verifiche dei task 10 e 11.
+5. Un socket Twitch connesso può restare a lungo senza eventi. Il Task 10 legge lo stato nativo della connessione.
 
 ## Sequenza e responsabilità
 
@@ -67,32 +67,19 @@ Checkout `main` a `9324bf2b`, con una modifica locale a `ChampionService.tierLis
 | P1/P2, copertura operativa | 9–12 | Test per modulo e rilascio incrementale a parità di comportamento. |
 | Pilot tracing | 13 | Dipende dal task 6. Può partire dopo il P0 mentre si completa la copertura operativa. |
 
-Percorsi Java relativi a `src/main/java/com/safjnest`. Aggiungere i test sotto `src/test/java/com/safjnest` nei package indicati. Ogni task ha un gate autonomo. Rieseguire i test di baseline prima di aprire il diff successivo. Tenere configurazioni Grafana, Prometheus e procedure operative sotto `ops/observability/`. Evitare nuovi owner dello stato e centralizzare solo raccolta, export e correlazione.
+Percorsi Java relativi a `src/main/java/com/safjnest`. Aggiungere i test sotto `src/test/java/com/safjnest` nei package indicati. Ogni task ha un gate autonomo. La pulizia post–Task 4 è limitata a compilazione e review del diff. Tenere configurazioni Grafana, Prometheus e procedure operative sotto `ops/observability/`. Evitare nuovi owner dello stato e centralizzare solo raccolta, export e correlazione.
 
-### 1. Exporter locale, salute, JVM, pool e dati di deploy · P0
+### 1. Exporter locale, JVM, pool e dati di deploy · P0
 
-**File** — `pom.xml`, `App.java`, `config/Settings.java`, `beebot.example.yml`, `docs/configuration.md`, `database/sql/DatabaseHandler.java`, `database/nosql/MongoDB.java`. Creare `observability/Observability.java` e `observability/health/ComponentHealth.java` e `observability/metrics/MariaDbMetrics.java`. Per leggere le dimensioni effettive, usare le costanti di `MongoDB` e il getter in `ChampionService`. Usare `database/sql/AbstractDB.java` per timings al confine JDBC condiviso e `ops/observability/metrics.md` per il contratto.
+**Implementato** — Exporter loopback, binder JVM/Micrometer, identità build e parametri runtime Champion. Hikari espone le metriche native tramite `MicrometerMetricsTrackerFactory`. Il datasource mostra capacità nominale e connessioni realmente aperte. `metricsPort: 0` lascia disabilitato il listener.
 
-**Interfacce** — `Observability.start(Settings.Runtime runtime)`, `Observability.close()`, `Observability.registry()` restituisce `MeterRegistry`; `ComponentHealth.snapshot()` restituisce stato, `observedAt`, `lastSuccessAt` e `consecutiveFailures` per componente. `runtime.observability.metricsPort` assente o a zero disabilita il listener. Il bind resta su loopback. Registry no-op nei test non osservati e se l'exporter non parte.
-
-- [x] In `observability/ObservabilityTest.java`, fissare bind loopback, scrape con contatore noto, stato iniziale `UNKNOWN` e transizione a `DISABLED` esplicita.
-- [x] Collegare il registry all'avvio e allo shutdown di BeeBot, aggiungere binder JVM e Hikari. I task 4 e 5 possiedono il monitoraggio dei driver Redis e Mongo. Hikari espone capacità, active, idle, pending, acquisizione e timeout. MariaDB espone inoltre durata query e transazioni nei punti d'accesso esistenti. Per Mongo distinguere checkout pool, operazione client e metriche server già disponibili.
-- [x] Pubblicare `beebot_build_info` con versione build, commit Git e Java, e `beebot_start_time_seconds`. Esporre gauge per timeline worker, batch effettivi match/eventi/filtri/delta e strategia parser. Verificare che questi attributi non siano tag globali e predisporre nel contratto una query per annotazioni Grafana di avvio/deploy. Separare riavvio e cambio commit.
-- [x] Verificare con `mvn test`, scrape locale e uno scenario di pool occupato. Il limite configurato Hikari di 500 è capacità nominale. Il dashboard deve mostrare separatamente le connessioni realmente aperte. Verificare che un errore del listener lasci avviare BeeBot.
-
-**Verifica Task 1** — Il package Maven locale include 8 test di osservabilità, con chiusura del registry, bind fallito, riapertura sulla stessa porta e scrape ripetuti senza acquisizioni SQL aggiuntive. L'evidenza health oltre 60 s passa a UNKNOWN, mentre last success resta disponibile. Il microbenchmark H2 resta locale. Il canary sulla VPS e la verifica con MariaDB reale sono documentati in `docs/configuration.md` come sostituzione a istanza singola.
+**Pulizia post–Task 4** — Eliminati `ComponentHealth`, le serie `beebot_component_*` e i timer manuali `beebot_mariadb_operation_seconds`. MariaDB Server usa il relativo exporter. La copertura OpenTelemetry JDBC va verificata al Task 6. Le misurazioni H2 nel contratto sono precedenti a questa pulizia.
 
 ### 2. HTTP, MCP e autenticazione · P0
 
-**File** — `spring/SpringServer.java`, `spring/config/AuthFilter.java`, `spring/config/LolBearerAuthFilter.java`, `spring/mcp/IodidMcpServlet.java`, `spring/controller/beebot/DiscordAuthController.java` e `spring/controller/lol/LolApiResponses.java`. Creare `observability/metrics/HttpObservationFilter.java`, `McpMetrics.java` e `RequestObservation.java` nello stesso package.
+**Implementato** — Richieste per metodo, route e status, durata con bucket, in-flight, esiti funzionali, timeout ed errori osservabili. Il filtro entra prima di auth/CORS e registra il completamento una sola volta anche in async. Il MCP pubblico mantiene richieste, tool, durata, esiti, rate limit, timeout e occupazione dei worker.
 
-**Interfacce** — `HttpObservationFilter(MeterRegistry)` integra Servlet; `McpMetrics(MeterRegistry)` riceve metodo/tool da catalogo, durata, byte, versione normalizzata ed esito di protocollo o esecuzione.
-
-- [x] In `spring/HttpObservationFilterTest.java`, fissare route parametrica, 401 e dispatch async concluso una volta. In `spring/mcp/IodidMcpObservationTest.java`, fissare errore JSON-RPC su HTTP 200 e rifiuto a pool pieno.
-- [x] Montare il filtro sul contesto applicativo prima di auth e CORS. Misurare volume, in-flight, durata end-to-end, status, timeout e cancellazioni distinguibili lato server. Chiudere alla fine della risposta anche su ASYNC o ERROR, con guardia di completamento una sola volta. Aggiungere payload byte osservati quando misurabili senza buffering, timer controller facoltativo e connessioni Tomcat come metrica separata. Registrare 401/403, esiti autenticazione e sessioni create/logout e sessioni non valide quando osservate. Contare per MCP versione, metodo, tool, ready/partial, timeout, busy, rate limit ed errori. Il pool MCP usa `SynchronousQueue`: pannello con worker attivi/capacità e rifiuti.
-- [x] Eseguire `mvn -Dtest=HttpObservationFilterTest,IodidMcpObservationTest test` e `mvn test`. Ripetere con chiamate locali a route MVC, risposta async, 404 e MCP. La tabella HTTP usa template e fallback fissi. Distinguere tempi di origin da quelli del browser/CDN.
-
-**Verifica Task 2** — Package Maven con 21 test riusciti. Tomcat embedded verifica completamento singolo, async ripetuto e redispatch immediato con timeout. Le richieste simulate mantengono le intestazioni di autenticazione, CORS e cache origin. MCP espone codice funzionale, deadline e saturazione indipendentemente da HTTP 200. Campioni e overhead locali in `ops/observability/metrics.md`.
+**Pulizia post–Task 4** — Rimossi i contatori auth/sessions e i byte dichiarati da Content-Length. Usare HTTP 401/403 per l'autenticazione e Apache, Cloudflare ed exporter infrastrutturali per il traffico. I replay pubblicati nel contratto precedono la pulizia.
 
 ### 3. Scheduler, lifecycle e progresso condiviso · P0
 
@@ -107,37 +94,24 @@ Percorsi Java relativi a `src/main/java/com/safjnest`. Aggiungere i test sotto `
 
 **Verifica Task 3** — Package Maven riuscito con 28 test. Coperti concorrenza, deduplica, cancellazione, callback fallita, attese legittime, progresso multidimensionale, risultati parziali e azzeramento delle metriche live. API e MCP amministrativi verificati in loopback. Il replay completo del catalogo HTTP/MCP e il controllo promtool sono nel contratto metriche. Canary, MariaDB reale e verifica Cloudflare edge restano aperti.
 
-**Revisione prima del Task 4** — Le API amministrative REST restano disponibili con un executor dedicato. Il trasporto MCP amministrativo è rimandato e il protocollo condiviso resta nel MCP pubblico. Lo storico operativo è raccolto solo con exporter e credenziale operativa abilitati.
+**Revisione prima del Task 4** — Le API amministrative REST restano disponibili con un executor dedicato. Il trasporto MCP amministrativo è stato rimosso e il protocollo condiviso resta nel MCP pubblico. Lo storico operativo è raccolto solo con exporter e credenziale operativa abilitati.
 
 ### 4. Redis e semantica della cache · P0
 
-**File** — `database/redis/RedisClient.java`, `RedisKey.java` nello stesso package e chiamanti verificati nella matrice sotto. Creare `observability/metrics/CacheMetrics.java`.
+**Implementato** — `RedisClient` misura comandi e checkout, con famiglie `RedisKey` esplicite. Il client registra miss, errori, indisponibilità e invalidità del payload. I servizi registrano l'esito finale quando conoscono freshness, bypass o marker negativi e misurano il fallback Mongo nei rami esistenti. Il decode è fuori dal cooldown. Pool, fallback dei metodi, query e TTL restano quelli esistenti.
 
-**Interfacce** — Le API Redis esistenti conservano ritorni null, false, mappe e gestione degli errori. Aggiungere ingressi tipizzati `get(RedisKey, Class<T>, Object...)` e `get(RedisKey, TypeReference<T>, Object...)` per le risorse auditate. MGET e delete batch ricevono la famiglia quando il chiamante la conosce. Gli ingressi legacy con stringhe restano compatibili e usano una famiglia dichiarata o `other`. Separare esiti del comando e decisioni applicative della cache.
+**Pulizia post–Task 4** — Rimossi conteggio dei byte dei payload/member, timer del codec, distribuzione TTL e contatore degli skip durante cooldown. L'indisponibilità dei lookup resta `UNAVAILABLE`. Restano i timer dei comandi e di acquisizione, pool nativo Jedis e numero di chiavi realmente invalidate. Il traffico Redis proviene dal relativo exporter.
 
-- [ ] In `database/redis/RedisClientObservationTest.java`, fissare JSON invalido seguito da GET valido immediato, MGET misto con gli stessi ritorni del codice attuale, pool in errore e assenza accertata. Verificare TTL a 60 s, eccezione al valore dichiarato e valore zero. Aggiungere casi stale e negative hit ai test dei rispettivi owner.
-- [ ] **RedisClient.** Misurare GET, SET, MGET, DELETE, pipeline, sorted set, invalidazioni e scadenze. Separare durata acquisizione, esecuzione comando e JSON encode/decode. Distinguere connessione, acquisizione/pool, comando e deserializzazione anche se il client restituisce il fallback storico. Nei GET tipizzati e MGET il decode avviene oggi dentro il catch che chiama `markUnavailable()`. Isolarlo e verificare che `INVALID` non apra il cooldown di 30 s. Registrare `MISS` solo per assenza accertata. `UNAVAILABLE` indica accesso impedito da indisponibilità o cooldown. `ERROR` conserva la causa normalizzata del fallimento. Classificare `STALE`, `BYPASS` e `NEGATIVE_HIT` nei livelli che conoscono freshness, percorso e marker negativi. Non contare il risultato raw e quello finale due volte nei pannelli.
-- [ ] **Pool e TTL Redis.** Esporre active, idle, waiting, capacità e tempo di acquisizione JedisPool. Misurare byte e latenza per operazione e famiglia. Osservare il TTL realmente passato al comando, distinguendo persistente/scadenza e applicazione o rinnovo. Misurare TTL residuo solo nei percorsi che lo leggono già o nelle prove, senza aggiungere una richiesta per ogni hit. Verificare storico Git, eccezioni nell'enum e override espliciti. `TEMPORARY_CACHE_TTL_SECONDS` compare in `e9bf1585`. Il messaggio del commit non ne spiega la motivazione. Conservare la policy dei 60 s e fissare in test casi con TTL dichiarato, override e valore zero.
-- [ ] Eseguire `mvn -Dtest=RedisClientObservationTest test` e `mvn test`. Su Redis di prova riconciliare comandi, fallback e byte misurati. Lasciare capacità, query, policy TTL e server invariati.
+**Verifica storica Task 4** — 39 test passati al checkpoint `5084fff6`, inclusi 6 Redis e una prova wire con Redis 7.4.2 locale. La pulizia successiva non ha rieseguito i test. Canary produttivo e attribuzione end-to-end degli owner restano aperti.
 
 ### 5. MongoDB, command e pool monitoring · P0
 
-**File** — `database/nosql/MongoDB.java`, `MongoCommandMonitor.java` nello stesso package, `status/MongoMetricsSampler.java`. Creare `observability/metrics/MongoMetrics.java`.
-
-**Interfacce** — `MongoCommandMonitor.listener()` resta il punto d'ingresso delle metriche command, previa rimozione dei payload esportabili. Aggiungere `MongoMetrics.poolListener(MeterRegistry)` con ritorno `ConnectionPoolListener`. `getMore` conta come comando del cursor, mentre il lavoro logico applicativo si annota al suo confine.
-
-- [ ] In `database/nosql/MongoClientObservationTest.java`, fissare find riuscito e fallito, checkout e attesa pool, timeout, getMore, rimozione del comando pendente dopo l'esito e assenza del filtro BSON negli snapshot. Verificare che lo scrape non generi query.
-- [ ] **MongoClient Java.** Collegare un solo percorso di command monitoring e il listener del pool in `MongoClientSettings`. `MongoCommandMonitor` è già presente ma il builder attuale non lo registra. Riutilizzare solo le parti che non conservano filtri, valori BSON o dati personali. Esporre command count, durata, errori, timeout, checkout e attesa pool per categorie osservabili, con collection a dominio chiuso. Misurare `getMore`, chiusure ed errori dei cursori quando osservabili. Validazione freshness e recupero dei dati si distinguono negli span applicativi. I listener raccolgono aggregati; l'agent produce gli span driver quando supportato. Evitare profiling globale e duplicati.
-- [ ] Eseguire `mvn -Dtest=MongoClientObservationTest test` e `mvn test`. Su Mongo di prova verificare separatamente contatori server già presenti, operazione client e attesa pool. Tenere profiling e configurazione del server intatti.
+**In attesa della review del diff post–Task 4.** Registrare `CommandListener` e `ConnectionPoolListener` sul MongoClient esistente. Raccogliere comando, collection normalizzata quando osservabile, durata, esito e attesa del pool. Riutilizzare `MongoCommandMonitor` solo se può lasciare fuori i payload BSON. Usare MongoDB exporter per le metriche server e l'agent per gli span driver supportati. Le query esistenti restano il punto di accesso.
 
 ### 6. Request lifecycle, correlazione e audit dei percorsi · P0
 
-**File** — `spring/SpringServer.java`, `spring/config/LolApiConfig.java`, `spring/mcp/IodidMcpServlet.java`, `lol/queue/Router.java`, `lol/queue/Registry.java`, `lol/queue/worker/JobWorker.java` e servizi della matrice. Creare `observability/tracing/RequestObservation.java` e `JobTracing.java`. Salvare l'audit in `ops/observability/cache-paths.md`.
+Riutilizzare `observability/metrics/RequestObservation.java` e il suo completamento servlet. Raccogliere un record compatto per HTTP/MCP con request ID, trace ID quando presente, metodo, route/tool, status, durata, esito e conteggi Redis/Mongo/Riot. Separare le attività del job che proseguono dopo un HTTP 202. Usare l'appender asincrono del logging esistente, con rotazione e limiti di spazio. Correlare la richiesta al job tramite W3C Trace Context e API OpenTelemetry ufficiali. Verificare prima le integrazioni supportate dall'agent, incluse JDBC, driver e client HTTP.
 
-**Interfacce** — Il filtro del task 2 possiede lo scope HTTP e lo chiude una volta. Catturare `io.opentelemetry.context.Context` al submit, aprire uno scope per l'esecuzione reale del job e ripristinarlo anche su errore. Registrare il legame al job condiviso dal follower. Request History produce un record strutturato per ogni completamento HTTP/MCP, indipendentemente dal sampling OTel, includendo il lavoro fino al termine della risposta.
-
-- [ ] In `spring/RequestObservationTest.java` usare exporter OTel in memoria e fissare 401, MVC/MCP, async, eccezione e 202 seguito da job. Verificare due richieste concorrenti sullo stesso refresh, una sola esecuzione e nessun contesto residuo sul worker seguente.
-- [ ] **Lifecycle HTTP e job.** Registrare il confine servlet prima di auth/CORS, fuori dal listener `/metrics`. Riutilizzare il filtro del task 2 per MVC e MCP, con un solo riepilogo al completamento anche su redispatch e timeout. Propagare W3C Trace Context attraverso HTTP, executor, virtual thread, `CompletableFuture` e scheduler. Usare l'agent per servlet, client HTTP e driver supportati. Aggiungere span manuali per lookup, validazione, fallback, fill, serializzazione reale MVC/MCP e chiamate esterne dove manca il significato applicativo. Correlare `trace_id` e `request_id` nei log. Generare il request ID al confine BeeBot e conservarlo per tutta la richiesta, senza modificare il contratto di risposta. Disattivare export metriche duplicato dell'agent e verificare gli span sottostanti prima di aggiungerne di manuali. Produrre un record Request History con request ID, trace ID se valido, route normalizzata e tool da catalogo, durata, status HTTP, esito funzionale, contatori Mongo/Redis/Riot, esiti cache e riferimenti ai job effettivi. Una richiesta MCP produce un record HTTP con sezione tool. Scrivere JSONL tramite coda limitata con offerta non bloccante, rotazione e retention secondo budget. Esporre depth e record scartati per causa (coda, dimensione, I/O); sanificare prima di accodare. Ultimi errori operativi da buffer limitato, accessibili solo all'interfaccia amministrativa.
 - [ ] Agganciare un contatore Riot minimo nel P0 al client/trasporto effettivamente osservabile. Rilevare tentativi reali se visibili, altrimenti chiamate logiche osservate con semantica esplicita. Un hit cache senza chiamate Riot vale zero. Riutilizzare il punto di raccolta nel task 9 e verificare con trace sampling a zero, evento HTTP 202 e sink saturo. Le attività che proseguono dopo un 202 appartengono al job collegato. Escludere ID e payload dai label e proteggere MDC e context scope dal riuso del worker.
 - [ ] Compilare la matrice con test freddo, caldo, stale, negativo e degradato. Segnalare ogni lettura evitabile dimostrata e lasciarne la rimozione a una modifica con test di consistenza dedicato. Rilevare stampede confrontando miss concorrenti, recuperi effettivi e dedupliche.
 
@@ -172,21 +146,20 @@ Percorsi Java relativi a `src/main/java/com/safjnest`. Aggiungere i test sotto `
 
 | Serie Prometheus | Semantica |
 | --- | --- |
-| `beebot_cache_lookup_total{resource,outcome}` | Una decisione applicativa per lookup. Hit rate `HIT / (HIT + MISS)`. Negative hit, bypass, stale, invalid e indisponibilità restano leggibili a parte. |
-| `beebot_cache_lookup_duration_seconds` | Latenza per risorsa ed esito applicativo. |
-| `beebot_cache_invalidations_total` | Famiglia ed esito dell'invalidazione. |
+| `beebot_cache_lookups_total{family,outcome}` | Una decisione applicativa per lookup. Hit rate `HIT / (HIT + MISS)`. Negative hit, bypass, stale, invalid e indisponibilità restano leggibili a parte. |
+| `beebot_redis_invalidated_keys_total` e `beebot_cache_mongo_fallbacks_total` | Chiavi rimosse e fallback verso Mongo per famiglia. |
 | `beebot_redis_command_duration_seconds` e `beebot_mongo_command_duration_seconds` | Latenze client distinte dal checkout pool. Redis indica comando e famiglia, Mongo comando e collection controllata. |
 | `beebot_http_mongo_commands` | Distribuzione dei comandi per richiesta completata e route, distinguendo validazione e recupero quando attribuibili. Include anche richieste senza span campionato. |
 | `beebot_workers_active`, `beebot_workers_capacity`, `beebot_queue_pending` | Occupazione, capacità e coda per worker/route controllata. |
 | `beebot_champion_matches_processed_total`, `beebot_champion_event_bytes_total`, `beebot_last_success_timestamp_seconds` | Carico fisico e freshness a livello di pubblicazione. |
 
 - [ ] Scrivere fixture per alert di scrape, stallo per fase, backlog, freshness, pressione heap, qualità timeline e pool. Inserire le regole Riot 429 e connettori insieme ai task che forniscono i rispettivi segnali.
-- [ ] Importare dashboard con datasource parametrico. Overview mostra `UNKNOWN` senza campioni, distingue `DISABLED` e segnala i dati vecchi. Cache Intelligence mostra hit rate e latenza per risorsa, query Mongo per request, errori, invalidazioni e stato pool. Lavoro dopo la risposta resta attribuito al job.
+- [ ] Importare dashboard con datasource parametrico. Overview mostra `up` e i probe esterni. Cache Intelligence mostra hit rate, durata dei comandi Redis, query Mongo per request, errori, invalidazioni e stato pool. Lavoro dopo la risposta resta attribuito al job.
 - [ ] Eseguire `promtool check rules`, `promtool test rules` e import in Grafana di prova. Partire da scrape 10 s. Misurare durata scrape, serie attive, CPU e disco prima di promuovere. Verificare stop/riavvio, staleness e dataset senza traffico. Mantenere soglie di 5 minuti e calo del 50% come ipotesi da calibrare su carichi comparabili.
 
 ### 9. Tracking, rank, import, profile, Riot e Data Dragon · P1
 
-**File** — `lol/tracker/Tracker.java`, `lol/service/RankService.java`, `lol/service/SummonerService.java`, `lol/service/MatchService.java`, `lol/service/StaticDataService.java`, `lol/queue/scheduler/RiotScheduler.java` e confine HTTP effettivo usato da R4J. Creare `observability/metrics/TrackingMetrics.java`, `RankMetrics.java` e `RiotMetrics.java` nello stesso package.
+**File** — `lol/tracker/Tracker.java`, `lol/service/RankService.java`, `lol/service/SummonerService.java`, `lol/service/MatchService.java`, `lol/service/StaticDataService.java`, `lol/queue/scheduler/RiotScheduler.java` e confine HTTP effettivamente usato da R4J. Registrare lì i contatori e i timer Riot.
 
 **Interfacce** — Progressi riusano `Job.setWorkProgress`. Gli esiti inserito e già presente si derivano dall'operazione Mongo che vince l'upsert. Le metriche Riot distinguono chiamata logica e tentativi effettivamente osservabili.
 
@@ -196,23 +169,11 @@ Percorsi Java relativi a `src/main/java/com/safjnest`. Aggiungere i test sotto `
 
 ### 10. Discord e Twitch · P1
 
-**File** — `bot/Bot.java`, `bot/events/CommandEventHandler.java`, handler delle interazioni esistenti, `utils/twitch/TwitchClient.java`, `utils/twitch/TwitchEventsHandler.java`. Creare `observability/metrics/DiscordMetrics.java` e `TwitchMetrics.java`.
-
-**Interfacce** — Riutilizzare `ComponentHealth`. Raccogliere esiti di comandi/interazioni al termine del lavoro e consegne Twitch al completamento del callback Discord. Memorizzare l'ultimo inventario verificato da Helix fuori dallo scrape.
-
-- [ ] In `utils/twitch/TwitchObservationTest.java`, fissare un invio accettato da `queue()` e poi fallito, un reconnect e un periodo senza eventi con socket connesso.
-- [ ] Esportare Gateway, ping, reconnect/resume, guild, membri in cache, voice connections, cache JDA, interazioni e REST dove osservabile. Esporre stato socket e shard, streamer configurati, subscription enabled del conduit, data verifica, Helix, eventi, ricollegamenti e consegne per esito. Verificare visibilità del message ID prima di esportare il conteggio duplicati Twitch.
-- [ ] Verificare con `mvn test` e ripetere in un ambiente Discord/Twitch di prova una consegna riuscita e una rifiutata. Ottenere l'inventario subscription da tutte le pagine.
+Per Discord, usare stato JDA, guild, utenti in cache, ping e connessioni vocali. Registrare nome, durata ed esito nel dispatch esistente, al completamento effettivo. Per Twitch, riusare lo stato di connessione e le callback di `TwitchClient` e `TwitchEventsHandler`. Misurare subscription attive quando disponibili, eventi, consegne Discord e durata delle operazioni.
 
 ### 11. Audio, soundboard, cache e R2 · P1
 
-**File** — `bot/audio/PlayerManager.java`, `GuildMusicManager.java`, `TrackScheduler.java`, `AudioForwarder.java`, `AudioEffects.java`, `SoundFiles.java` nello stesso package, `sound/SoundService.java`, `bot/cache/CacheAdapter.java`, `database/R2.java`. Creare `observability/metrics/AudioMetrics.java`, `SoundMetrics.java` e `StorageMetrics.java` nello stesso package. Riutilizzare `CacheMetrics` del task 4 per le cache locali.
-
-**Interfacce** — Aggregare frame e budget da 20 ms localmente. Registrare le durate campionate di mixing/Opus con distribuzione dedicata. Misurare il tempo di preparazione sul percorso effettivamente eseguito.
-
-- [ ] In `bot/audio/AudioObservationTest.java`, fissare che pausa/silenzio non aumentano gli underrun, un frame atteso indisponibile li aumenta e un cache miss con file assente ha un esito distinto.
-- [ ] Misurare connessioni vocali, player, coda, caricamenti per provider, playlist, play/pause/skip, fine/stuck, effetti sovrapposti, mixer/Opus e budget. Per soundboard contare richieste e avvii di playback, greet, upload, dimensioni, durata, file mancanti, fetch locale/R2/CDN, effetto e occupazione disco. Esporre hit/miss, load, eviction e invalidazioni per cache locale e operazioni R2 per famiglia. Redis e i perimetri semantici LoL sono coperti dal task 4. Per cold storage esporre byte prima/dopo compressione, oggetti scritti, letture cold e byte recuperati soltanto quando il workflow esegue davvero quel passaggio.
-- [ ] Verificare con `mvn test` e riproduzione concorrente controllata. Confrontare CPU e latenza audio con metriche attive e disattive. Verificare il lifecycle degli effetti dopo fine naturale prima di proporre modifiche al rilascio dei player.
+Aggiungere gauge, contatori e timer nei punti esistenti di `PlayerManager`, `GuildMusicManager`, `TrackScheduler` e `SoundFiles`. Coprire player e voice connection, brani, suoni, errori, download, cache e durata caricamenti. R2 espone upload, download, durata, byte ed errori. Frame audio, mixing, profiling PCM/Opus e underrun sono rimandati.
 
 ### 12. Chronos, Bravery, community e regole Grafana · P1/P2
 
@@ -221,13 +182,13 @@ Percorsi Java relativi a `src/main/java/com/safjnest`. Aggiungere i test sotto `
 **Interfacce** — Chiavi stabili per schedulazioni esplicitamente registrate. L'esito del tick Chronos misura esecuzione/inoltro. Il relativo job mantiene il proprio esito funzionale. Bravery registra pubblicazione verificata come evento distinto dalla moderazione.
 
 - [ ] In `bot/ChronosObservationTest.java`, fissare un tick in ritardo e un errore periodico. In `lol/service/BraveryObservationTest.java`, fissare un'approvazione a cui segue una pubblicazione fallita.
-- [ ] Esportare ultimo/prossimo tick, ritardo, durata, errori consecutivi e sovrapposizioni. Per Bravery esporre generazioni, modalità/engine, fallback, errori, pending, esiti e tempi review, notifica Discord e pubblicazione. Per community esporre volume ed esito di ricerca, voti, commenti, analytics e creazione soundboard.
+- [ ] Registrare nel codice esistente esecuzioni, durata, errori e prossimo tick Chronos quando disponibile. Per Bravery misurare generazioni per modalità, approvazioni, rifiuti ed errori.
 - [ ] Estendere le dashboard del task 8 con pagine LoL, Discord/Audio, Applicazione e Infrastruttura. Aggiungere regole per i segnali introdotti dai task 9–12.
 - [ ] Verificare con `mvn test`, `promtool check rules`, fixture delle regole con `promtool test rules` e import delle dashboard sul Grafana di prova. Partire da soglie misurate; finestra di 5 minuti per stallo e 50% di calo rispetto al baseline sono ipotesi da calibrare.
 
 ### 13. Tracing correlato e pilot Tempo · dopo il P0
 
-**File** — `lol/queue/Router.java`, `lol/queue/Registry.java`, `spring/controller/lol/LolController.java`, confine HTTP e callback monitorati sopra. Riutilizzare `observability/tracing/JobTracing.java` del task 6. Nel checkout Iodid identificare l'entry point SvelteKit server e il client BeeBot prima della modifica. In `ops/observability/` versionare setup del pilot, dopo verifica delle versioni installate.
+**File** — `lol/queue/Router.java`, `lol/queue/Registry.java`, `spring/controller/lol/LolController.java`, confine HTTP e callback monitorati sopra. Riutilizzare l’agent e la propagazione del contesto OpenTelemetry verificati nel task 6. Nel checkout Iodid identificare l'entry point SvelteKit server e il client BeeBot prima della modifica. In `ops/observability/` versionare setup del pilot, dopo verifica delle versioni installate.
 
 **Dipendenze** — Task 6 per il contesto, gli span BeeBot e la correlazione. Questo task estende il percorso a SvelteKit, attiva il pilot con Tempo e verifica il collegamento in Grafana.
 

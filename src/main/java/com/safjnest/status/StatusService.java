@@ -27,10 +27,6 @@ import com.safjnest.lol.queue.scheduler.AbstractScheduler.QueueLoad;
 import com.safjnest.lol.queue.scheduler.ComputeScheduler;
 import com.safjnest.lol.queue.scheduler.RiotScheduler;
 import com.safjnest.lol.queue.scheduler.SyncScheduler;
-import com.safjnest.observability.Observability;
-import com.safjnest.observability.health.ComponentHealth;
-import com.safjnest.observability.health.ComponentHealth.Component;
-import com.safjnest.observability.health.ComponentHealth.Snapshot;
 
 public class StatusService {
 
@@ -41,7 +37,7 @@ public class StatusService {
     private static final int ROUTE_LIMIT = 64;
 
     public record Summary(String instanceId, Map<LiveState, Long> jobs, Workers workers,
-            Map<Component, ComponentHealth.State> health, String freshness, List<RunningJob> runningJobs) {}
+            Map<String, String> health, String freshness, List<RunningJob> runningJobs) {}
 
     public record RunningJob(long pid, String name, String phase, JobState state, JobWait waitReason,
             String patch, ProgressScope scope) {}
@@ -54,16 +50,14 @@ public class StatusService {
 
     private final Registry jobs;
     private final Router router;
-    private final ComponentHealth health;
 
     public StatusService() {
-        this(Registry.instance(), Router.global(), Observability.health());
+        this(Registry.instance(), Router.global());
     }
 
-    public StatusService(Registry jobs, Router router, ComponentHealth health) {
+    public StatusService(Registry jobs, Router router) {
         this.jobs = jobs;
         this.router = router;
-        this.health = health;
     }
 
     public BotStatus current() {
@@ -95,12 +89,10 @@ public class StatusService {
         }
 
         Workers workers = new Workers(capacity, occupied, Map.copyOf(queues));
-        Map<Component, ComponentHealth.State> states = new EnumMap<>(Component.class);
-        health.snapshot().forEach((component, snapshot) -> states.put(component, snapshot.state()));
         List<RunningJob> running = jobs.activeJobs(8, true).stream()
             .map(job -> new RunningJob(job.pid(), job.name(), job.phase(), job.state(), job.waitReason(), job.patch(), job.scope()))
             .toList();
-        return new Summary(jobs.instanceId(), jobs.activeCounts(), workers, Map.copyOf(states), "UNKNOWN", running);
+        return new Summary(jobs.instanceId(), jobs.activeCounts(), workers, health(), "UNKNOWN", running);
     }
 
     public Items<OperationalJob> jobs() {
@@ -119,8 +111,8 @@ public class StatusService {
         return new Items<>(jobs.instanceId(), ROUTE_LIMIT, result);
     }
 
-    public Map<Component, Snapshot> health() {
-        return health.snapshot();
+    public Map<String, String> health() {
+        return Map.of("state", "UNKNOWN");
     }
 
     public Map<String, String> freshness() {

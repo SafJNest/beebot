@@ -3,7 +3,6 @@ package com.safjnest.observability;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.time.Clock;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.RejectedExecutionException;
@@ -20,10 +19,6 @@ import com.safjnest.observability.metrics.JobMetrics;
 import com.safjnest.observability.metrics.CacheMetrics;
 import com.safjnest.observability.ops.OpsHandler;
 import com.safjnest.status.StatusService;
-import com.safjnest.observability.health.ComponentHealth;
-import com.safjnest.observability.health.ComponentHealth.Component;
-import com.safjnest.observability.health.ComponentHealth.State;
-import com.safjnest.observability.metrics.MariaDbMetrics;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
@@ -42,7 +37,6 @@ public final class Observability {
 
     private static final Logger LOG = LoggerFactory.getLogger(Observability.class);
     private static final MeterRegistry DISABLED = new SimpleMeterRegistry();
-    private static final ComponentHealth HEALTH = new ComponentHealth(Clock.systemUTC());
     private static final String TEXT = "text/plain; version=0.0.4; charset=utf-8";
     private static final String OPEN_METRICS = "application/openmetrics-text";
 
@@ -51,7 +45,7 @@ public final class Observability {
     }
 
     private record Exporter(HttpServer server, ThreadPoolExecutor executor, ThreadPoolExecutor opsExecutor, PrometheusMeterRegistry registry,
-            JvmGcMetrics gcMetrics, MariaDbMetrics mariaDb, CacheMetrics cache) {}
+            JvmGcMetrics gcMetrics, CacheMetrics cache) {}
 
     private static volatile Exporter exporter;
 
@@ -62,10 +56,8 @@ public final class Observability {
             return true;
 
         int port = settings.observability().metricsPort();
-        if (port == 0) {
-            HEALTH.record(Component.EXPORTER, State.DISABLED);
+        if (port == 0)
             return false;
-        }
 
         PrometheusMeterRegistry registry = null;
         JvmGcMetrics gcMetrics = null;
@@ -81,7 +73,7 @@ public final class Observability {
             new JvmThreadMetrics().bindTo(registry);
             new ProcessorMetrics().bindTo(registry);
             new ClassLoaderMetrics().bindTo(registry);
-            RuntimeMetrics.bind(registry, settings, HEALTH);
+            RuntimeMetrics.bind(registry, settings);
             Registry jobs = Registry.instance();
             Router router = Router.global();
             JobMetrics jobMetrics = new JobMetrics(registry, jobs, router);
@@ -98,18 +90,16 @@ public final class Observability {
             opsExecutor = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(8),
                 Thread.ofPlatform().daemon().name("beebot-ops-", 0).factory());
             ThreadPoolExecutor admin = opsExecutor;
-            OpsHandler ops = new OpsHandler(new StatusService(jobs, router, HEALTH), opsToken);
+            OpsHandler ops = new OpsHandler(new StatusService(jobs, router), opsToken);
             server.createContext("/ops/", exchange -> dispatchOps(exchange, admin, ops));
             Exporter started = new Exporter(server, executor, opsExecutor, registry, gcMetrics,
-                new MariaDbMetrics(registry), new CacheMetrics(registry));
+                new CacheMetrics(registry));
             startDaemon(server);
             jobs.observe(jobMetrics, opsToken != null && !opsToken.isBlank());
-            HEALTH.record(Component.EXPORTER, State.UP);
             exporter = started;
             return true;
         } catch (IOException | RuntimeException | LinkageError failure) {
             release(server, executor, opsExecutor, gcMetrics, registry);
-            HEALTH.record(Component.EXPORTER, State.DOWN);
             LOG.warn("Cannot start the metrics listener on loopback port {} ({})", port,
                 failure.getClass().getSimpleName());
             return false;
@@ -125,18 +115,9 @@ public final class Observability {
         return current == null ? DISABLED : current.registry();
     }
 
-    public static MariaDbMetrics mariaDb() {
-        Exporter current = exporter;
-        return current == null ? null : current.mariaDb();
-    }
-
     public static CacheMetrics cache() {
         Exporter current = exporter;
         return current == null ? null : current.cache();
-    }
-
-    public static ComponentHealth health() {
-        return HEALTH;
     }
 
     public static synchronized void close() {
@@ -145,7 +126,6 @@ public final class Observability {
         if (current != null) {
             Registry.instance().observe(null, false);
             release(current.server(), current.executor(), current.opsExecutor(), current.gcMetrics(), current.registry());
-            HEALTH.record(Component.EXPORTER, State.DISABLED);
         }
     }
 
@@ -208,7 +188,6 @@ public final class Observability {
                 return;
             }
 
-            HEALTH.record(Component.EXPORTER, State.UP);
             String accept = exchange.getRequestHeaders().getFirst("Accept");
             String type = accept != null && accept.contains(OPEN_METRICS) ? OPEN_METRICS + "; version=1.0.0; charset=utf-8" : TEXT;
             byte[] body = jobs.scrape(() -> registry.scrape(type)).getBytes(StandardCharsets.UTF_8);

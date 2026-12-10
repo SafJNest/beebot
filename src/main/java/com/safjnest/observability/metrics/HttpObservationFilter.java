@@ -14,12 +14,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.catalina.connector.ClientAbortException;
 import org.springframework.web.servlet.HandlerMapping;
 
-import com.safjnest.observability.Observability;
-import com.safjnest.observability.health.ComponentHealth.Component;
 import com.safjnest.observability.metrics.RequestObservation.Completion;
 import com.safjnest.observability.metrics.RequestObservation.Termination;
 
-import io.micrometer.core.instrument.DistributionSummary;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
@@ -68,15 +65,11 @@ public final class HttpObservationFilter implements Filter, ServletRequestListen
     private final MeterRegistry registry;
     private final McpMetrics mcp;
     private final ConcurrentMap<String, Timer> durations = new ConcurrentHashMap<>();
-    private final DistributionSummary requestBytes;
-    private final DistributionSummary responseBytes;
     private final AtomicInteger inFlight = new AtomicInteger();
 
     public HttpObservationFilter(MeterRegistry registry) {
         this.registry = registry;
         mcp = new McpMetrics(registry);
-        requestBytes = declaredBytes(registry, "request");
-        responseBytes = declaredBytes(registry, "response");
         Gauge.builder("beebot.http.requests.in.flight", inFlight, AtomicInteger::get).register(registry);
     }
 
@@ -88,7 +81,7 @@ public final class HttpObservationFilter implements Filter, ServletRequestListen
         boolean initial = observation == null && http.getDispatcherType() == DispatcherType.REQUEST;
         if (initial) {
             observation = new RequestObservation((HttpServletResponse) response,
-                method(http.getMethod()), http.getContentLengthLong());
+                method(http.getMethod()));
             request.setAttribute(RequestObservation.ATTRIBUTE, observation);
             inFlight.incrementAndGet();
         }
@@ -135,18 +128,6 @@ public final class HttpObservationFilter implements Filter, ServletRequestListen
                 "outcome", tag(result.outcome())).increment();
             if (result.termination() != Termination.COMPLETE)
                 registry.counter("beebot.http.terminations", "reason", tag(result.termination())).increment();
-            else
-                Observability.health().confirmAvailable(Component.HTTP);
-
-            if (result.requestBytes() >= 0)
-                requestBytes.record(result.requestBytes());
-            if (result.responseBytes() >= 0)
-                responseBytes.record(result.responseBytes());
-            if (observation.authScheme() != null)
-                registry.counter("beebot.http.auth.checks", "scheme", tag(observation.authScheme()),
-                    "outcome", tag(observation.authOutcome())).increment();
-            if (observation.sessionEvent() != null)
-                registry.counter("beebot.http.auth.sessions", "event", tag(observation.sessionEvent())).increment();
             if (result.mcp() != null)
                 mcp.record(result.mcp());
         } finally {
@@ -160,11 +141,6 @@ public final class HttpObservationFilter implements Filter, ServletRequestListen
 
     static String tag(Enum<?> value) {
         return value.name().toLowerCase(Locale.ROOT);
-    }
-
-    private static DistributionSummary declaredBytes(MeterRegistry registry, String direction) {
-        return DistributionSummary.builder("beebot.http.body.declared").baseUnit("bytes")
-            .tag("direction", direction).register(registry);
     }
 
     private static String method(String method) {

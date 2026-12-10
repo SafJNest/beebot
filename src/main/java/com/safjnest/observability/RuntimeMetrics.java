@@ -3,15 +3,11 @@ package com.safjnest.observability;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.management.ManagementFactory;
-import java.util.Locale;
 import java.util.Properties;
 
 import com.safjnest.config.Settings;
 import com.safjnest.database.nosql.MongoDB;
 import com.safjnest.lol.service.ChampionService;
-import com.safjnest.observability.health.ComponentHealth;
-import com.safjnest.observability.health.ComponentHealth.Component;
-import com.safjnest.observability.health.ComponentHealth.State;
 
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -20,12 +16,7 @@ final class RuntimeMetrics {
 
     private RuntimeMetrics() {}
 
-    static void bind(MeterRegistry registry, Settings.Runtime settings, ComponentHealth health) {
-        bindDeployment(registry, settings);
-        bindHealth(registry, health);
-    }
-
-    private static void bindDeployment(MeterRegistry registry, Settings.Runtime settings) {
+    static void bind(MeterRegistry registry, Settings.Runtime settings) {
         Properties git = new Properties();
         try (InputStream input = RuntimeMetrics.class.getResourceAsStream("/beebot-git.properties")) {
             if (input != null)
@@ -56,25 +47,5 @@ final class RuntimeMetrics {
 
     private static void bindBatchSize(MeterRegistry registry, String kind, int size) {
         Gauge.builder("beebot.champion.batch.size.configured", () -> size).tag("kind", kind).register(registry);
-    }
-
-    private static void bindHealth(MeterRegistry registry, ComponentHealth health) {
-        for (Component component : Component.values()) {
-            String name = component.name().toLowerCase(Locale.ROOT);
-            for (State state : State.values()) {
-                Gauge.builder("beebot.component.state", () -> health.snapshot(component).state() == state ? 1 : 0)
-                    .tags("component", name, "state", state.name().toLowerCase(Locale.ROOT)).register(registry);
-            }
-            Gauge.builder("beebot.component.consecutive.failures", () -> health.snapshot(component).consecutiveFailures())
-                .tag("component", name).register(registry);
-            Gauge.builder("beebot.component.last.success.timestamp.seconds", () -> {
-                ComponentHealth.Snapshot snapshot = health.snapshot(component);
-                return snapshot.lastSuccessAt() == null ? Double.NaN : snapshot.lastSuccessAt().getEpochSecond();
-            }).tag("component", name).register(registry);
-            Gauge.builder("beebot.component.observed.timestamp.seconds", () -> {
-                ComponentHealth.Snapshot snapshot = health.snapshot(component);
-                return snapshot.observedAt() == null ? Double.NaN : snapshot.observedAt().getEpochSecond();
-            }).tag("component", name).register(registry);
-        }
     }
 }

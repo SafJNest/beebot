@@ -91,9 +91,14 @@ public class ProfileService {
 
     public ProfileStatistics getStatistics(String puuid, LeagueShard shard, Filter filter) {
         if (puuid == null || shard == null || filter == null) return null;
-        ProfileStatistics statistics = RedisClient.getValidated(RedisKey.SUMMONER_STATISTICS,
-            statisticsKey(puuid, shard, filter), ProfileStatistics.class, ProfileService::statisticsLookup);
-        if (statistics != null) return statistics;
+        ProfileStatistics statistics = RedisClient.getForValidation(RedisKey.SUMMONER_STATISTICS,
+            statisticsKey(puuid, shard, filter), ProfileStatistics.class);
+        if (statistics != null) {
+            boolean current = isCurrent(statistics);
+            RedisClient.recordLookup(RedisKey.SUMMONER_STATISTICS, current ? Lookup.HIT : Lookup.STALE);
+            if (current) return statistics;
+        }
+        RedisClient.recordMongoFallback(RedisKey.SUMMONER_STATISTICS);
         statistics = MongoDB.findProfileStatistics(puuid, shard, filter);
         if (!isCurrent(statistics)) return null;
         cacheStatistics(puuid, shard, filter, statistics);
@@ -119,12 +124,19 @@ public class ProfileService {
             keys.add(key);
             puuidsByKey.put(key, puuid);
         }
-        for (Map.Entry<String, ProfileStatistics> entry : RedisClient.getValidated(RedisKey.SUMMONER_STATISTICS, keys, ProfileStatistics.class, ProfileService::statisticsLookup).entrySet()) {
-            String puuid = puuidsByKey.get(entry.getKey());
-            if (puuid != null && isCurrent(entry.getValue())) result.put(puuid, entry.getValue());
+        Map<String, ProfileStatistics> cached = RedisClient.getForValidation(RedisKey.SUMMONER_STATISTICS,
+            keys, ProfileStatistics.class);
+        for (String key : keys) {
+            ProfileStatistics statistics = cached.get(key);
+            if (statistics == null) continue;
+            boolean current = isCurrent(statistics);
+            RedisClient.recordLookup(RedisKey.SUMMONER_STATISTICS, current ? Lookup.HIT : Lookup.STALE);
+            String puuid = puuidsByKey.get(key);
+            if (puuid != null && current) result.put(puuid, statistics);
         }
         for (String puuid : puuids) if (!result.containsKey(puuid)) missing.add(puuid);
         if (!missing.isEmpty()) {
+            RedisClient.recordMongoFallback(RedisKey.SUMMONER_STATISTICS);
             Map<String, ProfileStatistics> stored = MongoDB.findProfileStatistics(missing, shard, filter);
             for (Map.Entry<String, ProfileStatistics> entry : stored.entrySet()) {
                 if (!isCurrent(entry.getValue())) continue;
@@ -194,6 +206,7 @@ public class ProfileService {
         if (shard == null || puuid == null || puuid.isBlank() || filter == null) return null;
         ProfileMatchups matchups = RedisClient.get(RedisKey.SUMMONER_MATCHUPS, matchupsKey(puuid, shard, filter), ProfileMatchups.class);
         if (matchups != null && matchups.hasLeafMatchups()) return matchups;
+        RedisClient.recordMongoFallback(RedisKey.SUMMONER_MATCHUPS);
         matchups = MongoDB.findProfileMatchups(puuid, shard, filter);
         if (matchups == null || !matchups.hasLeafMatchups()) return null;
         cacheMatchups(puuid, shard, filter, matchups);
@@ -324,10 +337,6 @@ public class ProfileService {
 
     static void cacheMatchups(String puuid, LeagueShard shard, Filter filter, ProfileMatchups matchups) {
         RedisClient.set(RedisKey.SUMMONER_MATCHUPS, matchups, LeagueShardUtils.cacheRegion(shard), shard.name(), puuid, filter.toSummonerKey());
-    }
-
-    private static Lookup statisticsLookup(ProfileStatistics statistics) {
-        return isCurrent(statistics) ? Lookup.HIT : Lookup.STALE;
     }
 
     private static boolean isCurrent(ProfileStatistics statistics) {
