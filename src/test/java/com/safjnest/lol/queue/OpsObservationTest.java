@@ -59,6 +59,9 @@ public class OpsObservationTest {
             for (String endpoint : new String[] { "jobs", "scheduler", "health", "freshness", "errors" })
                 assertEquals(200, send(client, port, "GET", "/ops/" + endpoint, true, "").statusCode());
 
+            JsonNode catalog = JSON.readTree(send(client, port, "POST", "/ops/mcp", true,
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}").body());
+            assertEquals(7, catalog.path("result").path("tools").size());
             String mcp = send(client, port, "POST", "/ops/mcp", true,
                 "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"get_summary\"}}").body();
             JsonNode content = JSON.readTree(mcp).path("result").path("content").path(0).path("text");
@@ -78,6 +81,9 @@ public class OpsObservationTest {
             jobs.released(job);
             assertEquals("COMPLETED", JSON.readTree(send(client, port, "GET", path, true, "").body())
                 .path("job").path("state").asText());
+            if (fixtures != null)
+                Files.writeString(Path.of(fixtures, "scrape-completed.prom"),
+                    send(client, port, "GET", "/metrics", false, "").body());
         } finally {
             jobs.shutdown("test cleanup");
             Observability.close();

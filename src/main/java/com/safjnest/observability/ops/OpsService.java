@@ -7,10 +7,10 @@ import java.util.Map;
 
 import com.safjnest.lol.queue.Registry;
 import com.safjnest.lol.queue.Registry.JobDetail;
+import com.safjnest.lol.queue.Registry.LiveState;
 import com.safjnest.lol.queue.Registry.OperationalJob;
 import com.safjnest.lol.queue.Router;
 import com.safjnest.lol.queue.job.JobPriority;
-import com.safjnest.lol.queue.job.JobState;
 import com.safjnest.lol.queue.scheduler.AbstractScheduler;
 import com.safjnest.lol.queue.scheduler.AbstractScheduler.QueueLoad;
 import com.safjnest.observability.health.ComponentHealth;
@@ -23,7 +23,7 @@ public final class OpsService {
     private static final int LIST_LIMIT = 40;
     private static final int ROUTE_LIMIT = 64;
 
-    public record Summary(String instanceId, Map<JobState, Long> jobs, Workers workers,
+    public record Summary(String instanceId, Map<LiveState, Long> jobs, Workers workers,
             Map<Component, ComponentHealth.State> health, String freshness) {}
 
     public record Workers(int capacity, int occupied, Map<JobPriority, Integer> queued) {}

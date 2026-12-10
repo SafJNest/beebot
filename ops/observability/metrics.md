@@ -94,3 +94,61 @@ beebot_mcp_requests_total{method="tools/call",outcome="ready",version="2025-11-2
 beebot_mcp_requests_total{method="tools/call",outcome="rpc_error",version="2025-11-25"} 1.0
 beebot_mcp_workers_capacity 4.0
 ```
+
+### HTTP and MCP catalog coverage
+
+The synthetic catalog replay covered 105 MVC method and path mappings over 88
+normalized MVC paths, plus `/mcp`, and all 28 registered MCP tools. It recorded
+HTTP 200 and 500 for each MVC mapping and one ready and one tool-error result per
+tool. It exercises the instrumentation, leaving real application handlers, data
+stores and external services untouched. The result was **2,443 exposed series**
+and **211 combinations in the largest family before buckets**. This passes the
+local fixture budgets. Production traffic may introduce additional combinations
+of methods, status codes, MCP versions and outcomes.
+
+Promtool 3.5.0 evaluated `histogram_quantile` with `sum by (route,le)` or
+`sum by (tool,le)` over counter rates for P50, P95 and P99. Each expression returned
+a positive value for all 89 routes or all 28 tools. A fixed two-instance fixture
+also verified the aggregate values 0.1, 0.46 and 0.492 seconds. Production
+overhead remains unverified. The local HTTP P95 median grew 63.2% (+1.406 ms).
+The workload includes both client and server CPU. The canary measures the BeeBot
+process separately at equivalent load and checks latency and throughput.
+
+## Task 3 — Scheduler and shared job progress
+
+The only scheduler label values are `compute`, `riot`, `sync` and `other`.
+All live series are aggregated by scheduler and reset to zero once no matching
+job or worker remains. PIDs, instance IDs, route identifiers, item identities and
+progress keys stay out of labels. Queue depths and worker occupancy read the
+existing scheduler state. Job gauges read in-memory Registry entries. A scrape
+can overlap job transitions.
+
+| Series | Type and unit | Labels | Source and semantics | PromQL example | Verification |
+| --- | --- | --- | --- | --- | --- |
+| `beebot_jobs_active` | Gauge, jobs | `scheduler,state` | Physical jobs from Registry. State `queued`, `running`, `waiting`. `suspected_stall` is a subset of running jobs without progress or a wait transition for at least 60 seconds. Declared dependency/rate-limit/backoff and Registry child or callback waits count as waiting. | `sum by (state) (beebot_jobs_active)` | Concurrent deduplication, parent/child, known wait, stall, zero after completion |
+| `beebot_workers_capacity` | Gauge, workers | `scheduler` | Registered workers that can accept work. | `sum(beebot_workers_capacity)` | Parent/child fixture and administrative readout |
+| `beebot_workers_active` | Gauge, workers | `scheduler` | Workers holding a job body. A job that has released its worker while waiting on children or retained callbacks contributes zero. | `beebot_workers_active / (beebot_workers_capacity > 0)` | Parent waiting with only the child worker occupied |
+| `beebot_queue_pending` | Gauge, jobs | `scheduler,priority` | Entries physically present in the worker queues by effective `immediate`, `normal` or `background` lane. | `sum by (priority) (beebot_queue_pending)` | Queued child, cancellation and drained queue |
+| `beebot_job_queue_wait_seconds` | Classic histogram, seconds | `scheduler,priority` | From first submission to first worker start, one observation per execution. Buckets 0.01, 0.1, 1, 10, 60 and +Inf. Follower and cancellation before start emit no observation. | `histogram_quantile(0.95,sum by (scheduler,le)(rate(beebot_job_queue_wait_seconds_bucket[5m])))` | Ops fixture and concurrent submissions |
+| `beebot_jobs_completed_total` | Counter, jobs | `scheduler,state` | One real execution reaching `completed`, `completed_with_errors`, `failed` or `cancelled`. | `sum by (state) (increase(beebot_jobs_completed_total[5m]))` | Shared source completes once, failure and cancellation |
+| `beebot_jobs_outcomes_total` | Counter, jobs | `scheduler,outcome` | Separate terminal domain result `succeeded`, `partial`, `failed` or `cancelled`, from explicit reporting, legacy item results and child outcomes. | `sum by (outcome) (rate(beebot_jobs_outcomes_total[5m]))` | Terminal lifecycle completed with partial functional outcome |
+| `beebot_jobs_deduplicated_total` | Counter, submissions | `scheduler` | Submissions attached to an existing execution. | `sum(rate(beebot_jobs_deduplicated_total[5m]))` | Twelve concurrent submissions share one PID and produce eleven deduplications |
+| `beebot_jobs_retries_total` | Counter, retry attempts | `scheduler` | Explicit calls to the shared `Job.retry()` hook. Existing domain algorithms are instrumented in their own tasks. | `sum by (scheduler) (increase(beebot_jobs_retries_total[5m]))` | Retry hook and monotone scoped progress |
+
+The job detail keeps up to 96 active progress keys and the last 16 completed
+keys in memory. A key combines queue, region, tier, group, batch and unit. The
+detail includes up to 48 rows and signals further rows with `progressTruncated`.
+Callers advance logical work separately from physical work. They close a scope
+once its logical work is committed. A total can be null. ETA needs a positive
+observed rate and a running, non-waiting scope. The 60-second threshold is a
+suspicion signal. An internal library wait is invisible unless its owner
+reports it. Redis, MongoDB, Champion and Tracking business telemetry remain
+separate tasks.
+
+### Local scheduler scrape
+
+The loopback fixture exposed 166 series while its example job was running,
+including 45 Task 3 series. After completion the fixture exposed 168 series,
+including 47 Task 3 series. The running gauge returned to zero. The two added
+series are the execution-completion and functional-outcome counters. Production
+totals vary with the scheduler categories, priorities and outcomes observed.

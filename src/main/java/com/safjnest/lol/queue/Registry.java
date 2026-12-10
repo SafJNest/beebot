@@ -292,16 +292,22 @@ public final class Registry {
         this.metrics = metrics;
     }
 
-    public synchronized Map<JobState, Long> activeCounts() {
-        Map<JobState, Long> counts = new EnumMap<>(JobState.class);
+    public enum LiveState { QUEUED, RUNNING, WAITING, SUSPECTED_STALL }
+
+    public synchronized Map<LiveState, Long> activeCounts() {
+        Map<LiveState, Long> counts = new EnumMap<>(LiveState.class);
+        long now = clock.millis();
+        for (LiveState state : LiveState.values())
+            counts.put(state, 0L);
         for (Entry<?> entry : entries.values()) {
-            if (entry.followingPid == null && !entry.state.terminal())
-                counts.merge(entry.state, 1L, Long::sum);
+            if (entry.followingPid != null || entry.state.terminal())
+                continue;
+            counts.merge(liveState(entry), 1L, Long::sum);
+            if (stalled(entry, now))
+                counts.merge(LiveState.SUSPECTED_STALL, 1L, Long::sum);
         }
         return Map.copyOf(counts);
     }
-
-    public enum LiveState { QUEUED, RUNNING, WAITING, SUSPECTED_STALL }
 
     public synchronized long liveJobs(String scheduler, LiveState state) {
         long now = clock.millis();
@@ -311,17 +317,18 @@ public final class Registry {
                     || !scheduler.equals(JobMetrics.scheduler(entry.job.scheduler())))
                 continue;
 
-            boolean waiting = entry.state == JobState.WAITING_CHILDREN || entry.job.waitReason() != JobWait.NONE;
-            boolean matches = switch (state) {
-                case QUEUED -> entry.state == JobState.QUEUED;
-                case RUNNING -> entry.state == JobState.RUNNING && !waiting;
-                case WAITING -> waiting;
-                case SUSPECTED_STALL -> stalled(entry, now);
-            };
-            if (matches)
+            if (state == LiveState.SUSPECTED_STALL ? stalled(entry, now) : liveState(entry) == state)
                 count++;
         }
         return count;
+    }
+
+    private static LiveState liveState(Entry<?> entry) {
+        if (entry.state == JobState.QUEUED)
+            return LiveState.QUEUED;
+
+        return entry.state == JobState.WAITING_CHILDREN || entry.job.waitReason() != JobWait.NONE
+            ? LiveState.WAITING : LiveState.RUNNING;
     }
 
     public synchronized List<OperationalJob> activeJobs(int limit) {
@@ -466,7 +473,6 @@ public final class Registry {
         entry.result = null;
         entry.failure = failure;
         entry.bodyFinished = true;
-        entry.state = JobState.CANCELLED;
         terminal(entry);
     }
 

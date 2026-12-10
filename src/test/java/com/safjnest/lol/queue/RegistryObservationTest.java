@@ -16,6 +16,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import org.junit.Test;
 
+import com.safjnest.lol.queue.Registry.LiveState;
 import com.safjnest.lol.queue.job.*;
 import com.safjnest.lol.queue.scheduler.AbstractScheduler;
 import com.safjnest.observability.metrics.JobMetrics;
@@ -119,6 +120,7 @@ public class RegistryObservationTest {
             ObservationTestServer.await(() -> jobs.jobDetail(parent.pid()).job().state() == JobState.WAITING_CHILDREN
                 && scheduler.occupied() == 1);
             assertEquals(2, live(registry, "waiting"), 0);
+            assertEquals(Long.valueOf(2), jobs.activeCounts().get(LiveState.WAITING));
             assertEquals(0, live(registry, "running"), 0);
             assertEquals(1, registry.get("beebot.workers.active").tag("scheduler", "other").gauge().value(), 0);
             clock.now.addAndGet(90_000);
@@ -210,6 +212,28 @@ public class RegistryObservationTest {
         }
         assertEquals(19, job.workProgress().size());
         assertEquals(20, job.workProgress().get(new ProgressKey(na, ProgressUnit.GAMES)).current());
+    }
+
+    @Test
+    public void preservesCallbackFailureUntilTheBodyAndCallbackAreFinished() {
+        Registry jobs = new Registry(Clock.systemUTC());
+        Job<Integer> job = jobs.create(Fixture.class, "one", "callback", "private",
+            JobPriority.NORMAL, task -> {
+                jobs.retain(task);
+                assertThrows(IllegalStateException.class, () -> jobs.resume(task, () -> {
+                    throw new IllegalStateException("private failure");
+                }));
+                return 1;
+            });
+
+        jobs.started(job);
+        CompletableFuture<Integer> future = jobs.future(job);
+        assertEquals(Integer.valueOf(1), jobs.execute(job));
+        assertTrue(future.isCompletedExceptionally());
+        assertEquals(JobState.FAILED, jobs.jobDetail(job.pid()).job().state());
+        assertEquals(JobOutcome.FAILED, jobs.recentErrors(1).getFirst().outcome());
+        jobs.released(job);
+        assertEquals(Long.valueOf(0), jobs.activeCounts().get(LiveState.RUNNING));
     }
 
     private static double live(PrometheusMeterRegistry registry, String state) {
