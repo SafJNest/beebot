@@ -112,15 +112,102 @@ when OpenTelemetry provides one, including IDs for traces excluded by sampling.
 request. Some 202 endpoints launch multiple steps or use other executors.
 Use the process instance ID with job PIDs on the private operational endpoints.
 
-Import the [BeeBot origin dashboard](../ops/observability/grafana/beebot-origin.json)
-and select the existing Prometheus datasource. Keep edge traffic in the
-Cloudflare panels. If logs are sent to Loki, use a low-cardinality stream label
-such as `service_name=beebot`. In Loki's derived fields select a Tempo internal
-link and extract one capture from `traceId="?([a-f0-9]{32})"?`. In Tempo
-configure Trace to logs with the Loki datasource and match the trace ID against
-the same BeeBot log streams. A link for a trace excluded by sampling has no
-matching Tempo record. Validate links from an actual saved trace during the
-canary. [Grafana configuration reference](https://grafana.com/docs/grafana/latest/datasources/tempo/configure-tempo-data-source/configure-trace-to-logs/)
+Import the [origin](../ops/observability/grafana/beebot-origin.json),
+[API](../ops/observability/grafana/beebot-api.json) and
+[Discord](../ops/observability/grafana/beebot-discord.json) dashboards
+using the existing Prometheus and Loki datasources. Their UIDs match the active
+BeeBot dashboards (`beebot-origin`, `api` and `discord`). The request panels cover
+BeeBot origin. Cloudflare cache hits belong to the edge dashboard.
+
+#### Alloy log and trace contract
+
+Apply filtering to the BeeBot OTLP receiver path before setting
+`OTEL_LOGS_EXPORTER=otlp` in the BeeBot service. The included Java agent
+configuration enables capturing SLF4J key/value pairs. OTLP logs stay off by
+default until the receiver allowlist is ready. Feed the allowlisted stream to
+the existing native Loki OTLP output. Keep any unrelated log pipelines
+separate. Merge these statements into the existing Alloy processors and
+retain their configured outputs.
+
+```alloy
+// Add to the BeeBot otelcol.processor.filter.
+log_conditions {
+  conditions = [
+    `log.attributes["event"] == nil`,
+    `log.attributes["event"] != nil and not IsMatch(log.attributes["event"], "^(http[.]request[.]completed|discord[.]command[.]completed|job[.](started|finished))$")`,
+  ]
+}
+```
+
+```alloy
+// Add to the BeeBot otelcol.processor.transform.
+log_statements {
+  context = "resource"
+  statements = [
+    `keep_keys(attributes, ["service.name", "service.version", "deployment.environment.name"])`,
+  ]
+}
+log_statements {
+  context = "log"
+  statements = [
+    `keep_keys(attributes, ["event", "method", "route", "status", "outcome", "durationMs", "traceId", "firstJobPid", "tool", "command", "kind", "duration_ms", "user_id", "guild_id", "error_type", "job_name", "scheduler", "job_pid", "parent_pid", "instance_id", "state", "wait_reason", "job_description", "queue_ms", "region", "patch", "queue", "tier", "champion_id"])`,
+  ]
+}
+```
+
+Keep `service_name=beebot` as a Loki index label. The resource allowlist above
+also removes `service.instance.id` and the previously exported OS, Java
+process arguments and executable paths. The lifecycle `instance_id` is log
+metadata, separate from the resource attribute. Preserve the native OTLP trace
+context. For Grafana's Loki datasource, configure a derived field of type
+**Label** matching `^trace_id$` with an internal link to the Tempo datasource.
+In Tempo Trace to logs, select Loki, map `service.name` to `service_name`
+and enable filtering by Trace ID, or use a custom LogQL query filtering
+the `traceId` metadata. A log from an unsampled request can have a Trace ID
+without a persisted Tempo record. Operators may query under the existing
+Grafana access controls. [Grafana configuration reference](https://grafana.com/docs/grafana/latest/datasources/tempo/configure-tempo-data-source/configure-trace-to-logs/)
+
+The current span allowlist should retain its existing HTTP and DB fields.
+Append exactly the BeeBot fields below to its existing span attribute
+`keep_keys`. The app uses stable span names and keeps PUUID, match and
+Discord user/guild IDs in Loki metadata rather than span attributes.
+
+```text
+job.name, job.scheduler, job.pid, job.instance_id, job.parent_pid,
+job.state, job.outcome, job.wait_reason, job.patch, job.region, job.queue, job.tier,
+job.champion_id, discord.command, discord.kind, discord.outcome, error.type
+```
+
+Keep span kind and parent links for Service Graph processing. Agent
+configuration disables tracing on the JDK loopback management listener,
+including `/metrics` and `/ops`. Tomcat HTTP/MCP and database tracing remain
+enabled. If the measured volume still warrants filtering, add only healthy
+protocol housekeeping after checking the exact names observed in Tempo.
+Merge this optional rule into the BeeBot trace filter, after the Service
+Graph input if that processor runs in Alloy.
+
+```alloy
+trace_conditions {
+  conditions = [
+    `span.status.code != STATUS_CODE_ERROR and ((span.attributes["db.system"] == "redis" and span.name == "PING") or (span.attributes["db.system"] == "mongodb" and IsMatch(span.name, "^(hello|isMaster|endSessions)( |$)")))`,
+  ]
+}
+```
+
+Before reloading Alloy, validate the merged config with `alloy validate`.
+After BeeBot restarts, select a sampled HTTP or Discord event and follow
+its Trace ID both ways. Compare operations and dependency edges before
+and after any filtering. Watch the Loki event counts and log exporter
+backpressure separately from Tempo sampling.
+
+Example Grafana MCP queries for individual executions.
+
+```logql
+{service_name="beebot"} | event="discord.command.completed" | kind="slash"
+{service_name="beebot"} | event="http.request.completed" | status >= 500
+{service_name="beebot"} | event="job.finished" | job_name="champion-build"
+{service_name="beebot"} | event="job.finished" | job_pid="1234" | instance_id="INSTANCE_ID"
+```
 
 ## Choose the instance configuration
 

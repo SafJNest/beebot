@@ -37,7 +37,14 @@ import com.safjnest.lol.queue.scheduler.SyncScheduler;
 import com.safjnest.observability.metrics.JobMetrics;
 import com.safjnest.lol.queue.job.JobState;
 
+import io.opentelemetry.api.GlobalOpenTelemetry;
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.StatusCode;
 import io.opentelemetry.context.Context;
+import no.stelar7.api.r4j.basic.constants.api.regions.LeagueShard;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.slf4j.spi.LoggingEventBuilder;
 import io.opentelemetry.context.Scope;
 
 public final class Registry {
@@ -45,16 +52,20 @@ public final class Registry {
     private static final int RECENT_LIMIT = 128;
     private static final int DETAIL_LIMIT = 48;
     private static final long STALL_AFTER_MILLIS = 60_000;
+    private static final long SLOW_JOB_MILLIS = 5_000;
+    private static final Logger LIFECYCLE = LoggerFactory.getLogger("beebot.jobs.lifecycle");
     private static final Registry INSTANCE = new Registry(Clock.systemUTC());
 
     public record OperationalJob(long pid, long parentPid, Long followingPid, String scheduler, JobPriority priority,
             JobState state, JobOutcome outcome, JobWait waitReason, boolean suspectedStall, int retries,
             long queuedAt, Long startedAt, Long completedAt, long lastProgressAt, long elapsedMillis,
-            int childrenPending, int callbacksPending, String name, String phase, String patch, ProgressScope scope) {
+            int childrenPending, int callbacksPending, String name, String phase, String patch, ProgressScope scope,
+            String jobName, long queueMillis, String failureType, String traceId, Integer championId) {
         private OperationalJob withoutDescription() {
             return new OperationalJob(pid, parentPid, followingPid, scheduler, priority, state, outcome, waitReason,
                 suspectedStall, retries, queuedAt, startedAt, completedAt, lastProgressAt, elapsedMillis,
-                childrenPending, callbacksPending, null, null, patch, scope);
+                childrenPending, callbacksPending, null, null, patch, scope,
+                jobName, queueMillis, failureType, traceId, championId);
         }
     }
 
@@ -66,12 +77,36 @@ public final class Registry {
     public enum LiveState { QUEUED, RUNNING, WAITING, SUSPECTED_STALL }
 
     public enum SchedulerKind {
-        COMPUTE("compute"), RIOT("riot"), SYNC("sync"), OTHER("other");
+        COMPUTE("compute", "aggregate-rebuild", "champion-arena", "champion-build", "champion-data-refresh",
+            "champion-stats-matrix", "leaderboard-counts", "leaderboard-index", "profile-activity",
+            "profile-matchups", "profile-records", "profile-refresh", "profile-statistics"),
+        RIOT("riot", "account", "account-refresh", "league-entries", "league-entries-refresh", "league-tier",
+            "masteries", "masteries-refresh", "match", "match-list", "spectator", "summoner", "summoner-refresh"),
+        SYNC("sync", "match", "rank-entries", "sample-games", "tracking", "tracking-summoner"),
+        OTHER("other");
 
         private final String label;
+        private final Set<String> names;
 
-        SchedulerKind(String label) {
+        SchedulerKind(String label, String... names) {
             this.label = label;
+            Set<String> known = new HashSet<>(List.of(names));
+            known.add("other");
+            this.names = Set.copyOf(known);
+        }
+
+        public Set<String> jobNames() {
+            return names;
+        }
+
+        public String jobName(Job<?> job) {
+            String key = job.key();
+            int start = 0;
+            if (this == RIOT && job.route() instanceof LeagueShard shard && key.startsWith(shard.name() + ":"))
+                start = shard.name().length() + 1;
+            int end = key.indexOf(':', start);
+            String prefix = end < 0 ? key.substring(start) : key.substring(start, end);
+            return names.contains(prefix) ? prefix : "other";
         }
 
         public String label() {
@@ -90,15 +125,15 @@ public final class Registry {
         }
     }
 
-    public record LiveSnapshot(Map<SchedulerKind, Map<LiveState, Long>> schedulers) {
-        public long count(SchedulerKind scheduler, LiveState state) {
-            return schedulers.get(scheduler).get(state);
+    public record LiveSnapshot(Map<SchedulerKind, Map<String, Map<LiveState, Long>>> schedulers) {
+        public long count(SchedulerKind scheduler, String jobName, LiveState state) {
+            return schedulers.get(scheduler).getOrDefault(jobName, Map.of()).getOrDefault(state, 0L);
         }
 
         public Map<LiveState, Long> totals() {
             Map<LiveState, Long> totals = emptyCounts();
-            for (Map<LiveState, Long> counts : schedulers.values())
-                counts.forEach((state, count) -> totals.merge(state, count, Long::sum));
+            schedulers.values().forEach(names -> names.values().forEach(counts ->
+                counts.forEach((state, count) -> totals.merge(state, count, Long::sum))));
             return Map.copyOf(totals);
         }
     }
@@ -192,6 +227,7 @@ public final class Registry {
             entry.startedAt = clock.millis();
             entry.state = JobState.RUNNING;
             recordMetrics(observer -> observer.started(job, Math.max(0, entry.startedAt - entry.queuedAt)));
+            observeExecution(entry);
             return true;
         }
     }
@@ -359,26 +395,32 @@ public final class Registry {
     public synchronized LiveSnapshot liveSnapshot() {
         SchedulerKind[] schedulers = SchedulerKind.values();
         LiveState[] states = LiveState.values();
-        long[][] byState = new long[schedulers.length][states.length];
+        Map<SchedulerKind, Map<String, long[]>> byState = new EnumMap<>(SchedulerKind.class);
+        for (SchedulerKind scheduler : schedulers)
+            byState.put(scheduler, new java.util.HashMap<>());
         long now = clock.millis();
         for (Entry<?> entry : entries.values()) {
             if (entry.followingPid != null || entry.state.terminal())
                 continue;
 
-            long[] counts = byState[SchedulerKind.of(entry.job.scheduler()).ordinal()];
+            long[] counts = byState.get(entry.scheduler).computeIfAbsent(entry.jobName, name -> new long[states.length]);
             WaitStatus wait = entry.job.waitStatus();
             counts[liveState(entry, wait.reason()).ordinal()]++;
             if (stalled(entry, wait, now))
                 counts[LiveState.SUSPECTED_STALL.ordinal()]++;
         }
 
-        Map<SchedulerKind, Map<LiveState, Long>> byScheduler = new EnumMap<>(SchedulerKind.class);
-        for (SchedulerKind scheduler : schedulers) {
-            Map<LiveState, Long> counts = new EnumMap<>(LiveState.class);
-            for (LiveState state : states)
-                counts.put(state, byState[scheduler.ordinal()][state.ordinal()]);
-            byScheduler.put(scheduler, Map.copyOf(counts));
-        }
+        Map<SchedulerKind, Map<String, Map<LiveState, Long>>> byScheduler = new EnumMap<>(SchedulerKind.class);
+        byState.forEach((scheduler, names) -> {
+            Map<String, Map<LiveState, Long>> jobs = new java.util.HashMap<>();
+            names.forEach((name, values) -> {
+                Map<LiveState, Long> counts = new EnumMap<>(LiveState.class);
+                for (LiveState state : states)
+                    counts.put(state, values[state.ordinal()]);
+                jobs.put(name, Map.copyOf(counts));
+            });
+            byScheduler.put(scheduler, Map.copyOf(jobs));
+        });
         return new LiveSnapshot(Map.copyOf(byScheduler));
     }
 
@@ -468,12 +510,20 @@ public final class Registry {
         boolean stall = stalled(entry, observedWait, now);
         long end = entry.state.terminal() ? entry.completedAt : now;
         Job.Context context = job.context();
+        ProgressScope scope = context == null ? null : context.scope();
+        if (scope == null && job.route() instanceof LeagueShard shard)
+            scope = new ProgressScope(null, shard.name(), null, null, null);
+        Span trace = Span.fromContext(entry.traceContext);
         return new OperationalJob(job.pid(), job.ppid(), entry.followingPid, SchedulerKind.of(job.scheduler()).label(),
             job.priority(), entry.state, entry.outcome, wait, stall, job.retries(), entry.queuedAt,
             entry.startedAt == 0 ? null : entry.startedAt, entry.state.terminal() ? entry.completedAt : null,
             last, Math.max(0, end - (entry.startedAt == 0 ? entry.queuedAt : entry.startedAt)),
             entry.activeChildren, entry.pendingCallbacks, job.name(), job.phase(),
-            context == null ? null : context.patch(), context == null ? null : context.scope());
+            context == null ? null : context.patch(), scope, entry.jobName,
+            Math.max(0, (entry.startedAt == 0 ? end : entry.startedAt) - entry.queuedAt),
+            entry.failure == null ? null : entry.failure.getClass().getName(),
+            trace.getSpanContext().isValid() ? trace.getSpanContext().getTraceId() : null,
+            context == null ? null : context.championId());
     }
 
     private static boolean stalled(Entry<?> entry, WaitStatus wait, long now) {
@@ -530,7 +580,9 @@ public final class Registry {
                 if (recent.size() > RECENT_LIMIT)
                     recent.pollFirstEntry();
             }
-            recordMetrics(observer -> observer.finished(job, entry.state, entry.outcome));
+            recordMetrics(observer -> observer.finished(job, entry.state, entry.outcome,
+                entry.startedAt == 0 ? null : Math.max(0, entry.completedAt - entry.startedAt)));
+            observeExecution(entry);
         }
         if (entry.failure == null) complete(entry);
         else entry.future.completeExceptionally(entry.failure);
@@ -545,6 +597,91 @@ public final class Registry {
             completeIfReady(parent);
         }
         removeIfReleased(entry);
+    }
+
+    private void observeExecution(Entry<?> entry) {
+        Job<?> job = entry.job;
+        boolean terminal = entry.state.terminal();
+        boolean unsuccessful = terminal && entry.outcome != JobOutcome.SUCCEEDED;
+        long duration = entry.startedAt == 0 ? 0 : Math.max(0, entry.completedAt - entry.startedAt);
+        boolean detailed = entry.scheduler == SchedulerKind.COMPUTE
+            || (job.ppid() == 0 && entry.scheduler != SchedulerKind.RIOT && !"match".equals(entry.jobName));
+        try {
+            if (!terminal && detailed) {
+                entry.span = GlobalOpenTelemetry.getTracer("beebot.jobs").spanBuilder("job " + entry.jobName)
+                    .setParent(entry.traceContext)
+                    .setAttribute("job.name", entry.jobName).setAttribute("job.scheduler", entry.scheduler.label())
+                    .setAttribute("job.pid", job.pid()).setAttribute("job.instance_id", instanceId)
+                    .setAttribute("job.parent_pid", job.ppid()).startSpan();
+                entry.traceContext = entry.traceContext.with(entry.span);
+            }
+
+            try (Scope ignored = entry.traceContext.makeCurrent()) {
+                Job.Context context = job.context();
+                ProgressScope scope = context == null ? null : context.scope();
+                String region = scope != null && scope.region() != null ? scope.region()
+                    : job.route() instanceof LeagueShard shard ? shard.name() : null;
+                if (terminal && entry.span != null) {
+                    entry.span.setAttribute("job.state", entry.state.name()).setAttribute("job.outcome", entry.outcome.name());
+                    if (job.waitReason() != JobWait.NONE)
+                        entry.span.setAttribute("job.wait_reason", job.waitReason().name());
+                    if (entry.failure != null)
+                        entry.span.setAttribute("error.type", entry.failure.getClass().getName());
+                    if (unsuccessful && entry.state != JobState.CANCELLED)
+                        entry.span.setStatus(StatusCode.ERROR);
+                    if (context != null && context.patch() != null)
+                        entry.span.setAttribute("job.patch", context.patch());
+                    if (region != null)
+                        entry.span.setAttribute("job.region", region);
+                    if (context != null && context.championId() != null)
+                        entry.span.setAttribute("job.champion_id", context.championId().longValue());
+                    if (scope != null && scope.queue() != null)
+                        entry.span.setAttribute("job.queue", scope.queue());
+                    if (scope != null && scope.tier() != null)
+                        entry.span.setAttribute("job.tier", scope.tier());
+                }
+                if (!detailed && !unsuccessful && duration < SLOW_JOB_MILLIS)
+                    return;
+
+                LoggingEventBuilder event = LIFECYCLE.atInfo()
+                    .addKeyValue("event", terminal ? "job.finished" : "job.started")
+                    .addKeyValue("job_name", entry.jobName).addKeyValue("scheduler", entry.scheduler.label())
+                    .addKeyValue("job_pid", job.pid()).addKeyValue("parent_pid", job.ppid())
+                    .addKeyValue("instance_id", instanceId).addKeyValue("state", entry.state.name());
+                if (Span.current().getSpanContext().isValid())
+                    event.addKeyValue("traceId", Span.current().getSpanContext().getTraceId());
+                if (!"other".equals(entry.jobName) && !job.name().contains(" riotId="))
+                    event.addKeyValue("job_description", job.name());
+                if (entry.startedAt != 0)
+                    event.addKeyValue("queue_ms", Math.max(0, entry.startedAt - entry.queuedAt));
+                if (region != null)
+                    event.addKeyValue("region", region);
+                if (context != null && context.patch() != null)
+                    event.addKeyValue("patch", context.patch());
+                if (scope != null && scope.queue() != null)
+                    event.addKeyValue("queue", scope.queue());
+                if (scope != null && scope.tier() != null)
+                    event.addKeyValue("tier", scope.tier());
+                if (context != null && context.championId() != null)
+                    event.addKeyValue("champion_id", context.championId());
+                if (terminal) {
+                    event.addKeyValue("outcome", entry.outcome.name()).addKeyValue("duration_ms", duration);
+                    if (job.waitReason() != JobWait.NONE)
+                        event.addKeyValue("wait_reason", job.waitReason().name());
+                    if (entry.failure != null)
+                        event.addKeyValue("error_type", entry.failure.getClass().getName());
+                }
+                event.log(terminal ? "job finished" : "job started");
+            }
+        } catch (RuntimeException | LinkageError ignored) {
+            // Telemetry must not interrupt state transitions.
+        } finally {
+            if (terminal && entry.span != null) {
+                try {
+                    entry.span.end();
+                } catch (RuntimeException | LinkageError ignored) {}
+            }
+        }
     }
 
     private void cancelSubtree(Entry<?> entry, Throwable failure) {
@@ -667,7 +804,10 @@ public final class Registry {
     private static final class Entry<T> {
 
         private final Job<T> job;
-        private final Context traceContext = Context.current();
+        private final SchedulerKind scheduler;
+        private final String jobName;
+        private volatile Context traceContext = Context.current();
+        private Span span;
         private final CompletableFuture<T> future;
         private final List<Long> children;
         private final Long followingPid;
@@ -689,6 +829,8 @@ public final class Registry {
 
         private Entry(Job<T> job, Long followingPid, long queuedAt) {
             this.job = job;
+            scheduler = SchedulerKind.of(job.scheduler());
+            jobName = scheduler.jobName(job);
             this.followingPid = followingPid;
             this.queuedAt = queuedAt;
             future = new CompletableFuture<>();

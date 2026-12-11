@@ -26,7 +26,7 @@ public final class Job<T> {
     private static final String FAILED = "FAILED";
 
     public record WaitStatus(JobWait reason, long changedAt) {}
-    public record Context(String patch, ProgressScope scope) {}
+    public record Context(String patch, ProgressScope scope, Integer championId) {}
     public record ProgressSnapshot(Map<ProgressKey, WorkProgress> work, boolean detailsEvicted) {}
 
     private static final WaitStatus NO_WAIT = new WaitStatus(JobWait.NONE, 0);
@@ -114,7 +114,10 @@ public final class Job<T> {
 
     public String phase() { return phase; }
     public Context context() { return context; }
-    public void context(String patch, ProgressScope scope) { context = new Context(patch, scope); }
+    public void context(String patch, ProgressScope scope) { context(patch, scope, 0); }
+    public void context(String patch, ProgressScope scope, int championId) {
+        context = new Context(patch, scope, championId > 0 ? championId : null);
+    }
     public String currentItem() { return currentItem; }
     public JobProgress progress() {
         int count = progressTotal >= 0 ? progressTotal : total.get();

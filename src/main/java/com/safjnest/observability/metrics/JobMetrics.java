@@ -37,9 +37,11 @@ public final class JobMetrics {
         this.jobs = jobs;
         this.router = router;
         for (SchedulerKind scheduler : SchedulerKind.values()) {
-            for (LiveState state : LiveState.values())
-                Gauge.builder("beebot.jobs.active", () -> activeJobs(scheduler, state))
-                    .tags("scheduler", scheduler.label(), "state", tag(state)).register(registry);
+            for (String name : scheduler.jobNames()) {
+                for (LiveState state : LiveState.values())
+                    Gauge.builder("beebot.jobs.active", () -> activeJobs(scheduler, name, state))
+                        .tags("scheduler", scheduler.label(), "job_name", name, "state", tag(state)).register(registry);
+            }
             Gauge.builder("beebot.workers.capacity", () -> workers(scheduler, Load::capacity))
                 .tag("scheduler", scheduler.label()).register(registry);
             Gauge.builder("beebot.workers.active", () -> workers(scheduler, Load::occupied))
@@ -63,10 +65,14 @@ public final class JobMetrics {
             .record(waitMillis, TimeUnit.MILLISECONDS);
     }
 
-    public void finished(Job<?> job, JobState state, JobOutcome outcome) {
-        String scheduler = SchedulerKind.of(job.scheduler()).label();
-        registry.counter("beebot.jobs.completed", "scheduler", scheduler, "state", tag(state)).increment();
-        registry.counter("beebot.jobs.outcomes", "scheduler", scheduler, "outcome", tag(outcome)).increment();
+    public void finished(Job<?> job, JobState state, JobOutcome outcome, Long elapsedMillis) {
+        SchedulerKind scheduler = SchedulerKind.of(job.scheduler());
+        String name = scheduler.jobName(job);
+        registry.counter("beebot.jobs.completed", "scheduler", scheduler.label(), "job_name", name, "state", tag(state)).increment();
+        registry.counter("beebot.jobs.outcomes", "scheduler", scheduler.label(), "job_name", name, "outcome", tag(outcome)).increment();
+        if (elapsedMillis != null)
+            registry.timer("beebot.job.duration", "scheduler", scheduler.label(), "job_name", name)
+                .record(elapsedMillis, TimeUnit.MILLISECONDS);
     }
 
     public void deduplicated(Class<?> type) {
@@ -77,9 +83,9 @@ public final class JobMetrics {
         registry.counter("beebot.jobs.retries", "scheduler", SchedulerKind.of(type).label()).increment();
     }
 
-    private long activeJobs(SchedulerKind scheduler, LiveState state) {
+    private long activeJobs(SchedulerKind scheduler, String name, LiveState state) {
         LiveSnapshot live = scrapeSnapshot.isBound() ? scrapeSnapshot.get().jobs() : jobs.liveSnapshot();
-        return live.count(scheduler, state);
+        return live.count(scheduler, name, state);
     }
 
     private int workers(SchedulerKind scheduler, ToIntFunction<Load> count) {

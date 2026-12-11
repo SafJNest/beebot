@@ -116,9 +116,14 @@ process separately at equivalent load and checks latency and throughput.
 
 ## Scheduler and shared job progress
 
-The only scheduler label values are `compute`, `riot`, `sync` and `other`.
-All live series are aggregated by scheduler and reset to zero once no matching
-job or worker remains. PIDs, instance IDs, route identifiers, item identities and
+The scheduler labels are `compute`, `riot`, `sync` and `other`. Job
+families use `job_name`, the allowed operation prefix from the existing key.
+For Riot jobs the prefix follows the known shard. Unknown prefixes map to
+`other`. The catalog has 33 scheduler/name combinations including fallback.
+The active gauge has 132 series for four states. Final lifecycle and domain
+outcome counters can add up to 264 series. The duration timer can add up to
+99 samples for count, sum and max. Live gauges return to zero when the last
+matching job stops. Worker gauges keep scheduler-only labels. PIDs, instance IDs, route identifiers, item identities and
 progress keys stay out of labels. Each scrape collects the in-memory Registry
 once and reads each worker's queue depths together. The gauges reuse those
 immutable samples for that scrape. The Registry and workers are sampled in
@@ -126,13 +131,14 @@ sequence, so transitions between the two samples can still occur.
 
 | Series | Type and unit | Labels | Source and semantics | PromQL example | Verification |
 | --- | --- | --- | --- | --- | --- |
-| `beebot_jobs_active` | Gauge, jobs | `scheduler,state` | Physical jobs from Registry. State `queued`, `running`, `waiting`. `suspected_stall` is a subset of running jobs without progress or a wait transition for at least 60 seconds. Declared dependency/rate-limit/backoff and Registry child or callback waits count as waiting. | `sum by (state) (beebot_jobs_active)` | Concurrent deduplication, parent/child, known wait, stall, zero after completion |
+| `beebot_jobs_active` | Gauge, jobs | `scheduler,job_name,state` | Physical jobs from Registry. State `queued`, `running`, `waiting`. `suspected_stall` is a subset of running jobs without progress or a wait transition for at least 60 seconds. Declared dependency/rate-limit/backoff and Registry child or callback waits count as waiting. | `sum by (scheduler,job_name,state) (beebot_jobs_active) > 0` | Concurrent deduplication, parent/child, known wait, stall, zero after completion |
 | `beebot_workers_capacity` | Gauge, workers | `scheduler` | Registered workers that can accept work. | `sum(beebot_workers_capacity)` | Parent/child fixture and administrative readout |
 | `beebot_workers_active` | Gauge, workers | `scheduler` | Workers holding a job body. A job that has released its worker while waiting on children or retained callbacks contributes zero. | `beebot_workers_active / (beebot_workers_capacity > 0)` | Parent waiting with only the child worker occupied |
 | `beebot_queue_pending` | Gauge, jobs | `scheduler,priority` | Entries physically present in the worker queues by effective `immediate`, `normal` or `background` lane. | `sum by (priority) (beebot_queue_pending)` | Queued child, cancellation and drained queue |
 | `beebot_job_queue_wait_seconds` | Classic histogram, seconds | `scheduler,priority` | From first submission to first worker start, one observation per execution. Buckets 0.01, 0.1, 1, 10, 60 and +Inf. Follower and cancellation before start emit no observation. | `histogram_quantile(0.95,sum by (scheduler,le)(rate(beebot_job_queue_wait_seconds_bucket[5m])))` | Ops fixture and concurrent submissions |
-| `beebot_jobs_completed_total` | Counter, jobs | `scheduler,state` | One real execution reaching `completed`, `completed_with_errors`, `failed` or `cancelled`. | `sum by (state) (increase(beebot_jobs_completed_total[5m]))` | Shared source completes once, failure and cancellation |
-| `beebot_jobs_outcomes_total` | Counter, jobs | `scheduler,outcome` | Separate terminal domain result `succeeded`, `partial`, `failed` or `cancelled`, from explicit reporting, legacy item results and child outcomes. | `sum by (outcome) (rate(beebot_jobs_outcomes_total[5m]))` | Terminal lifecycle completed with partial functional outcome |
+| `beebot_jobs_completed_total` | Counter, jobs | `scheduler,job_name,state` | One real execution reaching `completed`, `completed_with_errors`, `failed` or `cancelled`. | `sum by (job_name,state) (increase(beebot_jobs_completed_total[5m]))` | Shared source completes once, failure and cancellation |
+| `beebot_jobs_outcomes_total` | Counter, jobs | `scheduler,job_name,outcome` | Separate terminal domain result `succeeded`, `partial`, `failed` or `cancelled`, from explicit reporting, legacy item results and child outcomes. | `sum by (job_name,outcome) (rate(beebot_jobs_outcomes_total[5m]))` | Terminal lifecycle completed with partial functional outcome |
+| `beebot_job_duration_seconds` | Timer, seconds | `scheduler,job_name` | From first worker start to terminal state. Includes waits for children/callbacks. Excludes queue time, followers and cancellations before start. | `sum by (scheduler,job_name) (rate(beebot_job_duration_seconds_sum[5m])) / (sum by (scheduler,job_name) (rate(beebot_job_duration_seconds_count[5m])) > 0)` | Local Registry lifecycle probe |
 | `beebot_jobs_deduplicated_total` | Counter, submissions | `scheduler` | Submissions attached to an existing execution. | `sum(rate(beebot_jobs_deduplicated_total[5m]))` | Twelve concurrent submissions share one PID and produce eleven deduplications |
 | `beebot_jobs_retries_total` | Counter, retry attempts | `scheduler` | Explicit calls to the shared `Job.retry()` hook. Existing domain algorithms are instrumented in their own tasks. | `sum by (scheduler) (increase(beebot_jobs_retries_total[5m]))` | Retry hook and monotone scoped progress |
 
@@ -220,3 +226,43 @@ Rank uses the selected high-elo list length, and keeps paginated totals unknown.
 For paginated rank, `work.current` for `PAGES` is the latest persisted page
 number and the job scope's `batch` is the current page. Persisted page counts
 and attempts are separate. No per-job progress IDs are Prometheus labels.
+
+### Jobs, Discord and request logs
+
+`job.started` and `job.finished` are emitted for Compute jobs and root jobs
+apart from Riot and match fetch. Fast successful Riot jobs and remaining
+children emit only their lifecycle metrics. Slow runs (at least five seconds),
+partial outcomes, failures and cancellations produce terminal logs. Log fields
+include the actual operation name, scheduler, process instance and parent/PID,
+elapsed and queue time, error class, and the domain scope when available.
+The structured `job_description` reuses the established description to
+populate PUUID or match ID. Account-name lookups and unknown job families
+exclude the description. Active wait reasons and suspected stalls remain
+available through `/ops`. The scrape does no logging or database work.
+
+Job spans share the same selection as start logs, so high-frequency Riot jobs
+keep their existing transport spans under the propagated context. The
+agent's parent-based sampling remains unchanged. Discord creates an internal
+command span at dispatch. The first Registry PID seen before a command or HTTP
+request completes is available as `firstJobPid`. A deduplicated job can have a
+different trace from the later caller. The dispatch trace ends when the
+command handler returns; asynchronous delivery is outside that measurement.
+
+Discord registers Timer series at zero before attaching the dispatcher.
+There are three bounded outcome combinations per executable prefix/slash
+path. Registered aliases resolve to the command's canonical name. The slash
+catalog uses executable leaf paths with their subcommand groups. A first
+scrape still needs to happen before the first invocation to provide a zero
+sample. Cumulative `_count` provides calls since BeeBot startup. For sparse
+activity use the cumulative view or a suitable range with `increase`; per-minute
+charts use `60 * rate`. HTTP routes and terminal job outcomes remain lazy to
+avoid allocating every possible route, status, outcome and histogram bucket
+up front. The first scrape of those series may still start above zero.
+
+Structured Loki records use `event=http.request.completed`,
+`event=discord.command.completed` and `event=job.started|job.finished`.
+`traceId`, job reference, Discord user/guild IDs and job descriptions remain
+structured metadata. Queries select the indexed `service_name=beebot` and
+filter individual events by metadata. Metrics and logs are independent of
+trace sampling. An unsampled trace can therefore have log records without
+a corresponding trace in Tempo.

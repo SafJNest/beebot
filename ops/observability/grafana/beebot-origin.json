@@ -19,6 +19,13 @@
         "type": "datasource",
         "query": "prometheus",
         "refresh": 1
+      },
+      {
+        "name": "loki",
+        "type": "datasource",
+        "query": "loki",
+        "refresh": 1,
+        "label": "Loki"
       }
     ]
   },
@@ -73,129 +80,6 @@
       ]
     },
     {
-      "id": 2,
-      "title": "HTTP requests per minute",
-      "type": "timeseries",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${prometheus}"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 0,
-        "w": 12,
-        "h": 8
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "rpm"
-        },
-        "overrides": []
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "60 * sum by (route) (rate(beebot_http_requests_total[5m]))",
-          "legendFormat": "{{route}}",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${prometheus}"
-          }
-        }
-      ]
-    },
-    {
-      "id": 3,
-      "title": "HTTP latency",
-      "type": "timeseries",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${prometheus}"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 8,
-        "w": 12,
-        "h": 8
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s"
-        },
-        "overrides": []
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "histogram_quantile(0.5, sum by (le) (rate(beebot_http_request_duration_seconds_bucket[5m])))",
-          "legendFormat": "P50",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${prometheus}"
-          }
-        },
-        {
-          "refId": "B",
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(beebot_http_request_duration_seconds_bucket[5m])))",
-          "legendFormat": "P95",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${prometheus}"
-          }
-        },
-        {
-          "refId": "C",
-          "expr": "histogram_quantile(0.99, sum by (le) (rate(beebot_http_request_duration_seconds_bucket[5m])))",
-          "legendFormat": "P99",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${prometheus}"
-          }
-        }
-      ]
-    },
-    {
-      "id": 4,
-      "title": "HTTP in flight and 5xx per second",
-      "type": "timeseries",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${prometheus}"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 8,
-        "w": 12,
-        "h": 8
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "sum(beebot_http_requests_in_flight)",
-          "legendFormat": "in flight",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${prometheus}"
-          }
-        },
-        {
-          "refId": "B",
-          "expr": "sum(rate(beebot_http_requests_total{status=~\"5..\"}[5m]))",
-          "legendFormat": "5xx/s",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${prometheus}"
-          }
-        }
-      ]
-    },
-    {
       "id": 5,
       "title": "MCP outcomes per second",
       "type": "timeseries",
@@ -204,8 +88,8 @@
         "uid": "${prometheus}"
       },
       "gridPos": {
-        "x": 0,
-        "y": 16,
+        "x": 12,
+        "y": 0,
         "w": 12,
         "h": 8
       },
@@ -236,8 +120,8 @@
         "uid": "${prometheus}"
       },
       "gridPos": {
-        "x": 12,
-        "y": 16,
+        "x": 0,
+        "y": 8,
         "w": 12,
         "h": 8
       },
@@ -286,8 +170,8 @@
         "uid": "${prometheus}"
       },
       "gridPos": {
-        "x": 0,
-        "y": 24,
+        "x": 12,
+        "y": 8,
         "w": 12,
         "h": 8
       },
@@ -318,8 +202,8 @@
         "uid": "${prometheus}"
       },
       "gridPos": {
-        "x": 12,
-        "y": 24,
+        "x": 0,
+        "y": 16,
         "w": 12,
         "h": 8
       },
@@ -343,15 +227,15 @@
     },
     {
       "id": 9,
-      "title": "Live jobs by state",
+      "title": "Active jobs by scheduler, name and state",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
         "uid": "${prometheus}"
       },
       "gridPos": {
-        "x": 0,
-        "y": 32,
+        "x": 12,
+        "y": 16,
         "w": 12,
         "h": 8
       },
@@ -364,8 +248,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (state) (beebot_jobs_active)",
-          "legendFormat": "{{state}}",
+          "expr": "sum by (scheduler, job_name, state) (beebot_jobs_active) > 0",
+          "legendFormat": "{{scheduler}} · {{job_name}} · {{state}}",
           "datasource": {
             "type": "prometheus",
             "uid": "${prometheus}"
@@ -382,8 +266,8 @@
         "uid": "${prometheus}"
       },
       "gridPos": {
-        "x": 12,
-        "y": 32,
+        "x": 0,
+        "y": 24,
         "w": 12,
         "h": 8
       },
@@ -423,8 +307,8 @@
         "uid": "${prometheus}"
       },
       "gridPos": {
-        "x": 0,
-        "y": 40,
+        "x": 12,
+        "y": 24,
         "w": 12,
         "h": 8
       },
@@ -456,34 +340,99 @@
       ]
     },
     {
-      "id": 12,
-      "title": "Audio starts per minute",
+      "id": 13,
+      "title": "Job outcomes per minute",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
         "uid": "${prometheus}"
       },
-      "gridPos": {
-        "x": 12,
-        "y": 40,
-        "w": 12,
-        "h": 8
-      },
       "fieldConfig": {
         "defaults": {
-          "unit": "short"
+          "unit": "suffix: jobs/min"
         },
         "overrides": []
       },
       "targets": [
         {
           "refId": "A",
-          "expr": "60 * sum by (kind) (rate(beebot_audio_playbacks_total[5m]))",
-          "legendFormat": "{{kind}}",
+          "expr": "60 * sum by (scheduler, job_name, outcome) (rate(beebot_jobs_outcomes_total[$__rate_interval]))",
+          "legendFormat": "{{scheduler}} · {{job_name}} · {{outcome}}",
           "datasource": {
             "type": "prometheus",
             "uid": "${prometheus}"
           }
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      }
+    },
+    {
+      "id": 14,
+      "title": "Mean job duration by scheduler and name",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${prometheus}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (scheduler, job_name) (rate(beebot_job_duration_seconds_sum[$__rate_interval])) / (sum by (scheduler, job_name) (rate(beebot_job_duration_seconds_count[$__rate_interval])) > 0)",
+          "legendFormat": "{{scheduler}} · {{job_name}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prometheus}"
+          }
+        }
+      ],
+      "gridPos": {
+        "x": 12,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      }
+    },
+    {
+      "id": 15,
+      "title": "Job lifecycle",
+      "type": "logs",
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 40,
+        "w": 24,
+        "h": 10
+      },
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "showLogDetails": true,
+        "sortOrder": "Descending"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{service_name=\"beebot\"} | event=~\"job[.](started|finished)\" | line_format \"{{.event}} {{.scheduler}}/{{.job_name}} pid={{.job_pid}} parent={{.parent_pid}} {{.state}} {{.outcome}} {{.wait_reason}} {{.duration_ms}} ms {{.job_description}} {{.region}} {{.patch}} {{.queue}} {{.tier}} traceId={{.traceId}}\"",
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "queryType": "range",
+          "editorMode": "code"
         }
       ]
     }

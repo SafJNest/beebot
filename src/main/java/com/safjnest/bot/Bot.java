@@ -25,6 +25,7 @@ import net.dv8tion.jda.api.events.GenericEvent;
 import net.dv8tion.jda.api.events.session.ReadyEvent;
 import net.dv8tion.jda.api.utils.ChunkingFilter;
 import net.dv8tion.jda.api.utils.cache.CacheFlag;
+import net.dv8tion.jda.api.hooks.EventListener;
 import net.dv8tion.jda.api.hooks.ListenerAdapter;
 import net.dv8tion.jda.api.requests.GatewayIntent;
 import net.dv8tion.jda.api.utils.MemberCachePolicy;
@@ -240,9 +241,11 @@ public class Bot {
         
         client = builder.build();
         
-        client.setListener(new CommandEventHandler());
+        CommandEventHandler commands = new CommandEventHandler((EventListener) client, commandsList, slashCommandsList,
+            settings.getHelpWord() != null && !settings.getHelpWord().isBlank());
+        client.setListener(commands);
 
-        jda.addEventListener(client);
+        jda.addEventListener(commands);
         jda.addEventListener(new EventHandler());
         jda.addEventListener(new EventHandlerBeebot());
         jda.addEventListener(new EventButtonHandler());

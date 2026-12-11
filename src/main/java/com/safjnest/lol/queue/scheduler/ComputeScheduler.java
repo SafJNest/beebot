@@ -81,7 +81,10 @@ public final class ComputeScheduler extends AbstractScheduler<DatabaseWorkerType
         String name = "champion arena champion=" + snapshot.champion()
             + " patch=" + snapshot.patch() + " shard=" + (snapshot.region() == null ? "ALL" : snapshot.region().name());
         return submit(DatabaseWorkerType.CHAMPION, JobPriority.BACKGROUND, key, name,
-            job -> service.refreshArena(snapshot, catalog, job));
+            job -> {
+                job.context(snapshot.patch(), progressScope(snapshot), snapshot.champion());
+                return service.refreshArena(snapshot, catalog, job);
+            });
     }
 
     public static CompletableFuture<Boolean> startProfileStatistics(Summoner summoner, Filter filter) {
@@ -208,7 +211,7 @@ public final class ComputeScheduler extends AbstractScheduler<DatabaseWorkerType
         String key = "champion-data-refresh:" + snapshot.patch() + ":full:" + mode.name() + ":" + snapshot.toKey();
         return submitChampion(key, "champion " + mode.name() + " FULL patch=" + snapshot.patch(),
             JobPriority.BACKGROUND, job -> {
-                job.context(snapshot.patch(), progressScope(snapshot));
+                job.context(snapshot.patch(), progressScope(snapshot), snapshot.champion());
                 CHAMPION_SERVICE.rebuild(snapshot, mode, job);
                 return null;
             });
@@ -464,7 +467,7 @@ public final class ComputeScheduler extends AbstractScheduler<DatabaseWorkerType
     private static Submission<Boolean> startChampionBuild(Filter filter) {
         String key = (filter.queue() == GameQueueType.CHERRY ? "champion-arena:" : "champion-build:") + filter.toKey();
         return submitChampion(key, "champion build filter=" + filter.toKey(), job -> {
-            job.context(filter.patch(), progressScope(filter));
+            job.context(filter.patch(), progressScope(filter), filter.champion());
             if (CHAMPION_SERVICE.buildFresh(filter))
                 return true;
             return CHAMPION_SERVICE.refreshBuild(filter, job);

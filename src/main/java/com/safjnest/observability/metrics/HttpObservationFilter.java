@@ -146,6 +146,7 @@ public final class HttpObservationFilter implements Filter, ServletRequestListen
 
     private static void logCompletion(Completion result) {
         LoggingEventBuilder event = ACCESS_LOG.atInfo()
+            .addKeyValue("event", "http.request.completed")
             .addKeyValue("method", result.method())
             .addKeyValue("route", result.route())
             .addKeyValue("status", result.status())

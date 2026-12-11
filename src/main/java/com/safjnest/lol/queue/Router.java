@@ -5,6 +5,10 @@ import java.util.Map;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicLong;
+
+import io.opentelemetry.context.Context;
+import io.opentelemetry.context.ContextKey;
 
 import com.safjnest.lol.queue.job.Job;
 import com.safjnest.lol.queue.job.JobPriority;
@@ -17,6 +21,7 @@ import com.safjnest.observability.metrics.RequestObservation;
 
 public final class Router {
 
+    public static final ContextKey<AtomicLong> FIRST_JOB = ContextKey.named("beebot.first-job");
     private static final Router GLOBAL = new Router(Registry.instance());
 
     private final Registry registry;
@@ -89,6 +94,9 @@ public final class Router {
             registry.released(job);
         }
         RequestObservation.recordJob(pid);
+        AtomicLong firstJob = Context.current().get(FIRST_JOB);
+        if (firstJob != null)
+            firstJob.compareAndSet(0, pid);
         return new Submission<>(pid, future);
     }
 
