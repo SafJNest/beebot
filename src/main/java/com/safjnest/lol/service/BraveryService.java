@@ -110,6 +110,12 @@ public final class BraveryService {
         return saveStored(build);
     }
 
+    public BraveryBuild generateFromRedis(Integer champion, LaneType role, ChaosLevel chaos, long seed, String patch) {
+        if (seed < 0 || seed > MAX_SEED || patch == null || !patch.matches("[0-9]+\\.[0-9]+"))
+            throw new IllegalArgumentException("Invalid Bravery options");
+        return generate(new Options(champion, role, chaos == null ? ChaosLevel.STANDARD : chaos, seed, patch));
+    }
+
     public Object findById(String id) {
         Object build = MongoDB.findBraveryBuildById(id);
         if (build == null)

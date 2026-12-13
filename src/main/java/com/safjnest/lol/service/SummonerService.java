@@ -19,6 +19,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.safjnest.database.nosql.MongoDB;
 import com.safjnest.database.redis.RedisClient;
 import com.safjnest.database.redis.RedisKey;
+import com.safjnest.lol.events.RedisEventKeys;
 import com.safjnest.lol.LeagueHandler;
 import com.safjnest.lol.model.Filter;
 import com.safjnest.lol.model.match.LiveGame;
@@ -41,11 +42,14 @@ import com.safjnest.status.log.BotLogger;
 
 import net.dv8tion.jda.api.interactions.commands.Command.Choice;
 
+import no.stelar7.api.r4j.basic.calling.DataCall;
 import no.stelar7.api.r4j.basic.calling.DataCallBuilder;
 import no.stelar7.api.r4j.basic.constants.api.URLEndpoint;
 import no.stelar7.api.r4j.basic.constants.api.regions.LeagueShard;
 import no.stelar7.api.r4j.basic.constants.types.lol.GameQueueType;
+import no.stelar7.api.r4j.basic.constants.types.ApiKeyType;
 import no.stelar7.api.r4j.basic.utils.Pair;
+import no.stelar7.api.r4j.basic.utils.Utils;
 import no.stelar7.api.r4j.pojo.lol.spectator.SpectatorGameInfo;
 import no.stelar7.api.r4j.pojo.shared.RiotAccount;
 
@@ -93,6 +97,29 @@ public final class SummonerService {
             : getRiotSummonerAsync(puuid, shard).thenApply(ignored -> find(puuid, shard));
     }
 
+    public static CompletableFuture<String> resolveSummonerFromRedis(String puuid, LeagueShard shard) {
+        return getAsync(puuid, shard).thenApply(profile ->
+            profile == null && isMissing(puuid, shard) ? "NOT_FOUND" : null);
+    }
+
+    public static CompletableFuture<String> resolveSummonerFromRedis(String name, String tag, LeagueShard shard) {
+        return getPuuidByRiotIdAsync(name, tag, shard).thenCompose(puuid -> {
+            if (puuid == null)
+                return CompletableFuture.completedFuture(isMissing(name, tag, shard) ? "NOT_FOUND" : null);
+
+            return getAsync(puuid, shard).thenApply(profile -> {
+                if (profile != null)
+                    return profile.puuid();
+                return isMissing(puuid, shard) ? "NOT_FOUND" : null;
+            });
+        });
+    }
+
+    public static CompletableFuture<Summoner> hydrateProfileFromRedis(String puuid, LeagueShard shard) {
+        Summoner profile = find(puuid, shard);
+        return profile == null ? CompletableFuture.completedFuture(null) : hydrate(profile);
+    }
+
     public static CompletableFuture<Summoner> getSummonerAsync(String name, String tag, LeagueShard shard) {
         return getPuuidByRiotIdAsync(name, tag, shard).thenCompose(puuid -> puuid == null
             ? CompletableFuture.completedFuture(null)
@@ -129,6 +156,10 @@ public final class SummonerService {
         if (!valid(puuid, shard))
             return CompletableFuture.completedFuture(false);
         return refreshProfileResultAsync(puuid, shard).handle((result, failure) -> failure == null);
+    }
+
+    public static CompletableFuture<ProfileRefreshResult> refreshProfileFromRedis(String puuid, LeagueShard shard) {
+        return find(puuid, shard) == null ? CompletableFuture.completedFuture(null) : refreshProfileResultAsync(puuid, shard);
     }
 
     public static CompletableFuture<ProfileRefreshResult> refreshProfileResultAsync(String puuid, LeagueShard shard) {
@@ -204,15 +235,18 @@ public final class SummonerService {
             RiotScheduler.class, shard, shard.name() + ":summoner:" + puuid, "summoner puuid=" + puuid,
             priority == null ? JobPriority.IMMEDIATE : priority,
             ignored -> {
-                no.stelar7.api.r4j.pojo.lol.summoner.Summoner summoner =
-                    RIOT_API.getLoLAPI().getSummonerAPI().getSummonerByPUUID(shard, puuid);
-                if (summoner == null) {
-                    RedisClient.set(RedisKey.R4J_SUMMONER_NOT_FOUND, "1", shard.name(), puuid);
-                } else {
+                Object response = new DataCallBuilder().withEndpoint(URLEndpoint.V4_SUMMONER_BY_PUUID)
+                    .withPlatform(shard).withURLParameter("{PUUID}", puuid).build();
+                if (response instanceof no.stelar7.api.r4j.pojo.lol.summoner.Summoner summoner) {
                     RedisClient.set(RedisKey.R4J_SUMMONER, summoner, shard.name(), puuid);
                     RedisClient.delete(RedisKey.R4J_SUMMONER_NOT_FOUND.of(shard.name(), puuid));
+                    return summoner;
                 }
-                return summoner;
+                if (response instanceof Pair<?, ?> error && Integer.valueOf(404).equals(error.getKey())) {
+                    RedisClient.set(RedisKey.R4J_SUMMONER_NOT_FOUND, "1", shard.name(), puuid);
+                    return null;
+                }
+                throw new IllegalStateException("Riot summoner lookup failed");
             });
         return fetch.thenComposeAsync(summoner -> summoner == null
             ? CompletableFuture.completedFuture(null)
@@ -291,13 +325,19 @@ public final class SummonerService {
         String riotId = gameName + "#" + tagLine;
         return QueueHandler.immediate(RiotScheduler.class, shard, shard.name() + ":account:" + riotId,
             "account riotId=" + riotId, ignored -> {
-            RiotAccount account = RIOT_API.getAccountAPI().getAccountByTag(
-                com.safjnest.lol.utils.LeagueShardUtils.getAccountRegion(shard), name.trim(), tag.trim());
-            if (account == null) {
+            Object response = new DataCallBuilder().withEndpoint(URLEndpoint.V1_SHARED_ACCOUNT_BY_TAG)
+                .withPlatform(LeagueShardUtils.getAccountRegion(shard))
+                .withURLParameter("{gameName}", Utils.normalizeString(name.trim()))
+                .withURLParameter("{tagLine}", Utils.normalizeString(tag.trim()))
+                .withHeader("X-Riot-Token", DataCall.getCredentials().getKey(ApiKeyType.VAL))
+                .build();
+            if (response instanceof RiotAccount account)
+                return cacheAccount(account, name, tag, shard);
+            if (response instanceof Pair<?, ?> error && Integer.valueOf(404).equals(error.getKey())) {
                 RedisClient.set(RedisKey.R4J_ACCOUNT_BY_NAME_NOT_FOUND, "1", shard.name(), gameName, tagLine);
                 return null;
             }
-            return cacheAccount(account, name, tag, shard);
+            throw new IllegalStateException("Riot account lookup failed");
         });
     }
 
@@ -323,9 +363,19 @@ public final class SummonerService {
     public static LiveGame getLiveGame(String puuid, LeagueShard shard) {
         SpectatorGameInfo game = getSpectatorGame(puuid, shard);
         if (game == null && get(puuid, shard) == null) return null;
-        Map<String, LiveGame.ProfileOverview> profiles = profileOverviews(game, shard);
-        queueSpectatorSummoners(game, shard);
-        return LiveGame.fromR4J(game, profiles);
+        return liveGame(game, shard);
+    }
+
+    public static CompletableFuture<LiveGame> getLiveGameFromRedis(String puuid, LeagueShard shard) {
+        SpectatorGameInfo cached = RedisClient.get(RedisKey.R4J_SPECTATOR_CURRENT.of(shard.name(), puuid), SpectatorGameInfo.class);
+        CompletableFuture<SpectatorGameInfo> source = cached == null
+            ? fetchSpectatorGameAsync(puuid, shard) : CompletableFuture.completedFuture(cached);
+        return source.thenComposeAsync(game -> {
+            if (game == null)
+                return getSummonerAsync(puuid, shard).thenApply(profile -> profile == null ? null : LiveGame.empty());
+
+            return CompletableFuture.completedFuture(liveGame(game, shard));
+        });
     }
 
     public static LiveGame getLiveGame(String name, String tag, LeagueShard shard) {
@@ -409,6 +459,8 @@ public final class SummonerService {
             RedisKey.SUMMONER_RANKS.of(LeagueShardUtils.cacheRegion(shard), shard.name(), puuid),
             RedisKey.SUMMONER_MASTERIES.of(LeagueShardUtils.cacheRegion(shard), shard.name(), puuid),
             RedisKey.R4J_SPECTATOR_CURRENT.of(shard.name(), puuid),
+            RedisEventKeys.liveResult(shard, puuid),
+            RedisKey.SUMMONER_PROJECTION.of(puuid),
             RedisKey.R4J_MATCH_LIST.of(shard.name(), puuid,
                 MatchService.matchListRequestKey(null, MatchService.MATCH_LIST_BATCH_SIZE, 0, null), 0),
             RedisKey.SUMMONER.of(LeagueShardUtils.cacheRegion(shard), shard.name(), puuid)
@@ -435,6 +487,8 @@ public final class SummonerService {
                 long completedAt = System.currentTimeMillis();
                 long cooldown = TimeUnit.SECONDS.toMillis(RedisKey.PROFILE_REFRESH_RESULT.ttlSeconds());
                 ProfileRefreshResult result = new ProfileRefreshResult(profile, matches, game, completedAt, completedAt + cooldown);
+                CacheInvalidationService.clearRedis(List.of(
+                    RedisEventKeys.liveResult(shard, puuid), RedisKey.SUMMONER_PROJECTION.of(puuid)));
                 RedisClient.set(RedisKey.PROFILE_REFRESH_RESULT, result, shard.name(), puuid);
                 return result;
             });
@@ -563,12 +617,20 @@ public final class SummonerService {
             RedisKey.R4J_LEAGUE_ENTRIES.of(shard.name(), puuid),
             RedisKey.R4J_CHAMPION_MASTERIES.of(shard.name(), puuid),
             RedisKey.R4J_SPECTATOR_CURRENT.of(shard.name(), puuid),
+            RedisEventKeys.liveResult(shard, puuid),
+            RedisKey.SUMMONER_PROJECTION.of(puuid),
             RedisKey.SUMMONER.of(LeagueShardUtils.cacheRegion(shard), shard.name(), puuid),
             RedisKey.SUMMONER_RANK.of(LeagueShardUtils.cacheRegion(shard), shard.name(), puuid),
             RedisKey.SUMMONER_RANKS.of(LeagueShardUtils.cacheRegion(shard), shard.name(), puuid),
             RedisKey.SUMMONER_MASTERIES.of(LeagueShardUtils.cacheRegion(shard), shard.name(), puuid)
         ));
         ProfileService.invalidate(puuid, shard);
+    }
+
+    private static LiveGame liveGame(SpectatorGameInfo game, LeagueShard shard) {
+        Map<String, LiveGame.ProfileOverview> profiles = profileOverviews(game, shard);
+        queueSpectatorSummoners(game, shard);
+        return LiveGame.fromR4J(game, profiles);
     }
 
     private static Map<String, LiveGame.ProfileOverview> profileOverviews(

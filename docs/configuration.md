@@ -267,6 +267,23 @@ credential name. Restart the process after replacing a credential or changing
 the configuration. The application keeps the resolved configuration for the
 life of the process. Existing files can use `credential:` references as well.
 
+## League Redis bridge
+
+See the [Redis event contract](redis-events.md) for request triggers, payloads,
+responses and job states.
+
+Set the same `REDIS_URL` on BeeBot and BeeGraph within each deployment. BeeBot
+defaults to local Redis. Run canary on a separate Redis instance, which may be on
+a different port of the same host. Pub/Sub channels share an instance across its
+logical databases. Cache keys and channels use `iodid:…`; Riot client caches use
+`r4j:…`. One BeeBot command worker holds the lease on that Redis instance.
+
+Enable persistence and use an eviction policy that preserves pending command
+and job keys. Start with a clean cache when changing key names. MongoDB aggregate
+IDs keep their existing format. On BeeGraph set `LOL_COMMAND_TOKEN` for trusted
+mutation, job status and training export callers. Keep the REST routes available
+while the frontend, canary data and Redis reconnect paths are being verified.
+
 ## Discord OAuth and R2
 
 Set `api.discord.clientId`, `clientSecret`, `encryptionKey` and

@@ -4,7 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.Consumer;
+import java.util.concurrent.CompletableFuture;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -46,7 +46,8 @@ public final class BraveryTrollService {
 
         Notifier NONE = new Notifier() {
             @Override
-            public void submitted(TrollSubmission submission, Consumer<String> messageId) {
+            public CompletableFuture<String> submitted(TrollSubmission submission, boolean replay) {
+                return CompletableFuture.completedFuture(null);
             }
 
             @Override
@@ -54,7 +55,7 @@ public final class BraveryTrollService {
             }
         };
 
-        void submitted(TrollSubmission submission, Consumer<String> messageId);
+        CompletableFuture<String> submitted(TrollSubmission submission, boolean replay);
 
         void decided(TrollSubmission submission);
     }
@@ -64,6 +65,21 @@ public final class BraveryTrollService {
     }
 
     public TrollSubmission.View submit(TrollSubmission.Request request) {
+        TrollSubmission submission = createSubmission(request, UUID.randomUUID().toString());
+        notifyReview(submission, false).exceptionally(failure -> {
+            LOG.warn("[Bravery] troll notify reviewId={} ({})", submission.reviewId(), failure.getClass().getSimpleName());
+            return null;
+        });
+        return submission.view();
+    }
+
+    public CompletableFuture<TrollSubmission.View> submitFromRedis(TrollSubmission.Request request, String reviewId) {
+        TrollSubmission existing = MongoDB.findTrollSubmission(reviewId);
+        TrollSubmission submission = existing == null ? createSubmission(request, reviewId) : existing;
+        return notifyReview(submission, existing != null).thenApply(ignored -> submission.view());
+    }
+
+    private TrollSubmission createSubmission(TrollSubmission.Request request, String reviewId) {
         long now = System.currentTimeMillis();
         String patch = PatchUtils.getPatch();
         String email = BraveryTrollValidator.email(request == null ? null : request.contact());
@@ -76,17 +92,24 @@ public final class BraveryTrollService {
         if (MongoDB.trollFingerprintTaken(fingerprint))
             throw new Exception(Type.CONFLICT, "bravery_submission_duplicate", "This troll build was already submitted");
 
-        String reviewId = UUID.randomUUID().toString();
         TrollBuild build = draft.withReview(new ObjectId().toHexString(), null, draft.patch(), reviewId, null, now);
         TrollSubmission submission = TrollSubmission.pending(reviewId, email, fingerprint, build, now);
         MongoDB.insertTrollSubmission(submission);
 
+        return submission;
+    }
+
+    private CompletableFuture<Void> notifyReview(TrollSubmission submission, boolean replay) {
+        if (submission.discordMessageId() != null || submission.status() != Status.PENDING)
+            return CompletableFuture.completedFuture(null);
         try {
-            notifier.submitted(submission, messageId -> MongoDB.attachTrollSubmissionMessage(reviewId, messageId));
+            return notifier.submitted(submission, replay).thenAccept(messageId -> {
+                if (messageId != null)
+                    MongoDB.attachTrollSubmissionMessage(submission.reviewId(), messageId);
+            });
         } catch (RuntimeException failure) {
-            LOG.warn("[Bravery] troll notify reviewId=" + reviewId + " reason=" + failure.getMessage());
+            return CompletableFuture.failedFuture(failure);
         }
-        return submission.view();
     }
 
     public TrollSubmission.View status(String reviewId) {

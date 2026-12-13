@@ -225,8 +225,9 @@ final class ProfileAnalyticsRefresh {
                 case RECORDS -> {
                     if (replace) {
                         List<ProfileRecord> winners = records.finish();
-                        List<String> counts = ProfileRecordService.changedCountKeys(previousRecords, winners);
-                        MongoAnalytics.publishProfileRecords(puuid, shard, filter, work.run, winners, recordChanges, full, counts);
+                        List<AggregateService.Scope> counts = ProfileRecordService.changedCountKeys(previousRecords, winners);
+                        MongoAnalytics.publishProfileRecords(puuid, shard, filter, work.run, winners, recordChanges, full,
+                            counts.stream().map(AggregateService.Scope::aggregateId).toList());
                         AggregateService.invalidate(counts);
                     }
                 }

@@ -1,7 +1,5 @@
 package com.safjnest.database.redis;
 
-import com.safjnest.App;
-
 import java.time.Duration;
 import java.util.Locale;
 
@@ -20,7 +18,7 @@ public enum RedisKey {
     R4J_MATCH_LIST("r4j:match:list:%s:%s:%s:%s", Duration.ofHours(1)),
     R4J_MATCH("r4j:match:by-id:%s:%s", Duration.ofHours(1)),
     R4J_TIMELINE("r4j:match:timeline:%s:%s", Duration.ofMinutes(2)),
-    PROFILE_REFRESH_RESULT("los:%s:%s:profile-refresh", Duration.ofMinutes(2)),
+    PROFILE_REFRESH_RESULT("iodid:%s:%s:profile-refresh", Duration.ofMinutes(2)),
 
     DDRAGON_ITEMS("r4j:static:items:%s", Duration.ofDays(1)),
     DDRAGON_CHAMPIONS("r4j:static:champions:%s", Duration.ofDays(1)),
@@ -28,41 +26,44 @@ public enum RedisKey {
     DDRAGON_RUNES("r4j:static:runes:%s", Duration.ofDays(1)),
     DDRAGON_VERSIONS("r4j:static:versions:%s", Duration.ZERO),
 
-    MATCH_DETAIL("los:%s:%s:match:%s:detail", Duration.ofHours(6)),
-    SUMMONER_DATA("los:%s:%s:summoner:%s:data", Duration.ofHours(1)),
-    SUMMONER_AUTOCOMPLETE("los:%s:%s:summoner:autocomplete:%s", Duration.ofHours(6)),
-    SUMMONER_SEARCH("los:%s:%s:summoner:search:%s", Duration.ofHours(1)),
-    SUMMONER("los:%s:%s:summoner:%s", Duration.ofHours(4)),
-    SUMMONER_OVERVIEW("los:%s:%s:summoner:%s:overview", Duration.ofHours(4)),
-    SUMMONER_RANK("los:%s:%s:summoner:%s:rank", Duration.ofHours(4)),
-    SUMMONER_RANKS("los:%s:%s:summoner:%s:ranks", Duration.ofHours(4)),
-    SUMMONER_MASTERIES("los:%s:%s:summoner:%s:masteries", Duration.ofHours(12)),
-    SUMMONER_STATISTICS("los:%s:%s:summoner:%s:statistics:%s", Duration.ofHours(12)),
-    SUMMONER_ACTIVITY("los:%s:%s:summoner:%s:activity:%s", Duration.ofHours(12)),
-    SUMMONER_MATCHUPS("los:%s:%s:summoner:%s:matchups:%s", Duration.ofHours(12)),
-    SUMMONER_MATCH_FACETS("los:%s:%s:summoner:%s:facets:%s", Duration.ofSeconds(10)),
-    SUMMONER_MATCH_FACET_COUNT("los:summoner:%s:facets:count", Duration.ofSeconds(10)),
-    SUMMONER_RANK_HISTORY("los:%s:%s:summoner:%s:rank-history:v2:%s", Duration.ofDays(1)),
-    LEADERBOARD_PAGE("los:leaderboard:page:%s:%s:%s:%s:%s:%s:%s", Duration.ofDays(1)),
-    LEADERBOARD_COUNT("los:leaderboard:count:%s:%s:%s:%s:%s", Duration.ofHours(12)),
-    LEADERBOARD_COUNT_LOCK("los:leaderboard:count-lock:%s:%s:%s:%s:%s", Duration.ofMinutes(1)),
-    LEADERBOARD_RANK_DISTRIBUTION("los:leaderboard:rank-distribution:%s:%s", Duration.ofHours(12)),
-    LEADERBOARD_TOP_REGIONS("los:leaderboard:top-regions:%s:%s", Duration.ofHours(12)),
-    CONTEXTUAL_LEADERBOARD_SEGMENT("los:leaderboard:%s:%s:%s", Duration.ofHours(6)),
-    CONTEXTUAL_LEADERBOARD_COUNTS("los:leaderboard:counts:%s:%s", Duration.ZERO),
-    CONTEXTUAL_LEADERBOARD_SEGMENTS("los:leaderboard:segments", Duration.ZERO),
-    CONTEXTUAL_LEADERBOARD_ACCESS("los:leaderboard:access", Duration.ZERO),
-    RECORD_COUNT("los:records:count:%s:%s:%s:%s", Duration.ofMinutes(1)),
-    CONTEXTUAL_LEADERBOARD_BUILD("los:leaderboard:building:%s", Duration.ofMinutes(10)),
-    CHAMPION_PAGE("los:champion:%s:page:%s", Duration.ofHours(1)),
-    CHAMPION_TIER_LIST("los:champion:tier-list:%s", Duration.ofDays(1)),
+    MATCH_DETAIL("iodid:%s:%s:match:%s:detail", Duration.ofHours(6)),
+    SUMMONER_DATA("iodid:%s:%s:summoner:%s:data", Duration.ofHours(1)),
+    SUMMONER_AUTOCOMPLETE("iodid:%s:%s:summoner:autocomplete:%s", Duration.ofHours(6)),
+    SUMMONER_SEARCH("iodid:%s:%s:summoner:search:%s", Duration.ofHours(1)),
+    SUMMONER("iodid:%s:%s:summoner:%s", Duration.ofHours(4)),
+    SUMMONER_OVERVIEW("iodid:%s:%s:summoner:%s:overview", Duration.ofHours(4)),
+    SUMMONER_RANK("iodid:%s:%s:summoner:%s:rank", Duration.ofHours(4)),
+    SUMMONER_RANKS("iodid:%s:%s:summoner:%s:ranks", Duration.ofHours(4)),
+    SUMMONER_MASTERIES("iodid:%s:%s:summoner:%s:masteries", Duration.ofHours(12)),
+    SUMMONER_STATISTICS("iodid:%s:%s:summoner:%s:statistics:%s", Duration.ofHours(12)),
+    SUMMONER_ACTIVITY("iodid:%s:%s:summoner:%s:activity:%s", Duration.ofHours(12)),
+    SUMMONER_MATCHUPS("iodid:%s:%s:summoner:%s:matchups:%s", Duration.ofHours(12)),
+    SUMMONER_MATCH_FACETS("iodid:%s:%s:summoner:%s:facets:%s", Duration.ofSeconds(10)),
+    SUMMONER_MATCH_FACET_COUNT("iodid:summoner:%s:facets:count", Duration.ofSeconds(10)),
+    SUMMONER_RANK_HISTORY("iodid:cache:rank-history:%s:%s:%s:%s", Duration.ofDays(1)),
+    LEADERBOARD_PAGE("iodid:leaderboard:page:%s:%s:%s:%s:%s:%s:%s", Duration.ofDays(1)),
+    LEADERBOARD_COUNT("iodid:leaderboard:count:%s:%s:%s:%s:%s", Duration.ofHours(12)),
+    LEADERBOARD_COUNT_LOCK("iodid:leaderboard:count-lock:%s:%s:%s:%s:%s", Duration.ofMinutes(1)),
+    LEADERBOARD_RANK_DISTRIBUTION("iodid:leaderboard:rank-distribution:%s:%s", Duration.ofHours(12)),
+    LEADERBOARD_TOP_REGIONS("iodid:leaderboard:top-regions:%s:%s", Duration.ofHours(12)),
+    CONTEXTUAL_LEADERBOARD_SEGMENT("iodid:leaderboard:segment:%s:%s:%s", Duration.ofHours(6)),
+    CONTEXTUAL_LEADERBOARD_COUNTS("iodid:leaderboard:counts:%s:%s", Duration.ZERO),
+    CONTEXTUAL_LEADERBOARD_SEGMENTS("iodid:leaderboard:segments", Duration.ZERO),
+    CONTEXTUAL_LEADERBOARD_ACCESS("iodid:leaderboard:access", Duration.ZERO),
+    RECORD_COUNT("iodid:records:count:%s:%s:%s:%s", Duration.ofMinutes(1)),
+    CONTEXTUAL_LEADERBOARD_BUILD("iodid:leaderboard:building:%s", Duration.ofMinutes(10)),
+    CHAMPION_PAGE("iodid:champion:%s:page:%s", Duration.ofHours(1)),
+    CHAMPION_TIER_LIST("iodid:champion:tier-list:%s", Duration.ofDays(1)),
 
-    STATUS_GAME_QUEUE("status:game-queue", Duration.ofDays(10)),
-    STATUS_GAMES_ANALYZED("status:games-analyzed", Duration.ofDays(10)),
-    STATUS_TOTAL_SUMMONERS("status:total-summoners", Duration.ofDays(10)),
-    STATUS_TOTAL_MASTERIES("status:total-masteries", Duration.ofDays(10)),
-    STATUS_RANKS_BY_QUEUE("status:ranks-by-queue", Duration.ofDays(10)),
-    STATUS_TRACKED_SUMMONERS("status:tracked-summoners", Duration.ofDays(10));
+    STATUS_GAME_QUEUE("iodid:status:game-queue", Duration.ofDays(10)),
+    STATUS_GAMES_ANALYZED("iodid:status:games-analyzed", Duration.ofDays(10)),
+    STATUS_TOTAL_SUMMONERS("iodid:status:total-summoners", Duration.ofDays(10)),
+    STATUS_TOTAL_MASTERIES("iodid:status:total-masteries", Duration.ofDays(10)),
+    STATUS_RANKS_BY_QUEUE("iodid:status:ranks-by-queue", Duration.ofDays(10)),
+    STATUS_TRACKED_SUMMONERS("iodid:status:tracked-summoners", Duration.ofDays(10)),
+
+    SUMMONER_PROJECTION("iodid:cache:projection:summoner:%s", Duration.ofSeconds(60)),
+    MATCH_PROJECTION("iodid:cache:projection:match:%s", Duration.ofSeconds(60));
 
     private static final int TEMPORARY_CACHE_TTL_SECONDS = 60;
 
@@ -75,12 +76,8 @@ public enum RedisKey {
         this.ttl = ttl;
     }
 
-    private String prefix() {
-        return App.isTesting() ? "beebot_test:lol" : "beebot:lol";
-    }
-
     public String of(Object... args) {
-        return String.format(prefix() + ":" + pattern, args);
+        return String.format(Locale.ROOT, pattern, args);
     }
 
     public String metricLabel() {

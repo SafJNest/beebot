@@ -9,6 +9,7 @@ import com.safjnest.bot.audio.SoundFiles;
 import com.safjnest.config.Settings;
 import com.safjnest.database.R2;
 import com.safjnest.database.nosql.MongoDB;
+import com.safjnest.lol.events.RedisEventHandler;
 import com.safjnest.lol.queue.QueueHandler;
 import com.safjnest.lol.queue.scheduler.ComputeScheduler;
 import com.safjnest.lol.queue.scheduler.RiotScheduler;
@@ -29,6 +30,7 @@ public final class App {
     private static SpringServer springServer;
     private static ScheduledFuture<?> staticDataRefresh;
     private static ScheduledFuture<?> leagueMetricsRefresh;
+    private static RedisEventHandler lolEvents;
 
     private App() { }
 
@@ -66,6 +68,8 @@ public final class App {
 
         bot = new Bot();
         bot.il_risveglio_della_bestia();
+        lolEvents = new RedisEventHandler();
+        lolEvents.start();
     }
 
     private static SpringServer startSpring(Settings.Api api) {
@@ -106,6 +110,8 @@ public final class App {
             }
         }
 
+        if (lolEvents != null)
+            lolEvents.close();
         if (bot != null) bot.distruzione_demoniaca();
 
         MatchService.shutdownHistoryImports();

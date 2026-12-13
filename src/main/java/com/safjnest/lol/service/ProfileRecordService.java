@@ -175,8 +175,8 @@ public final class ProfileRecordService {
         AggregateService.invalidate(changedCountKeys(previous, next));
     }
 
-    static List<String> changedCountKeys(List<ProfileRecord> previous, List<ProfileRecord> next) {
-        Map<String, Integer> changes = new HashMap<>();
+    static List<AggregateService.Scope> changedCountKeys(List<ProfileRecord> previous, List<ProfileRecord> next) {
+        Map<AggregateService.Scope, Integer> changes = new HashMap<>();
         for (int index = 0; index < 2; index++) {
             List<ProfileRecord> records = index == 0 ? previous : next;
             if (records == null) continue;
@@ -187,12 +187,13 @@ public final class ProfileRecordService {
                 List<String> champions = record.metric.championScoped()
                     ? List.of("all", Integer.toString(record.championId)) : List.of("all");
                 for (String region : regions) for (String champion : champions)
-                    changes.merge(RedisKey.RECORD_COUNT.of(record.filterKey, record.metric.name(), region, champion),
+                    changes.merge(new AggregateService.Scope(RedisKey.RECORD_COUNT,
+                        List.of(record.filterKey, record.metric.name(), region, champion)),
                         index == 0 ? -1 : 1, Integer::sum);
             }
         }
-        List<String> keys = new ArrayList<>();
-        for (Map.Entry<String, Integer> entry : changes.entrySet()) {
+        List<AggregateService.Scope> keys = new ArrayList<>();
+        for (Map.Entry<AggregateService.Scope, Integer> entry : changes.entrySet()) {
             if (entry.getValue() != 0)
                 keys.add(entry.getKey());
         }

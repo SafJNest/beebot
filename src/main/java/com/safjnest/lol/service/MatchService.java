@@ -17,12 +17,14 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.safjnest.database.nosql.MongoDB;
 import com.safjnest.database.redis.RedisClient;
 import com.safjnest.database.redis.RedisKey;
+import com.safjnest.lol.events.RedisEventKeys;
 import com.safjnest.database.sql.QueryRecord;
 import com.safjnest.lol.model.ApiResult;
 import com.safjnest.lol.model.Filter;
@@ -65,8 +67,10 @@ import no.stelar7.api.r4j.basic.constants.api.regions.RegionShard;
 import no.stelar7.api.r4j.basic.constants.types.lol.GameQueueType;
 import no.stelar7.api.r4j.basic.constants.types.lol.MatchlistMatchType;
 import no.stelar7.api.r4j.basic.constants.types.lol.TierDivisionType;
+import no.stelar7.api.r4j.basic.utils.Pair;
 import no.stelar7.api.r4j.pojo.lol.match.v5.LOLMatch;
 import no.stelar7.api.r4j.pojo.lol.match.v5.LOLTimeline;
+import no.stelar7.api.r4j.pojo.shared.GAMHSMatch;
 
 public final class MatchService {
 
@@ -214,9 +218,18 @@ public final class MatchService {
         RegionShard region = shard.toRegionShard();
         return QueueHandler.submit(RiotScheduler.class, shard, shard.name() + ":match:" + gameId,
             "match id=" + gameId, priority == null ? JobPriority.IMMEDIATE : priority, ignored -> {
-                LOLMatch match = RIOT_API.getLoLAPI().getMatchAPI().getMatch(region, gameId);
-                if (match != null) RedisClient.set(RedisKey.R4J_MATCH, match, region.name(), gameId);
-                return match;
+                Object response = new DataCallBuilder().withEndpoint(URLEndpoint.V5_MATCH)
+                    .withPlatform(region).withURLParameter("{matchId}", gameId).build();
+                if (response instanceof GAMHSMatch raw) {
+                    LOLMatch match = raw.asLOLMatch();
+                    RedisClient.set(RedisKey.R4J_MATCH, match, region.name(), gameId);
+                    return match;
+                }
+                if (response instanceof Pair<?, ?> error && Integer.valueOf(404).equals(error.getKey())) {
+                    RedisClient.setValue(RedisEventKeys.lookupResult("match", shard, gameId), "NOT_FOUND", RedisEventKeys.LOOKUP_TTL_SECONDS);
+                    return null;
+                }
+                throw new IllegalStateException("Riot match lookup failed");
             });
     }
 
@@ -352,6 +365,10 @@ public final class MatchService {
         return ApiResult.pending();
     }
 
+    public static CompletableFuture<Match> getDetailFromRedis(String gameId, LeagueShard shard) {
+        return queue(shard, gameId, JobPriority.BACKGROUND);
+    }
+
     public static CompletableFuture<Match> queue(LeagueShard shard, String gameId, JobPriority priority) {
         if (!valid(gameId, shard))
             return CompletableFuture.completedFuture(null);
@@ -362,6 +379,19 @@ public final class MatchService {
         HistoryKey scope = new HistoryKey(puuid, shard);
         return HISTORY_IMPORTS.compute(scope, (key, current) ->
             current == null || current.finished() ? startHistoryImport(key) : current).status();
+    }
+
+    public static MatchHistoryStatus importHistoryFromRedis(String puuid, LeagueShard shard, Consumer<MatchHistoryStatus> progress)
+            throws InterruptedException {
+        MatchHistoryStatus current = queueMatchHistory(puuid, shard);
+        while (current != null) {
+            if (current.state() == State.COMPLETED || current.state() == State.FAILED)
+                return current;
+            progress.accept(current);
+            Thread.sleep(2_000);
+            current = historyStatus(puuid, shard);
+        }
+        return null;
     }
 
     public static MatchHistoryStatus historyStatus(String puuid, LeagueShard shard) {
@@ -472,8 +502,9 @@ public final class MatchService {
 
     public static void invalidate(String gameId, LeagueShard shard) {
         if (!valid(gameId, shard)) return;
-        CacheInvalidationService.clearRedis(
-            RedisKey.MATCH_DETAIL, LeagueShardUtils.cacheRegion(shard), shard.name(), gameId);
+        CacheInvalidationService.clearRedis(List.of(
+            RedisKey.MATCH_DETAIL.of(LeagueShardUtils.cacheRegion(shard), shard.name(), gameId),
+            RedisKey.MATCH_PROJECTION.of(gameId)));
     }
 
     public static void invalidate(Match match) {
@@ -642,7 +673,10 @@ public final class MatchService {
             task.done(gameId);
             return new MatchImport(existing, ImportOutcome.SKIPPED);
         }
-        MatchImport result = insertForImport(fetchAsync(gameId, shard, task.priority()).join(), task.priority());
+        LOLMatch source = fetchAsync(gameId, shard, task.priority()).join();
+        MatchImport result = insertForImport(source, task.priority());
+        if (result.outcome() == ImportOutcome.SKIPPED && source != null && MatchUtils.isRemake(source))
+            RedisClient.setValue(RedisEventKeys.lookupResult("match", shard, gameId), "EXCLUDED", RedisEventKeys.LOOKUP_TTL_SECONDS);
         recordImport(task, gameId, result.outcome());
         return result;
     }

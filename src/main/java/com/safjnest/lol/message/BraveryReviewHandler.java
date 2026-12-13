@@ -1,6 +1,9 @@
 package com.safjnest.lol.message;
 
-import java.util.function.Consumer;
+import java.nio.ByteBuffer;
+import java.util.Base64;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -68,15 +71,31 @@ public class BraveryReviewHandler extends ListenerAdapter implements BraveryTrol
     }
 
     @Override
-    public void submitted(TrollSubmission submission, Consumer<String> messageId) {
+    public CompletableFuture<String> submitted(TrollSubmission submission, boolean replay) {
         TextChannel channel = channel();
         if (channel == null)
-            return;
+            return CompletableFuture.completedFuture(null);
 
-        channel.sendMessageEmbeds(BraveryReviewMessage.embed(submission))
-            .setComponents(BraveryReviewMessage.components(submission))
-            .queue(message -> messageId.accept(message.getId()),
-                failure -> LOG.warn("[Bravery] troll review send reviewId=" + submission.reviewId() + " reason=" + failure.getMessage()));
+        CompletableFuture<String> existing = replay ? channel.getHistory().retrievePast(100).submit()
+            .thenApply(messages -> {
+                String footer = "Review " + submission.reviewId() + " ·";
+                for (net.dv8tion.jda.api.entities.Message message : messages)
+                    if (message.getAuthor().getId().equals(channel.getJDA().getSelfUser().getId())
+                            && message.getEmbeds().stream().anyMatch(embed -> embed.getFooter() != null
+                                && embed.getFooter().getText() != null && embed.getFooter().getText().startsWith(footer)))
+                        return message.getId();
+                return null;
+            }).exceptionally(ignored -> null) : CompletableFuture.completedFuture(null);
+        return existing.thenCompose(id -> id != null ? CompletableFuture.completedFuture(id)
+            : channel.sendMessageEmbeds(BraveryReviewMessage.embed(submission))
+                .setComponents(BraveryReviewMessage.components(submission))
+                .setNonce(reviewNonce(submission.reviewId())).submit().thenApply(message -> message.getId()));
+    }
+
+    private static String reviewNonce(String reviewId) {
+        UUID id = UUID.fromString(reviewId);
+        byte[] bytes = ByteBuffer.allocate(16).putLong(id.getMostSignificantBits()).putLong(id.getLeastSignificantBits()).array();
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
     @Override

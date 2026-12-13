@@ -7,6 +7,7 @@ import com.safjnest.observability.metrics.CacheMetrics;
 import com.safjnest.observability.metrics.CacheMetrics.Lookup;
 import com.safjnest.utils.JsonCodec;
 
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -64,7 +65,7 @@ public class RedisClient {
         config.setNumTestsPerEvictionRun(-1);
         config.setBlockWhenExhausted(true);
 
-        JedisPool pool = new JedisPool(config, "localhost", 6379, CONNECTION_TIMEOUT_MS);
+        JedisPool pool = new JedisPool(config, endpoint(), CONNECTION_TIMEOUT_MS);
 
         List<Jedis> warmup = new ArrayList<>();
         try {
@@ -77,6 +78,19 @@ public class RedisClient {
             }
         }
         return pool;
+    }
+
+    public static URI endpoint() {
+        String configured = System.getenv("REDIS_URL");
+        return URI.create(configured == null || configured.isBlank() ? "redis://localhost:6379" : configured);
+    }
+
+    public static Jedis openListenerConnection() {
+        return new Jedis(endpoint(), CONNECTION_TIMEOUT_MS, 5_000);
+    }
+
+    public static boolean publish(String channel, String message) {
+        return execute(false, jedis -> jedis.publish(channel, message) > 0);
     }
 
     public static void set(RedisKey key, String value, Object... args) {

@@ -200,6 +200,23 @@ public class ChampionService {
         return ApiResult.ready(page, page.metadata());
     }
 
+    public void ensureAnalyticsFromRedis(int champion, String patch, TierType rank, LeagueShard region,
+            GameQueueType queue, LaneType role, boolean statistics, boolean builds) {
+        if (!patch.matches("[0-9]+\\.[0-9]+"))
+            return;
+        if (champion == 0) {
+            ComputeScheduler.enqueueChampionStatsMatrix(patch, queue);
+            return;
+        }
+
+        Filter filter = resolveFilter(champion, patch, rank, region, queue, role);
+        Availability availability = availability(publication(filter));
+        boolean stats = statistics && isStale(availability.statsUpdatedAt());
+        boolean build = builds && isStale(availability.buildUpdatedAt());
+        if (stats || build)
+            schedule(filter, stats, build);
+    }
+
     public CompletableFuture<ChampionData> getForDiscord(Filter filter) {
         Filter snapshot = dataFilter(filter);
         MongoDB.ChampionPublication publication = publication(snapshot);

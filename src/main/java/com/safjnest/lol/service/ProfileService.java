@@ -213,6 +213,24 @@ public class ProfileService {
         return matchups;
     }
 
+    public void ensureAnalyticsFromRedis(String puuid, LeagueShard shard, Filter filter, ProfileSection section) {
+        Summoner summoner = SummonerService.find(puuid, shard);
+        if (summoner == null)
+            return;
+        switch (section) {
+            case STATISTICS -> getStatistics(summoner, shard, filter);
+            case ACTIVITY -> getActivity(shard, puuid, filter);
+            case MATCHUPS -> {
+                ProfileMatchups saved = getMatchups(shard, puuid, filter);
+                if (saved == null)
+                    ComputeScheduler.startProfileMatchups(puuid, shard, filter);
+                else if (isStale(puuid, saved.lastUpdate()))
+                    ComputeScheduler.startStaleProfileMatchups(puuid, shard, filter);
+            }
+            case RECORDS -> profileRecordService.get(puuid, shard, filter);
+        }
+    }
+
     public List<ProfileIndexable> getIndexables() {
         return MongoDB.findProfileIndexables();
     }

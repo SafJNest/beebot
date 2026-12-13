@@ -259,6 +259,15 @@ public class LeaderboardService {
         applyIndexChange(next, 1);
     }
 
+    public static void ensureIndexFromRedis(GameQueueType queue, LeagueShard region, TierDivisionType division) {
+        GameQueueType canonical = GameQueueTypeUtils.canonicalQueue(queue);
+        if (!GameQueueTypeUtils.leaderboardQueues().contains(canonical) || division == TierDivisionType.UNRANKED)
+            return;
+
+        counts(canonical, region);
+        ensureIndexesAsync(Set.of(new RankSegment(canonical, division, region)));
+    }
+
     public static void warmupIndexAsync() {
         warmupIndex();
     }

@@ -14,6 +14,7 @@ import java.util.function.Supplier;
 import org.bson.Document;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.safjnest.App;
 import com.safjnest.database.nosql.MongoDB;
 import com.safjnest.database.redis.RedisClient;
 import com.safjnest.database.redis.RedisKey;
@@ -65,7 +66,7 @@ public final class AggregateService {
 
     public static void put(RedisKey key, Object value, Object... arguments) {
         Scope scope = new Scope(key, strings(arguments));
-        synchronized (lock(scope.id())) {
+        synchronized (lock(scope.aggregateId())) {
             store(scope, value);
         }
     }
@@ -73,22 +74,22 @@ public final class AggregateService {
     public static void incrementHash(RedisKey key, String field, long delta, Object... arguments) {
         if (delta == 0) return;
         Scope scope = new Scope(key, strings(arguments));
-        synchronized (lock(scope.id())) {
-            UNPUBLISHED.add(scope.id());
-            Document updated = MongoDB.incrementAggregateHash(scope.id(), field, delta);
+        synchronized (lock(scope.aggregateId())) {
+            UNPUBLISHED.add(scope.aggregateId());
+            Document updated = MongoDB.incrementAggregateHash(scope.aggregateId(), field, delta);
             if (updated == null) {
-                if (RedisClient.delete(scope.id())) UNPUBLISHED.remove(scope.id());
+                if (RedisClient.delete(scope.redisKey())) UNPUBLISHED.remove(scope.aggregateId());
                 return;
             }
             publish(scope, updated.get("value"));
         }
     }
 
-    public static void invalidate(Collection<String> ids) {
-        for (String id : ids) synchronized (lock(id)) {
-            UNPUBLISHED.add(id);
-            MongoDB.deleteAggregate(id);
-            if (RedisClient.delete(id)) UNPUBLISHED.remove(id);
+    public static void invalidate(Collection<Scope> scopes) {
+        for (Scope scope : scopes) synchronized (lock(scope.aggregateId())) {
+            UNPUBLISHED.add(scope.aggregateId());
+            MongoDB.deleteAggregate(scope.aggregateId());
+            if (RedisClient.delete(scope.redisKey())) UNPUBLISHED.remove(scope.aggregateId());
         }
     }
 
@@ -110,7 +111,11 @@ public final class AggregateService {
             arguments = List.copyOf(arguments);
         }
 
-        public String id() {
+        public String aggregateId() {
+            return StoredAggregateIds.of(key, arguments, App.isTesting());
+        }
+
+        public String redisKey() {
             return key.of(arguments.toArray());
         }
     }
@@ -118,17 +123,17 @@ public final class AggregateService {
     // ============================================================================
 
     private static <T> T read(Scope scope, Function<String, T> decode, Supplier<T> source) {
-        synchronized (lock(scope.id())) {
-            if (!UNPUBLISHED.contains(scope.id())) {
+        synchronized (lock(scope.aggregateId())) {
+            if (!UNPUBLISHED.contains(scope.aggregateId())) {
                 String cached;
                 if (scope.key() == RedisKey.CONTEXTUAL_LEADERBOARD_COUNTS) {
-                    Map<String, Long> values = RedisClient.getHashLongs(scope.id());
+                    Map<String, Long> values = RedisClient.getHashLongs(scope.redisKey());
                     cached = values.isEmpty() ? null : JsonCodec.toJson(values);
-                } else cached = RedisClient.get(scope.id());
+                } else cached = RedisClient.get(scope.redisKey());
                 T value = decode.apply(cached);
                 if (value != null) return value;
             }
-            Document stored = MongoDB.findAggregate(scope.id());
+            Document stored = MongoDB.findAggregate(scope.aggregateId());
             if (stored != null) {
                 T value = decode.apply(JsonCodec.toJson(stored.get("value")));
                 if (value != null) {
@@ -145,23 +150,23 @@ public final class AggregateService {
 
     private static void store(Scope scope, Object value) {
         Objects.requireNonNull(value, "Aggregate value is required");
-        UNPUBLISHED.add(scope.id());
-        MongoDB.storeAggregate(scope.id(), scope.key().name(), scope.arguments(), value);
+        UNPUBLISHED.add(scope.aggregateId());
+        MongoDB.storeAggregate(scope.aggregateId(), scope.key().name(), scope.arguments(), value);
         publish(scope, value);
     }
 
     private static void publish(Scope scope, Object value) {
-        UNPUBLISHED.add(scope.id());
+        UNPUBLISHED.add(scope.aggregateId());
         if (scope.key() == RedisKey.CONTEXTUAL_LEADERBOARD_COUNTS) {
             Map<String, Long> counts = JsonCodec.fromJson(JsonCodec.toJson(value), COUNTS_TYPE);
             try {
-                RedisClient.replaceHash(scope.id(), counts);
-                UNPUBLISHED.remove(scope.id());
+                RedisClient.replaceHash(scope.redisKey(), counts);
+                UNPUBLISHED.remove(scope.aggregateId());
             } catch (RuntimeException ignored) {
                 // The durable snapshot remains readable while Redis is unavailable.
             }
         } else if (RedisClient.setCached(scope.key(), JsonCodec.toJson(value), scope.arguments().toArray())) {
-            UNPUBLISHED.remove(scope.id());
+            UNPUBLISHED.remove(scope.aggregateId());
         }
     }
 
@@ -172,8 +177,8 @@ public final class AggregateService {
         for (RedisKey key : keys(type)) names.add(key.name());
         for (Document stored : MongoDB.findAggregateScopes(names)) {
             Scope scope = new Scope(RedisKey.valueOf(stored.getString("type")), stored.getList("arguments", String.class));
-            if (!scope.id().equals(stored.getString("_id"))) throw new IllegalStateException("Invalid aggregate identity: " + stored.getString("_id"));
-            scopes.put(scope.id(), scope);
+            if (!scope.aggregateId().equals(stored.getString("_id"))) throw new IllegalStateException("Invalid aggregate identity: " + stored.getString("_id"));
+            scopes.put(scope.aggregateId(), scope);
         }
         seed(type, scopes);
         Map<List<String>, Long> records = "record-counts".equals(type) ? ProfileRecordService.calculateCounts() : Map.of();
@@ -193,7 +198,7 @@ public final class AggregateService {
         int missing = 0;
         int failed = 0;
         for (Scope scope : scopes.values()) {
-            job.currentItem(scope.id());
+            job.currentItem(scope.aggregateId());
             try {
                 Object value = switch (scope.key()) {
                     case RECORD_COUNT -> records.getOrDefault(scope.arguments(), 0L);
@@ -203,17 +208,17 @@ public final class AggregateService {
                     default -> LeaderboardService.calculateAggregate(scope.key(), scope.arguments());
                 };
                 if (value == null) {
-                    job.missing(scope.id());
+                    job.missing(scope.aggregateId());
                     missing++;
                 } else {
                     put(scope.key(), value, scope.arguments().toArray());
-                    job.done(scope.id());
+                    job.done(scope.aggregateId());
                     completed++;
                 }
             } catch (RuntimeException exception) {
-                job.failed(scope.id());
+                job.failed(scope.aggregateId());
                 failed++;
-                com.safjnest.status.log.BotLogger.error("Aggregate rebuild failed: " + scope.id() + " " + exception.getMessage());
+                com.safjnest.status.log.BotLogger.error("Aggregate rebuild failed: " + scope.aggregateId() + " " + exception.getMessage());
             }
             job.phase("REBUILD total=" + scopes.size() + " completed=" + completed + " missing=" + missing + " failed=" + failed);
         }
@@ -273,7 +278,7 @@ public final class AggregateService {
 
     private static void add(Map<String, Scope> scopes, RedisKey key, Object... arguments) {
         Scope scope = new Scope(key, strings(arguments));
-        scopes.putIfAbsent(scope.id(), scope);
+        scopes.putIfAbsent(scope.aggregateId(), scope);
     }
 
     private static List<String> strings(Object[] arguments) {
