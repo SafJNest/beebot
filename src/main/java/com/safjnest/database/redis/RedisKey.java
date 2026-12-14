@@ -86,10 +86,33 @@ public enum RedisKey {
 
     public int ttlSeconds() {
         return switch (this) {
-            case DDRAGON_ITEMS, DDRAGON_CHAMPIONS, DDRAGON_SUMMONER_SPELLS, DDRAGON_RUNES,
-                PROFILE_REFRESH_RESULT, R4J_MATCH_LIST, LEADERBOARD_COUNT_LOCK, CONTEXTUAL_LEADERBOARD_BUILD ->
-                Math.toIntExact(ttl.toSeconds());
-            default -> ttl.isZero() ? 0 : TEMPORARY_CACHE_TTL_SECONDS;
+            case DDRAGON_ITEMS,
+                 DDRAGON_CHAMPIONS,
+                 DDRAGON_SUMMONER_SPELLS,
+                 DDRAGON_RUNES,
+                 DDRAGON_VERSIONS,
+
+                 LEADERBOARD_PAGE,
+                 LEADERBOARD_COUNT,
+                 LEADERBOARD_COUNT_LOCK,
+                 LEADERBOARD_RANK_DISTRIBUTION,
+                 LEADERBOARD_TOP_REGIONS,
+                 CONTEXTUAL_LEADERBOARD_SEGMENT,
+                 CONTEXTUAL_LEADERBOARD_COUNTS,
+                 CONTEXTUAL_LEADERBOARD_SEGMENTS,
+                 CONTEXTUAL_LEADERBOARD_ACCESS,
+                 CONTEXTUAL_LEADERBOARD_BUILD,
+
+                 PROFILE_REFRESH_RESULT,
+                 R4J_MATCH_LIST ->
+                    Math.toIntExact(ttl.toSeconds());
+
+            default -> ttl.isZero()
+                ? 0
+                : Math.min(
+                    Math.toIntExact(ttl.toSeconds()),
+                    TEMPORARY_CACHE_TTL_SECONDS
+                );
         };
     }
 }
