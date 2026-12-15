@@ -1,9 +1,9 @@
 package com.safjnest.spring.mcp;
 
-import static com.safjnest.spring.mcp.IodidMcpResponse.fields;
-import static com.safjnest.spring.mcp.IodidMcpResponse.slug;
-import static com.safjnest.spring.mcp.IodidMcpResponse.toolResult;
-import static com.safjnest.spring.mcp.IodidMcpTool.invalid;
+import static com.safjnest.spring.mcp.Response.fields;
+import static com.safjnest.spring.mcp.Response.slug;
+import static com.safjnest.spring.mcp.Response.toolResult;
+import static com.safjnest.spring.mcp.McpTool.invalid;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -18,14 +18,14 @@ import org.springframework.ai.mcp.annotation.McpTool;
 import com.safjnest.lol.service.StaticDataService;
 import com.safjnest.lol.utils.ChampionUtils;
 import com.safjnest.lol.utils.PatchUtils;
-import com.safjnest.spring.mcp.IodidMcpTool.Arguments;
+import com.safjnest.spring.mcp.McpTool.Arguments;
 
 import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 import no.stelar7.api.r4j.pojo.lol.staticdata.item.Item;
 import no.stelar7.api.r4j.pojo.lol.staticdata.shared.Gold;
 
-public final class IodidMcpStaticData {
+public final class StaticData {
 
     static final List<String> DATASETS = List.of("champions", "items", "runes", "summonerSpells");
     static final int DEFAULT_LIMIT = 20;

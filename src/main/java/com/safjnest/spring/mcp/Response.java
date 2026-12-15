@@ -18,18 +18,18 @@ import org.springframework.web.server.ResponseStatusException;
 
 import com.safjnest.lol.model.Filter;
 import com.safjnest.lol.model.summoner.Summoner;
-import com.safjnest.spring.mcp.IodidMcpTool.Arguments;
+import com.safjnest.spring.mcp.McpTool.Arguments;
 
 import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 import no.stelar7.api.r4j.basic.constants.api.regions.LeagueShard;
 import no.stelar7.api.r4j.pojo.lol.staticdata.champion.StaticChampion;
 
-final class IodidMcpResponse {
+final class Response {
 
     static final ScopedValue<AtomicReference<Map<String, Object>>> PROGRESS = ScopedValue.newInstance();
     static final String SITE = "https://iodid.xyz";
-    private static final Logger log = LoggerFactory.getLogger(IodidMcpResponse.class);
+    private static final Logger log = LoggerFactory.getLogger(Response.class);
 
     static final class Missing extends RuntimeException {
         final String code;
@@ -99,7 +99,7 @@ final class IodidMcpResponse {
         }
     }
 
-    private IodidMcpResponse() {}
+    private Response() {}
 
     static CallToolResult toolResult(CallToolRequest request, Function<Arguments, Map<String, Object>> action) {
         return toolResult(() -> action.apply(new Arguments(request.arguments())));
@@ -125,7 +125,7 @@ final class IodidMcpResponse {
     static Map<String, Object> toolFailure(Throwable failure) {
         if (failure instanceof Missing missing)
             return problem(missing.code, missing.getMessage());
-        if (failure instanceof IodidMcpTool.InvalidArgument invalid)
+        if (failure instanceof McpTool.InvalidArgument invalid)
             return problem("invalid_arguments", invalid.getMessage());
         if (failure instanceof ResponseStatusException invalid && invalid.getStatusCode().is4xxClientError())
             return problem("invalid_arguments", invalid.getReason());

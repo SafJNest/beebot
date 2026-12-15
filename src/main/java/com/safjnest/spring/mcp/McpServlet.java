@@ -1,8 +1,8 @@
 package com.safjnest.spring.mcp;
 
-import static com.safjnest.spring.mcp.IodidMcpResponse.fields;
-import static com.safjnest.spring.mcp.IodidMcpResponse.problem;
-import static com.safjnest.spring.mcp.IodidMcpResponse.toolFailure;
+import static com.safjnest.spring.mcp.Response.fields;
+import static com.safjnest.spring.mcp.Response.problem;
+import static com.safjnest.spring.mcp.Response.toolFailure;
 import static com.safjnest.spring.mcp.McpProtocol.JSON;
 import static com.safjnest.spring.mcp.McpProtocol.LEGACY_VERSION;
 
@@ -38,7 +38,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
 
-public final class IodidMcpServlet extends HttpServlet {
+public final class McpServlet extends HttpServlet {
 
     private static final int MAX_REQUEST_BYTES = 16 * 1024;
     private static final int MAX_DATA_BYTES = 128 * 1024;
@@ -52,34 +52,34 @@ public final class IodidMcpServlet extends HttpServlet {
     private static final String HTTP_METHODS = "POST, OPTIONS";
     private static final String META_PREFIX = "io.modelcontextprotocol/";
     private static final Map<String, Object> SERVER = Map.of("name", "iodid", "title", "Iodid", "version", "1.0.0",
-        "websiteUrl", IodidMcpResponse.SITE);
+        "websiteUrl", Response.SITE);
     private static final Map<String, Object> CAPABILITIES = Map.of("tools", Map.of("listChanged", false));
     private static final String INSTRUCTIONS = "Use get_metadata to check coverage, search/fetch to cite resources, "
         + "and tool-specific filters for analytics. Rates in analytics metrics are fractions unless marked otherwise. "
         + "Review sample sizes, timestamps and issues before interpreting comparisons.";
-    private static final Logger log = LoggerFactory.getLogger(IodidMcpServlet.class);
+    private static final Logger log = LoggerFactory.getLogger(McpServlet.class);
 
-    private final IodidMcpTools tools;
+    private final McpTools tools;
     private final ThreadPoolExecutor workers;
     private final Duration callTimeout;
     private double availableRequests = REQUESTS_PER_BURST;
     private long lastRefill = System.nanoTime();
 
-    public IodidMcpServlet() {
+    public McpServlet() {
         this(null);
     }
 
-    public IodidMcpServlet(MeterRegistry registry) {
+    public McpServlet(MeterRegistry registry) {
         this(Duration.ofSeconds(8), 4, null, registry);
     }
 
-    IodidMcpServlet(Duration callTimeout, int concurrency, IodidMcpTools tools) {
+    McpServlet(Duration callTimeout, int concurrency, McpTools tools) {
         this(callTimeout, concurrency, tools, null);
     }
 
-    IodidMcpServlet(Duration callTimeout, int concurrency, IodidMcpTools tools, MeterRegistry registry) {
+    McpServlet(Duration callTimeout, int concurrency, McpTools tools, MeterRegistry registry) {
         this.callTimeout = callTimeout;
-        this.tools = tools == null ? new IodidMcpTools() : tools;
+        this.tools = tools == null ? new McpTools() : tools;
         this.workers = new ThreadPoolExecutor(concurrency, concurrency, 0, TimeUnit.SECONDS, new SynchronousQueue<>(),
             Thread.ofPlatform().daemon().name("iodid-mcp-", 1).factory());
         if (registry != null)
@@ -219,7 +219,7 @@ public final class IodidMcpServlet extends HttpServlet {
             case "tools/list" -> result = fields("tools", tools.definitions());
             case "tools/call" -> {
                 String name = params.path("name").textValue();
-                IodidMcpTool tool = name == null ? null : tools.get(name);
+                McpTool tool = name == null ? null : tools.get(name);
                 if (tool == null || (params.has("arguments") && !params.get("arguments").isObject())) {
                     error(observation, response, 200, id, -32602, tool == null ? "Unknown tool name" : "arguments must be an object", null);
                     return;
@@ -267,16 +267,16 @@ public final class IodidMcpServlet extends HttpServlet {
         return true;
     }
 
-    private Map<String, Object> call(IodidMcpTool tool, JsonNode input, HttpServletResponse response,
+    private Map<String, Object> call(McpTool tool, JsonNode input, HttpServletResponse response,
             RequestObservation observation) throws IOException {
         long start = System.nanoTime();
         Map<String, Object> data;
         boolean failed = false;
         WorkerEvent workerEvent = null;
         try {
-            IodidMcpTool.Arguments args = tool.arguments(input);
+            McpTool.Arguments args = tool.arguments(input);
             AtomicReference<Map<String, Object>> progress = new AtomicReference<>();
-            Future<Map<String, Object>> work = workers.submit(() -> ScopedValue.where(IodidMcpResponse.PROGRESS, progress)
+            Future<Map<String, Object>> work = workers.submit(() -> ScopedValue.where(Response.PROGRESS, progress)
                 .where(RequestObservation.MCP_REQUEST, observation)
                 .call(() -> tool.handler().apply(args)));
             try {

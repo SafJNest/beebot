@@ -1,9 +1,9 @@
 package com.safjnest.spring.mcp;
 
-import static com.safjnest.spring.mcp.IodidMcpChampions.requireSample;
-import static com.safjnest.spring.mcp.IodidMcpChampions.requiredChampion;
-import static com.safjnest.spring.mcp.IodidMcpResponse.*;
-import static com.safjnest.spring.mcp.IodidMcpTool.invalid;
+import static com.safjnest.spring.mcp.Champions.requireSample;
+import static com.safjnest.spring.mcp.Champions.requiredChampion;
+import static com.safjnest.spring.mcp.Response.*;
+import static com.safjnest.spring.mcp.McpTool.invalid;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -35,7 +35,8 @@ import com.safjnest.lol.service.RankService;
 import com.safjnest.lol.service.SummonerService;
 import com.safjnest.lol.utils.GameQueueTypeUtils;
 import com.safjnest.spring.controller.lol.LolApiParameters;
-import com.safjnest.spring.mcp.IodidMcpTool.Arguments;
+import com.safjnest.spring.mcp.McpTool.Arguments;
+import com.safjnest.spring.mcp.McpTool.InvalidArgument;
 
 import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
@@ -44,15 +45,15 @@ import no.stelar7.api.r4j.basic.constants.api.regions.LeagueShard;
 import no.stelar7.api.r4j.basic.constants.types.lol.GameQueueType;
 import no.stelar7.api.r4j.basic.constants.types.lol.LaneType;
 
-public final class IodidMcpPlayers {
+public final class Players {
 
     private static final List<String> COMPARABLE_METRICS = List.of("sampleGames", "kda", "averageKills", "averageDeaths",
         "averageAssists", "averageCs", "averageGold", "averageVision", "averageDamage");
 
     private final ProfileService profiles = new ProfileService();
-    private final IodidMcpChampions champions;
+    private final Champions champions;
 
-    IodidMcpPlayers(IodidMcpChampions champions) {
+    Players(Champions champions) {
         this.champions = champions;
     }
 
@@ -115,7 +116,7 @@ public final class IodidMcpPlayers {
         int limit = args.integer("limit");
         StoredPage page = MatchService.findPage(player.puuid(), filter, offset, limit, LolApiParameters.matchOrder(args.text("sort")));
         List<Map<String, Object>> rows = page.matches().stream()
-            .map(match -> IodidMcpMatches.playerMatch(match, player.puuid(), args.strings("include"))).toList();
+            .map(match -> Matches.playerMatch(match, player.puuid(), args.strings("include"))).toList();
         return fields("player", identity(player), "url", playerUrl(player), "scope", scope(filter), "matches", rows,
             "limit", limit, "offset", offset, "hasMore", page.hasMore());
     }
@@ -175,7 +176,7 @@ public final class IodidMcpPlayers {
                 players.put(label, player);
             } catch (Missing missing) {
                 sections.issue(label, missing.code, missing.getMessage());
-            } catch (IodidMcpTool.InvalidArgument invalid) {
+            } catch (InvalidArgument invalid) {
                 throw invalid;
             } catch (RuntimeException failure) {
                 sections.failed(label, failure);
@@ -222,7 +223,7 @@ public final class IodidMcpPlayers {
         Sections sections = new Sections();
         int limit = args.integer("limit");
         List<Match> matches = MatchService.findPage(player.puuid(), filter, 0, limit, MatchOrder.DESC).matches();
-        List<Match> played = matches.stream().filter(match -> IodidMcpMatches.participant(match, player.puuid()) != null).toList();
+        List<Match> played = matches.stream().filter(match -> Matches.participant(match, player.puuid()) != null).toList();
         Map<String, Object> totals = sample(played, player.puuid());
         int minimum = args.integer("minGames");
         if (include.contains("performance"))
@@ -344,7 +345,7 @@ public final class IodidMcpPlayers {
         ChampionStatistics stats = available(stored.champions().get(filter.champion()), "reference_unavailable",
             "No stored rank benchmark for the selected champion and scope");
         requireSample(stats.picks(), args.integer("minGames"));
-        return fields("scope", scope(scope), "metrics", IodidMcpChampions.metrics(stats), "updatedAt", positive(stored.updatedAt()),
+        return fields("scope", scope(scope), "metrics", Champions.metrics(stats), "updatedAt", positive(stored.updatedAt()),
             "playerSampleGames", sampleGames, "playerMinusReferenceWinratePp", delta(stats.winrate(), numeric(totals, "winrate"), 100),
             "playerMinusReferenceKda", delta(stats.overview().kda(), numeric(totals, "kda"), 1));
     }
@@ -352,10 +353,10 @@ public final class IodidMcpPlayers {
     private static Map<String, Object> usedBuilds(List<Match> matches, String puuid) {
         List<Map<String, Object>> rows = new ArrayList<>();
         for (Match match : matches) {
-            Participant participant = IodidMcpMatches.participant(match, puuid);
+            Participant participant = Matches.participant(match, puuid);
             rows.add(fields("matchId", match.gameId, "patch", match.patch, "championId", participant.champion,
                 "buildPath", participant.buildPath == null || participant.buildPath.isEmpty() ? null : participant.buildPath,
-                "finalItems", IodidMcpMatches.finalItems(participant), "win", participant.win));
+                "finalItems", Matches.finalItems(participant), "win", participant.win));
         }
         if (rows.isEmpty())
             throw new Missing("builds_unavailable", "No stored match samples for this player and scope");
@@ -365,7 +366,7 @@ public final class IodidMcpPlayers {
     private static Map<String, Object> sample(List<Match> matches, String puuid) {
         PlayerChampionStats sample = new PlayerChampionStats(0);
         for (Match match : matches) {
-            Participant participant = IodidMcpMatches.participant(match, puuid);
+            Participant participant = Matches.participant(match, puuid);
             sample.add(participant.kills, participant.deaths, participant.assists, 0, participant.win);
         }
         return fields("sampleGames", sample.getGames(), "wins", sample.getWins(),

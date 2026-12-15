@@ -30,7 +30,7 @@ import com.safjnest.observability.metrics.HttpObservationFilter;
 import com.safjnest.spring.config.AuthFilter;
 import com.safjnest.spring.config.LolApiConfig;
 import com.safjnest.spring.config.LolBearerAuthFilter;
-import com.safjnest.spring.mcp.IodidMcpServlet;
+import com.safjnest.spring.mcp.McpServlet;
 
 import org.apache.tomcat.util.descriptor.web.FilterDef;
 import org.apache.tomcat.util.descriptor.web.FilterMap;
@@ -71,7 +71,7 @@ public class SpringServer {
         registerFilter(context, "lolCors", LOL_API_MAPPING, lolCors());
         registerFilter(context, "lolBearerAuth", LOL_API_MAPPING, new LolBearerAuthFilter(api.lolBearerToken()));
         registerDispatcher(context, auth, api);
-        Wrapper mcp = Tomcat.addServlet(context, "iodidMcp", new IodidMcpServlet(registry));
+        Wrapper mcp = Tomcat.addServlet(context, "iodidMcp", new McpServlet(registry));
         mcp.setLoadOnStartup(LOAD_ON_STARTUP);
         context.addServletMappingDecoded("/mcp", "iodidMcp");
 

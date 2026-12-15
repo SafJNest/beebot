@@ -1,10 +1,10 @@
 package com.safjnest.spring.mcp;
 
-import static com.safjnest.spring.mcp.IodidMcpTool.array;
-import static com.safjnest.spring.mcp.IodidMcpTool.choice;
-import static com.safjnest.spring.mcp.IodidMcpTool.integer;
-import static com.safjnest.spring.mcp.IodidMcpTool.string;
-import static com.safjnest.spring.mcp.IodidMcpTool.text;
+import static com.safjnest.spring.mcp.McpTool.array;
+import static com.safjnest.spring.mcp.McpTool.choice;
+import static com.safjnest.spring.mcp.McpTool.integer;
+import static com.safjnest.spring.mcp.McpTool.string;
+import static com.safjnest.spring.mcp.McpTool.text;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -21,14 +21,14 @@ import com.safjnest.lol.service.BraveryService;
 import com.safjnest.lol.utils.GameQueueTypeUtils;
 import com.safjnest.lol.utils.LaneTypeUtils;
 import com.safjnest.lol.utils.LeagueShardUtils;
-import com.safjnest.spring.mcp.IodidMcpTool.Parameter;
+import com.safjnest.spring.mcp.McpTool.Parameter;
 
 import io.modelcontextprotocol.server.McpStatelessServerFeatures.SyncToolSpecification;
 
 import no.stelar7.api.r4j.basic.constants.types.lol.GameQueueType;
 import no.stelar7.api.r4j.basic.constants.types.lol.TierType;
 
-final class IodidMcpTools {
+final class McpTools {
 
     static final List<String> RANKS = names(Arrays.stream(TierType.values()).filter(value -> value != TierType.UNRANKED).toList());
     static final List<String> MATCH_QUEUES = names(Arrays.asList(GameQueueType.values()));
@@ -57,15 +57,15 @@ final class IodidMcpTools {
     private static final List<Parameter> MATCH_SCOPE = List.of(PLAYER.requiredValue(), PLAYER_REGION, MATCH_QUEUE, PATCH, CHAMPION, ROLE, MATCH_SEASON, TIME_START, TIME_END);
     private static final Parameter OPTION_LIMIT = integer("optionLimit", "Maximum number of choices per build option list or item slot.", 1, 5).documentedDefault(3);
 
-    private final Map<String, IodidMcpTool> tools;
+    private final Map<String, McpTool> tools;
 
-    IodidMcpTools() {
-        IodidMcpChampions champions = new IodidMcpChampions();
-        IodidMcpPlayers players = new IodidMcpPlayers(champions);
-        IodidMcpCatalog catalog = new IodidMcpCatalog(players);
-        IodidMcpMatches matches = new IodidMcpMatches();
-        IodidMcpBravery bravery = new IodidMcpBravery();
-        IodidMcpStaticData staticData = new IodidMcpStaticData();
+    McpTools() {
+        Champions champions = new Champions();
+        Players players = new Players(champions);
+        Catalog catalog = new Catalog(players);
+        Matches matches = new Matches();
+        McpBravery bravery = new McpBravery();
+        StaticData staticData = new StaticData();
         Map<String, List<Parameter>> inputs = new LinkedHashMap<>();
 
         add(inputs, "search",
@@ -76,10 +76,10 @@ final class IodidMcpTools {
             CHAMPION_QUEUE, RANK, REGION, array("patches", "Up to six patches to check for coverage. Defaults to the six most recent catalog patches.", PATCH, 1, 6),
             include("include", "Optional stored dataset coverage. The catalog is always returned.", List.of("coverage"), List.of("coverage"), 0));
         add(inputs, "get_static_data",
-            choice("dataset", "Riot Data Dragon catalog to read.", IodidMcpStaticData.DATASETS).requiredValue(),
+            choice("dataset", "Riot Data Dragon catalog to read.", StaticData.DATASETS).requiredValue(),
             PATCH, text("query", "Filter by exact numeric ID or part of the name.", 80),
             integer("offset", "Zero-based offset into the filtered catalog.", 0, 10000).documentedDefault(0),
-            limit("Catalog entries per page.", IodidMcpStaticData.DEFAULT_LIMIT, 25));
+            limit("Catalog entries per page.", StaticData.DEFAULT_LIMIT, 25));
 
         add(inputs, "get_champion_stats", CHAMPION_SCOPE,
             CHAMPION.requiredValue(), minGames(1), include("include", "Additional stored statistic sections.", List.of("roles", "powerCurve", "trend", "damageProfile"), List.of(), 0));
@@ -106,7 +106,7 @@ final class IodidMcpTools {
             include("include", "Optional fields for bans and participant details.", List.of("bans", "items", "rankProgress"), List.of("bans", "items"), 0));
         add(inputs, "get_match_timeline", MATCH_ID, OFFSET,
             limit("Maximum number of chronological events per page.", 30, 60),
-            array("eventTypes", "Stored event groups to merge in chronological order.", choice("eventType", "Timeline event group.", IodidMcpMatches.EVENT_TYPES), 1, 6).documentedDefault(IodidMcpMatches.HIGHLIGHTS),
+            array("eventTypes", "Stored event groups to merge in chronological order.", choice("eventType", "Timeline event group.", Matches.EVENT_TYPES), 1, 6).documentedDefault(Matches.HIGHLIGHTS),
             integer("fromMillis", "Inclusive milliseconds since match start.", 0, 86400000).documentedDefault(0),
             integer("toMillis", "Inclusive milliseconds since match start. Omit for the end of the match.", 0, 86400000),
             include("include", "Additional timeline identifiers or dragon soul result.", List.of("participants", "dragonSoul"), List.of("participants"), 0));
@@ -173,20 +173,20 @@ final class IodidMcpTools {
         if (!specifications.keySet().equals(inputs.keySet()))
             throw new IllegalStateException("Iodid MCP tool annotations and input schemas differ");
 
-        Map<String, IodidMcpTool> registered = new LinkedHashMap<>();
-        inputs.forEach((name, parameters) -> registered.put(name, IodidMcpTool.from(specifications.get(name), parameters)));
+        Map<String, McpTool> registered = new LinkedHashMap<>();
+        inputs.forEach((name, parameters) -> registered.put(name, McpTool.from(specifications.get(name), parameters)));
         tools = Collections.unmodifiableMap(registered);
     }
 
-    IodidMcpTools(Map<String, IodidMcpTool> tools) {
+    McpTools(Map<String, McpTool> tools) {
         this.tools = Map.copyOf(tools);
     }
 
     List<Map<String, Object>> definitions() {
-        return tools.values().stream().map(IodidMcpTool::definition).toList();
+        return tools.values().stream().map(McpTool::definition).toList();
     }
 
-    IodidMcpTool get(String name) {
+    McpTool get(String name) {
         return tools.get(name);
     }
 

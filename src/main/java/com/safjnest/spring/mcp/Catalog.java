@@ -1,8 +1,8 @@
 package com.safjnest.spring.mcp;
 
-import static com.safjnest.spring.mcp.IodidMcpChampions.requiredChampion;
-import static com.safjnest.spring.mcp.IodidMcpResponse.*;
-import static com.safjnest.spring.mcp.IodidMcpTool.invalid;
+import static com.safjnest.spring.mcp.Champions.requiredChampion;
+import static com.safjnest.spring.mcp.Response.*;
+import static com.safjnest.spring.mcp.McpTool.invalid;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -35,8 +35,8 @@ import com.safjnest.lol.utils.LeagueShardUtils;
 import com.safjnest.lol.utils.PatchUtils;
 import com.safjnest.lol.utils.SeasonUtils;
 import com.safjnest.spring.controller.lol.LolApiParameters;
-import com.safjnest.spring.mcp.IodidMcpMatches.Reference;
-import com.safjnest.spring.mcp.IodidMcpTool.Arguments;
+import com.safjnest.spring.mcp.Matches.Reference;
+import com.safjnest.spring.mcp.McpTool.Arguments;
 import com.safjnest.utils.JsonCodec;
 
 import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
@@ -47,7 +47,7 @@ import no.stelar7.api.r4j.basic.constants.types.lol.GameQueueType;
 import no.stelar7.api.r4j.basic.constants.types.lol.LaneType;
 import no.stelar7.api.r4j.pojo.lol.staticdata.champion.StaticChampion;
 
-public final class IodidMcpCatalog {
+public final class Catalog {
 
     private static final int SEARCH_LIMIT = 12;
     private static final List<Content> CONTENT = List.of(
@@ -59,11 +59,11 @@ public final class IodidMcpCatalog {
 
     private final LeaderboardService leaderboard = new LeaderboardService();
     private final ProfileRecordService records = new ProfileRecordService();
-    private final IodidMcpPlayers players;
+    private final Players players;
 
     private record Content(String id, String title, String path, String text) {}
 
-    IodidMcpCatalog(IodidMcpPlayers players) {
+    Catalog(Players players) {
         this.players = players;
     }
 
@@ -83,7 +83,7 @@ public final class IodidMcpCatalog {
         if (query.toUpperCase(Locale.ROOT).matches("[A-Z][A-Z0-9]{1,7}_[1-9][0-9]{0,18}")) {
             Reference ref = Reference.parse(query);
             try {
-                Match match = IodidMcpMatches.summary(ref);
+                Match match = Matches.summary(ref);
                 results.add(hit("match:" + match.gameId, "Match " + match.gameId, matchUrl(match.gameId)));
             } catch (Missing unavailable) {
                 return fields("results", List.of());
@@ -133,19 +133,19 @@ public final class IodidMcpCatalog {
             case "champion" -> {
                 singleId(parts);
                 StaticChampion champion = requiredChampion(parts[1]);
-                yield document(id, champion.getName(), championUrl(champion), JsonCodec.toJson(IodidMcpChampions.identity(champion)));
+                yield document(id, champion.getName(), championUrl(champion), JsonCodec.toJson(Champions.identity(champion)));
             }
             case "player" -> {
                 if (parts.length != 3 || !parts[2].matches("[A-Za-z0-9_-]{1,128}"))
                     throw invalid("id", "must use player:REGION:PUUID");
-                Summoner player = IodidMcpPlayers.player(parts[2], LolApiParameters.requiredShard(parts[1]));
+                Summoner player = Players.player(parts[2], LolApiParameters.requiredShard(parts[1]));
                 yield document(id, player.riotId(), playerUrl(player), JsonCodec.toJson(players.profile(player)));
             }
             case "match" -> {
                 singleId(parts);
                 Reference ref = Reference.parse(parts[1]);
-                Match match = IodidMcpMatches.summary(ref);
-                yield document(id, "Match " + match.gameId, matchUrl(match.gameId), JsonCodec.toJson(IodidMcpMatches.details(match, List.of("bans"))));
+                Match match = Matches.summary(ref);
+                yield document(id, "Match " + match.gameId, matchUrl(match.gameId), JsonCodec.toJson(Matches.details(match, List.of("bans"))));
             }
             case "content" -> {
                 singleId(parts);
@@ -164,14 +164,14 @@ public final class IodidMcpCatalog {
     }
 
     private Map<String, Object> metadata(Arguments args) {
-        IodidMcpChampions.Scope scope = IodidMcpChampions.Scope.from(args);
+        Champions.Scope scope = Champions.Scope.from(args);
         List<String> catalog = List.copyOf(new LinkedHashSet<>(PatchUtils.getPatches().stream().map(PatchUtils::patchMajor).toList()));
         List<String> patches = args.has("patches") ? args.strings("patches") : catalog.stream().limit(6).toList();
         Sections sections = new Sections();
         sections.read("catalog", () -> fields("currentPatch", PatchUtils.patchMajor(PatchUtils.getPatch()), "patches", catalog.stream().limit(30).toList(),
             "seasons", SeasonUtils.getSeasonRanges(), "regions", LeagueShardUtils.getActives(), "roles", LaneTypeUtils.playables(),
-            "ranks", IodidMcpTools.RANKS, "championQueues", GameQueueTypeUtils.championBuildQueues(),
-            "leaderboardQueues", GameQueueTypeUtils.leaderboardQueues(), "matchQueues", IodidMcpTools.MATCH_QUEUES,
+            "ranks", McpTools.RANKS, "championQueues", GameQueueTypeUtils.championBuildQueues(),
+            "leaderboardQueues", GameQueueTypeUtils.leaderboardQueues(), "matchQueues", McpTools.MATCH_QUEUES,
             "recordMetrics", Arrays.asList(RecordMetric.values())));
         if (args.strings("include").contains("coverage"))
             sections.read("coverage", () -> {
@@ -209,7 +209,7 @@ public final class IodidMcpCatalog {
         List<Map<String, Object>> rows = new ArrayList<>();
         for (int index = 0; index < stored.summoners().size(); index++) {
             Summoner player = stored.summoners().get(index);
-            rows.add(fields("position", (page - 1) * limit + index + 1, "player", IodidMcpPlayers.identity(player),
+            rows.add(fields("position", (page - 1) * limit + index + 1, "player", Players.identity(player),
                 "rank", player.ranks() == null ? null : player.ranks().get(queue), "url", playerUrl(player)));
         }
         return fields("url", SITE + "/leaderboard", "queue", queue, "region", region, "rank", args.text("rank"),

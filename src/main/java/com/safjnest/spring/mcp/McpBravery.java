@@ -1,6 +1,6 @@
 package com.safjnest.spring.mcp;
 
-import static com.safjnest.spring.mcp.IodidMcpResponse.*;
+import static com.safjnest.spring.mcp.Response.*;
 
 import java.util.Map;
 
@@ -12,7 +12,7 @@ import com.safjnest.lol.model.BraveryBuild;
 import com.safjnest.lol.model.ChaosLevel;
 import com.safjnest.lol.service.BraveryService;
 import com.safjnest.spring.controller.lol.LolApiParameters;
-import com.safjnest.spring.mcp.IodidMcpTool.Arguments;
+import com.safjnest.spring.mcp.McpTool.Arguments;
 import com.safjnest.utils.JsonCodec;
 
 import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
@@ -20,7 +20,7 @@ import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 
 import no.stelar7.api.r4j.basic.constants.types.lol.LaneType;
 
-public final class IodidMcpBravery {
+public final class McpBravery {
 
     private static final TypeReference<Map<String, Object>> OBJECT_MAP = new TypeReference<>() {};
 
@@ -33,7 +33,7 @@ public final class IodidMcpBravery {
     }
 
     private Map<String, Object> generate(Arguments args) {
-        Integer champion = args.has("champion") ? IodidMcpChampions.requiredChampion(args.text("champion")).getId() : null;
+        Integer champion = args.has("champion") ? Champions.requiredChampion(args.text("champion")).getId() : null;
         LaneType role = LolApiParameters.role(args.text("role"));
         ChaosLevel chaos = args.has("chaos") ? ChaosLevel.valueOf(args.text("chaos")) : ChaosLevel.STANDARD;
         Long seed = args.has("seed") ? args.longValue("seed") : null;

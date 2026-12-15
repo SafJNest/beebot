@@ -1,7 +1,7 @@
 package com.safjnest.spring.mcp;
 
-import static com.safjnest.spring.mcp.IodidMcpResponse.*;
-import static com.safjnest.spring.mcp.IodidMcpTool.invalid;
+import static com.safjnest.spring.mcp.Response.*;
+import static com.safjnest.spring.mcp.McpTool.invalid;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -17,7 +17,7 @@ import com.safjnest.lol.model.match.Match;
 import com.safjnest.lol.model.match.Participant;
 import com.safjnest.lol.service.MatchService;
 import com.safjnest.spring.controller.lol.LolApiParameters;
-import com.safjnest.spring.mcp.IodidMcpTool.Arguments;
+import com.safjnest.spring.mcp.McpTool.Arguments;
 
 import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
@@ -25,7 +25,7 @@ import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 import no.stelar7.api.r4j.basic.constants.api.regions.LeagueShard;
 import no.stelar7.api.r4j.basic.constants.types.lol.GameQueueType;
 
-public final class IodidMcpMatches {
+public final class Matches {
 
     static final List<String> EVENT_TYPES = List.of("champion_kills", "monster_events", "building_events", "objective_events",
         "turret_plate_events", "ward_events", "item_events", "skill_events", "level_events", "game_events", "snapshots");

@@ -17,7 +17,7 @@ import io.modelcontextprotocol.server.McpStatelessServerFeatures.SyncToolSpecifi
 import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 
-record IodidMcpTool(String name, String description, List<Parameter> parameters, Function<Arguments, Map<String, Object>> handler) {
+record McpTool(String name, String description, List<Parameter> parameters, Function<Arguments, Map<String, Object>> handler) {
 
     private static final TypeReference<Map<String, Object>> OBJECT_MAP = new TypeReference<>() {};
 
@@ -64,12 +64,12 @@ record IodidMcpTool(String name, String description, List<Parameter> parameters,
         }
     }
 
-    static IodidMcpTool from(SyncToolSpecification specification, List<Parameter> parameters) {
+    static McpTool from(SyncToolSpecification specification, List<Parameter> parameters) {
         String name = specification.tool().name();
-        return new IodidMcpTool(name, specification.tool().description(), parameters, arguments -> {
+        return new McpTool(name, specification.tool().description(), parameters, arguments -> {
             CallToolRequest request = new CallToolRequest(name, arguments.values(), null);
             CallToolResult result = specification.callHandler().apply(McpTransportContext.EMPTY, request);
-            return IodidMcpResponse.toolData(result);
+            return Response.toolData(result);
         });
     }
 

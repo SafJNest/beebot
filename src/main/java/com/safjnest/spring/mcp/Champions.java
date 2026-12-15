@@ -1,7 +1,7 @@
 package com.safjnest.spring.mcp;
 
-import static com.safjnest.spring.mcp.IodidMcpResponse.*;
-import static com.safjnest.spring.mcp.IodidMcpTool.invalid;
+import static com.safjnest.spring.mcp.Response.*;
+import static com.safjnest.spring.mcp.McpTool.invalid;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -26,7 +26,7 @@ import com.safjnest.lol.utils.ChampionUtils;
 import com.safjnest.lol.utils.GameQueueTypeUtils;
 import com.safjnest.lol.utils.PatchUtils;
 import com.safjnest.spring.controller.lol.LolApiParameters;
-import com.safjnest.spring.mcp.IodidMcpTool.Arguments;
+import com.safjnest.spring.mcp.McpTool.Arguments;
 
 import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
@@ -37,7 +37,7 @@ import no.stelar7.api.r4j.basic.constants.types.lol.LaneType;
 import no.stelar7.api.r4j.basic.constants.types.lol.TierType;
 import no.stelar7.api.r4j.pojo.lol.staticdata.champion.StaticChampion;
 
-public final class IodidMcpChampions {
+public final class Champions {
 
     private static final List<String> RATES = List.of("winrate", "pickrate", "banrate");
     private static final List<String> METRICS = List.of("sampleGames", "kda", "goldPerMinute", "csPerMinute", "averagePlacement");
@@ -160,7 +160,7 @@ public final class IodidMcpChampions {
             int offset = args.integer("offset");
             int limit = args.integer("limit");
             List<Map<String, Object>> rows = entries.stream().skip(offset).limit(limit)
-                .map(IodidMcpChampions::tierRow).toList();
+                .map(Champions::tierRow).toList();
             roles.add(fields("role", role.role(), "entries", rows, "total", entries.size(), "hasMore", offset + rows.size() < entries.size()));
         }
         return fields("url", SITE + "/tier-list", "scope", scope(scope.filter()), "updatedAt", list.metadata().lastUpdate(),
