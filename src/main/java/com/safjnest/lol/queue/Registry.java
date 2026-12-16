@@ -1,9 +1,9 @@
 package com.safjnest.lol.queue;
 
 import java.time.Clock;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.EnumMap;
-import java.util.LinkedHashMap;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -16,10 +16,14 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
+import com.safjnest.bot.Chronos;
+import com.safjnest.database.redis.RedisClient;
 import com.safjnest.lol.model.status.JobProgress;
 import com.safjnest.lol.model.status.JobStatus;
 import com.safjnest.lol.model.status.RunStatus;
@@ -36,6 +40,7 @@ import com.safjnest.lol.queue.scheduler.RiotScheduler;
 import com.safjnest.lol.queue.scheduler.SyncScheduler;
 import com.safjnest.observability.metrics.JobMetrics;
 import com.safjnest.lol.queue.job.JobState;
+import com.safjnest.utils.JsonCodec;
 
 import io.opentelemetry.api.GlobalOpenTelemetry;
 import io.opentelemetry.api.trace.Span;
@@ -46,6 +51,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.spi.LoggingEventBuilder;
 import io.opentelemetry.context.Scope;
+import redis.clients.jedis.Jedis;
+import redis.clients.jedis.exceptions.JedisException;
 
 public final class Registry {
 
@@ -53,6 +60,15 @@ public final class Registry {
     private static final int DETAIL_LIMIT = 48;
     private static final long STALL_AFTER_MILLIS = 60_000;
     private static final long SLOW_JOB_MILLIS = 5_000;
+    private static final int SNAPSHOT_INTERVAL_SECONDS = 5;
+    private static final int SNAPSHOT_TTL_SECONDS = 30;
+    private static final int HISTORY_TTL_SECONDS = 86_400;
+    private static final String APPEND_HISTORY = """
+        for i = 3, #ARGV do redis.call('LREM', KEYS[1], 0, ARGV[i]) end
+        redis.call('LPUSH', KEYS[1], unpack(ARGV, 3))
+        redis.call('LTRIM', KEYS[1], 0, tonumber(ARGV[1]) - 1)
+        redis.call('EXPIRE', KEYS[1], ARGV[2])
+        """;
     private static final Logger LIFECYCLE = LoggerFactory.getLogger("beebot.jobs.lifecycle");
     private static final Registry INSTANCE = new Registry(Clock.systemUTC());
 
@@ -73,6 +89,10 @@ public final class Registry {
 
     public record JobDetail(String instanceId, OperationalJob job, JobProgress legacyProgress, List<Progress> progress,
             boolean progressTruncated, boolean progressDetailsEvicted) {}
+
+    public record ActiveJob(OperationalJob job, JobProgress progress) {}
+
+    public record ActiveSnapshot(String instanceId, long updatedAt, List<ActiveJob> jobs) {}
 
     public enum LiveState { QUEUED, RUNNING, WAITING, SUSPECTED_STALL }
 
@@ -139,7 +159,8 @@ public final class Registry {
     }
 
     private final String instanceId = UUID.randomUUID().toString();
-    private final LinkedHashMap<Long, JobDetail> recent = new LinkedHashMap<>();
+    private final ArrayDeque<JobDetail> unpublishedHistory = new ArrayDeque<>();
+    private ScheduledFuture<?> snapshotTask;
     private boolean keepHistory;
     private volatile JobMetrics metrics;
 
@@ -377,8 +398,88 @@ public final class Registry {
     public synchronized void observe(JobMetrics metrics, boolean keepHistory) {
         this.metrics = metrics;
         this.keepHistory = keepHistory;
-        if (!keepHistory)
-            recent.clear();
+        if (keepHistory && snapshotTask == null) {
+            snapshotTask = Chronos.scheduleWithFixedDelay(this::publishSnapshot, 0,
+                SNAPSHOT_INTERVAL_SECONDS, TimeUnit.SECONDS);
+        } else if (!keepHistory && snapshotTask != null) {
+            snapshotTask.cancel(false);
+            snapshotTask = null;
+            unpublishedHistory.clear();
+        }
+    }
+
+    public static ActiveSnapshot activeSnapshot(String instanceId) {
+        return RedisClient.get(redisKey(UUID.fromString(instanceId).toString(), "active"), ActiveSnapshot.class);
+    }
+
+    private void publishSnapshot() {
+        ActiveSnapshot snapshot;
+        List<JobDetail> completed;
+        synchronized (this) {
+            if (!keepHistory)
+                return;
+
+            long now = clock.millis();
+            List<ActiveJob> jobs = new ArrayList<>();
+            for (Entry<?> entry : entries.values()) {
+                if (!entry.state.terminal())
+                    jobs.add(new ActiveJob(operational(entry, now), progress(entry)));
+            }
+            jobs.sort(Comparator.comparingLong(job -> job.job().pid()));
+            snapshot = new ActiveSnapshot(instanceId, now, jobs);
+            completed = List.copyOf(unpublishedHistory);
+        }
+
+        RedisClient.setValue(redisKey(instanceId, "active"), JsonCodec.toJson(snapshot), SNAPSHOT_TTL_SECONDS);
+        if (completed.isEmpty())
+            return;
+
+        List<String> arguments = new ArrayList<>(completed.size() + 2);
+        arguments.add(Integer.toString(RECENT_LIMIT));
+        arguments.add(Integer.toString(HISTORY_TTL_SECONDS));
+        for (JobDetail job : completed)
+            arguments.add(JsonCodec.toJson(job));
+
+        try (Jedis client = RedisClient.openListenerConnection()) {
+            client.eval(APPEND_HISTORY, List.of(redisKey(instanceId, "recent")), arguments);
+            synchronized (this) {
+                for (JobDetail job : completed)
+                    unpublishedHistory.removeFirstOccurrence(job);
+            }
+        } catch (JedisException unavailable) {
+            LIFECYCLE.debug("Cannot publish completed jobs to Redis");
+        }
+    }
+
+    private List<JobDetail> recentJobs() {
+        List<JobDetail> jobs;
+        synchronized (this) {
+            if (!keepHistory)
+                return List.of();
+            jobs = new ArrayList<>(unpublishedHistory.reversed());
+        }
+
+        Set<Long> seen = new HashSet<>();
+        for (JobDetail job : jobs)
+            seen.add(job.job().pid());
+        if (jobs.size() == RECENT_LIMIT)
+            return jobs;
+
+        List<String> stored = RedisClient.lrangeAll(redisKey(instanceId, "recent"));
+        if (stored != null) {
+            for (String value : stored) {
+                JobDetail job = JsonCodec.fromJson(value, JobDetail.class);
+                if (job != null && seen.add(job.job().pid()))
+                    jobs.add(job);
+                if (jobs.size() >= RECENT_LIMIT)
+                    break;
+            }
+        }
+        return jobs;
+    }
+
+    private static String redisKey(String instanceId, String section) {
+        return "iodid:job:registry:" + instanceId + ":" + section;
     }
 
     private void recordMetrics(Consumer<JobMetrics> record) {
@@ -468,17 +569,22 @@ public final class Registry {
         return oldest.stream().sorted(order).map(e -> operational(e, now)).toList();
     }
 
-    public synchronized JobDetail jobDetail(long pid) {
-        JobDetail completed = recent.get(pid);
-        if (completed != null)
-            return completed;
+    public JobDetail jobDetail(long pid) {
+        synchronized (this) {
+            Entry<?> entry = entries.get(pid);
+            if (entry != null)
+                return detail(entry, clock.millis());
+        }
 
-        Entry<?> entry = entries.get(pid);
-        return entry == null ? null : detail(entry, clock.millis());
+        for (JobDetail job : recentJobs()) {
+            if (job.job().pid() == pid)
+                return job;
+        }
+        return null;
     }
 
-    public synchronized List<OperationalJob> recentErrors(int limit) {
-        return recent.reversed().values().stream().map(JobDetail::job)
+    public List<OperationalJob> recentErrors(int limit) {
+        return recentJobs().stream().map(JobDetail::job)
             .filter(job -> job.outcome() == JobOutcome.FAILED || job.outcome() == JobOutcome.PARTIAL
                 || job.state() == JobState.CANCELLED)
             .limit(limit).map(OperationalJob::withoutDescription).toList();
@@ -576,9 +682,9 @@ public final class Registry {
         active.remove(dedupeKey(job.scheduler(), job.route(), job.key()), job.pid());
         if (entry.followingPid == null) {
             if (keepHistory) {
-                recent.put(job.pid(), detail(entry, entry.completedAt));
-                if (recent.size() > RECENT_LIMIT)
-                    recent.pollFirstEntry();
+                unpublishedHistory.addLast(detail(entry, entry.completedAt));
+                if (unpublishedHistory.size() > RECENT_LIMIT)
+                    unpublishedHistory.removeFirst();
             }
             recordMetrics(observer -> observer.finished(job, entry.state, entry.outcome,
                 entry.startedAt == 0 ? null : Math.max(0, entry.completedAt - entry.startedAt)));
