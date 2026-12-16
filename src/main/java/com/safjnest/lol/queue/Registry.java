@@ -187,6 +187,10 @@ public final class Registry {
         Objects.requireNonNull(scheduler, "scheduler");
         Objects.requireNonNull(key, "key");
         Objects.requireNonNull(name, "name");
+        if (this == INSTANCE && snapshotTask == null)
+            snapshotTask = Chronos.scheduleWithFixedDelay(this::publishSnapshot, 0,
+                SNAPSHOT_INTERVAL_SECONDS, TimeUnit.SECONDS);
+
         Objects.requireNonNull(priority, "priority");
         Entry<?> parent = current.get();
         long ppid = parent == null ? 0 : parent.job.pid();
@@ -366,6 +370,8 @@ public final class Registry {
         List<Entry<?>> roots = new ArrayList<>();
         for (Entry<?> entry : entries.values()) if (entry.job.ppid() == 0 && !entry.state.terminal()) roots.add(entry);
         for (Entry<?> root : roots) cancelSubtree(root, failure);
+        if (snapshotTask != null)
+            snapshotTask.cancel(false);
     }
 
     public List<RunStatus> runs(Class<?> scheduler) {
@@ -398,14 +404,8 @@ public final class Registry {
     public synchronized void observe(JobMetrics metrics, boolean keepHistory) {
         this.metrics = metrics;
         this.keepHistory = keepHistory;
-        if (keepHistory && snapshotTask == null) {
-            snapshotTask = Chronos.scheduleWithFixedDelay(this::publishSnapshot, 0,
-                SNAPSHOT_INTERVAL_SECONDS, TimeUnit.SECONDS);
-        } else if (!keepHistory && snapshotTask != null) {
-            snapshotTask.cancel(false);
-            snapshotTask = null;
+        if (!keepHistory)
             unpublishedHistory.clear();
-        }
     }
 
     public static ActiveSnapshot activeSnapshot(String instanceId) {
@@ -416,7 +416,7 @@ public final class Registry {
         ActiveSnapshot snapshot;
         List<JobDetail> completed;
         synchronized (this) {
-            if (!keepHistory)
+            if (snapshotTask == null || snapshotTask.isCancelled())
                 return;
 
             long now = clock.millis();
@@ -479,7 +479,7 @@ public final class Registry {
     }
 
     private static String redisKey(String instanceId, String section) {
-        return "iodid:job:registry:" + instanceId + ":" + section;
+        return "registry:" + instanceId + ":" + section;
     }
 
     private void recordMetrics(Consumer<JobMetrics> record) {
