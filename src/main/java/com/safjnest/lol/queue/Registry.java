@@ -88,6 +88,18 @@ public final class Registry {
         redis.call('LTRIM', KEYS[1], 0, tonumber(ARGV[1]) - 1)
         redis.call('EXPIRE', KEYS[1], ARGV[2])
         """;
+    private static final long LOCK_TTL_MILLIS = 30_000;
+    private static final long LOCK_RETRY_MILLIS = 500;
+    private static final String CLAIM_LOCK = "return redis.call('SET', KEYS[1], ARGV[1], 'NX', 'PX', ARGV[2])";
+    private static final String RENEW_LOCKS = """
+        for i = 1, #KEYS do
+            if redis.call('GET', KEYS[i]) == ARGV[i] then redis.call('PEXPIRE', KEYS[i], ARGV[#ARGV]) end
+        end
+        """;
+    private static final String RELEASE_LOCK = """
+        if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end
+        return 0
+        """;
     private static final Logger LIFECYCLE = LoggerFactory.getLogger("beebot.jobs.lifecycle");
     private static final Registry INSTANCE = new Registry(Clock.systemUTC());
 
@@ -182,12 +194,14 @@ public final class Registry {
     private final String instanceId = UUID.randomUUID().toString();
     private final ArrayDeque<JobDetail> unpublishedHistory = new ArrayDeque<>();
     private ScheduledFuture<?> snapshotTask;
+    private ScheduledFuture<?> claimTask;
     private boolean keepHistory;
     private volatile JobMetrics metrics;
 
     private final AtomicLong nextPid;
     private final ConcurrentMap<Long, Entry<?>> entries;
     private final ConcurrentMap<String, Long> active;
+    private final ConcurrentMap<Long, Runnable> waiting;
     private final ThreadLocal<Entry<?>> current;
     private final Clock clock;
 
@@ -196,6 +210,7 @@ public final class Registry {
         nextPid = new AtomicLong();
         entries = new ConcurrentHashMap<>();
         active = new ConcurrentHashMap<>();
+        waiting = new ConcurrentHashMap<>();
         current = new ThreadLocal<>();
     }
 
@@ -208,6 +223,9 @@ public final class Registry {
         if (snapshotTask == null)
             snapshotTask = Chronos.scheduleWithFixedDelay(this::publishSnapshot, 0,
                 SNAPSHOT_INTERVAL_SECONDS, TimeUnit.SECONDS);
+        if (claimTask == null)
+            claimTask = Chronos.scheduleWithFixedDelay(this::retryClaims, LOCK_RETRY_MILLIS,
+                LOCK_RETRY_MILLIS, TimeUnit.MILLISECONDS);
     }
 
     synchronized <T> Job<T> create(Class<?> scheduler, Object route, String key, String name, JobPriority priority,
@@ -244,6 +262,22 @@ public final class Registry {
 
     public <T> CompletableFuture<T> future(Job<T> job) {
         return entry(job).future;
+    }
+
+    public boolean claim(Job<?> job) {
+        Entry<?> entry = entry(job);
+        RedisClient.AuthValue<Object> claimed = RedisClient.authEval(CLAIM_LOCK, List.of(lockKey(job)),
+            List.of(lockToken(job), Long.toString(LOCK_TTL_MILLIS)));
+        if (!claimed.available())
+            return true;
+
+        entry.locked = claimed.value() != null;
+        return entry.locked;
+    }
+
+    public void awaitClaim(Job<?> job, Runnable enqueue) {
+        job.waitReason(JobWait.DEDUPLICATED);
+        waiting.put(job.pid(), enqueue);
     }
 
     long workPid(Job<?> job) {
@@ -396,6 +430,8 @@ public final class Registry {
         for (Entry<?> root : roots) cancelSubtree(root, failure);
         if (snapshotTask != null)
             snapshotTask.cancel(false);
+        if (claimTask != null)
+            claimTask.cancel(false);
     }
 
     public List<RunStatus> runs(Class<?> scheduler) {
@@ -437,6 +473,8 @@ public final class Registry {
     }
 
     private void publishSnapshot() {
+        renewLocks();
+
         JDA discord = Bot.getJDA();
         if (discord == null)
             return;
@@ -515,6 +553,43 @@ public final class Registry {
             }
         }
         return jobs;
+    }
+
+    private void retryClaims() {
+        for (Map.Entry<Long, Runnable> waiter : waiting.entrySet()) {
+            Entry<?> entry = entries.get(waiter.getKey());
+            if (entry == null || entry.state.terminal())
+                waiting.remove(waiter.getKey());
+            else if (claim(entry.job) && waiting.remove(waiter.getKey()) != null) {
+                entry.job.waitReason(JobWait.NONE);
+                waiter.getValue().run();
+            }
+        }
+    }
+
+    private void renewLocks() {
+        List<String> keys = new ArrayList<>();
+        List<String> tokens = new ArrayList<>();
+        for (Entry<?> entry : entries.values()) {
+            if (entry.locked && !entry.state.terminal()) {
+                keys.add(lockKey(entry.job));
+                tokens.add(lockToken(entry.job));
+            }
+        }
+
+        if (keys.isEmpty())
+            return;
+
+        tokens.add(Long.toString(LOCK_TTL_MILLIS));
+        RedisClient.authEval(RENEW_LOCKS, keys, tokens);
+    }
+
+    private String lockToken(Job<?> job) {
+        return instanceId + ':' + job.pid();
+    }
+
+    private static String lockKey(Job<?> job) {
+        return "registry:lock:" + dedupeKey(job.scheduler(), job.route(), job.key());
     }
 
     private static String redisKey(String instanceId, String section) {
@@ -719,6 +794,12 @@ public final class Registry {
                 entry.outcome = JobOutcome.PARTIAL;
         }
         active.remove(dedupeKey(job.scheduler(), job.route(), job.key()), job.pid());
+        if (entry.locked) {
+            entry.locked = false;
+            List<String> key = List.of(lockKey(job));
+            List<String> token = List.of(lockToken(job));
+            Thread.ofVirtual().start(() -> RedisClient.authEval(RELEASE_LOCK, key, token));
+        }
         if (entry.followingPid == null) {
             if (keepHistory) {
                 unpublishedHistory.addLast(detail(entry, entry.completedAt));
@@ -969,6 +1050,7 @@ public final class Registry {
         private volatile boolean childUnsuccessful;
         private volatile JobOutcome outcome = JobOutcome.PENDING;
         private volatile boolean released;
+        private volatile boolean locked;
         private volatile T result;
         private volatile Throwable failure;
 

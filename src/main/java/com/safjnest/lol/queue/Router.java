@@ -76,12 +76,18 @@ public final class Router {
         CompletableFuture<T> future = registry.future(job);
         long pid = registry.workPid(job);
         if (pid == job.pid()) {
-            try {
-                scheduler.enqueue(job);
-            } catch (Throwable failure) {
-                registry.cancelled(job, failure);
-                registry.released(job);
-            }
+            Runnable enqueue = () -> {
+                try {
+                    scheduler.enqueue(job);
+                } catch (Throwable failure) {
+                    registry.cancelled(job, failure);
+                    registry.released(job);
+                }
+            };
+            if (registry.claim(job))
+                enqueue.run();
+            else
+                registry.awaitClaim(job, enqueue);
         } else {
             Job<?> source = registry.source(job);
             if (source != null) {
