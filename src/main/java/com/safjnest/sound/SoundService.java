@@ -26,7 +26,6 @@ import java.util.function.Function;
 import com.safjnest.bot.audio.SoundFiles;
 import com.safjnest.bot.cache.managers.SoundCache;
 import com.safjnest.database.sql.QueryRecord;
-import com.safjnest.database.sql.database.BotDB;
 import com.safjnest.database.sql.database.SoundDB;
 import com.safjnest.database.sql.database.SoundDB.CommentChange;
 import com.safjnest.database.sql.database.SoundDB.Position;
@@ -59,17 +58,15 @@ public final class SoundService {
     private static final Base64.Encoder CURSOR_ENCODER = Base64.getUrlEncoder().withoutPadding();
     private static final Base64.Decoder CURSOR_DECODER = Base64.getUrlDecoder();
 
-    private static final SoundService instance = new SoundService(BotDB.get(), SoundCache.getInstance(), new DiscordApi(), Clock.systemUTC());
+    private static final SoundService instance = new SoundService(SoundDB.get(), SoundCache.getInstance(), new DiscordApi(), Clock.systemUTC());
 
-    private final BotDB database;
     private final SoundDB sounds;
     private final SoundCache cache;
     private final DiscordApi discord;
     private final Clock clock;
 
-    public SoundService(BotDB database, SoundCache cache, DiscordApi discord, Clock clock) {
-        this.database = database;
-        this.sounds = database.communitySounds();
+    public SoundService(SoundDB database, SoundCache cache, DiscordApi discord, Clock clock) {
+        this.sounds = database;
         this.cache = cache;
         this.discord = discord;
         this.clock = clock;
@@ -133,9 +130,9 @@ public final class SoundService {
     public Soundboard.PublicDetail publicSoundboard(String boardId, String viewer) {
         String id = id(boardId);
         return sounds.read(() -> {
-            QueryRecord row = database.readSoundboard(id, viewer, true);
+            QueryRecord row = sounds.readSoundboard(id, viewer, true);
             Set<String> guilds = boardGuilds(row, viewer);
-            BotDB.requireSoundboardVisibility(row, viewer, guilds);
+            SoundDB.requireSoundboardVisibility(row, viewer, guilds);
 
             Soundboard board = Soundboard.fromRow(row, viewer != null && viewer.equals(row.get("user_id")), false, viewer != null);
             return new Soundboard.PublicDetail(board, cards(cache.soundboardRows(row, viewer, guilds, true), viewer));
@@ -195,8 +192,8 @@ public final class SoundService {
 
         return sounds.read(() -> {
             if (target.soundboard()) {
-                QueryRecord row = database.readSoundboard(target.id(), null, false);
-                BotDB.requireSoundboardVisibility(row, viewer, boardGuilds(row, viewer));
+                QueryRecord row = sounds.readSoundboard(target.id(), null, false);
+                SoundDB.requireSoundboardVisibility(row, viewer, boardGuilds(row, viewer));
             } else {
                 sounds.visibleSound(target.id(), viewer);
             }
@@ -449,7 +446,7 @@ public final class SoundService {
         if (viewer == null)
             return Set.of();
 
-        return boardGuilds(database.readSoundboard(id, null, false), viewer);
+        return boardGuilds(sounds.readSoundboard(id, null, false), viewer);
     }
 
     private Set<String> boardGuilds(QueryRecord row, String viewer) {
@@ -471,12 +468,12 @@ public final class SoundService {
             rows.put(row.get("id"), row);
 
         Map<String, List<Tag>> tags = new HashMap<>();
-        for (QueryRecord row : database.readSoundTags(rows.keySet()))
+        for (QueryRecord row : sounds.readSoundTags(rows.keySet()))
             tags.computeIfAbsent(row.get("sound_id"), ignored -> new ArrayList<>())
                 .add(new Tag(row.getAsInt("tag_id"), row.get("name")));
 
         Map<String, QueryRecord> extras = new HashMap<>();
-        for (QueryRecord extra : database.readSoundEnrichment(rows.keySet(), viewer))
+        for (QueryRecord extra : sounds.readSoundEnrichment(rows.keySet(), viewer))
             extras.put(extra.get("id"), extra);
 
         Map<String, Map<String, Object>> uploaders = new HashMap<>();
@@ -673,7 +670,7 @@ public final class SoundService {
 
     private void removeUnreferencedImage(SoundFiles files, String soundId, String key) {
         try {
-            for (QueryRecord row : database.readSounds(List.of(soundId))) {
+            for (QueryRecord row : sounds.readSounds(List.of(soundId))) {
                 if (key.equals(row.get("thumbnail")))
                     return;
             }

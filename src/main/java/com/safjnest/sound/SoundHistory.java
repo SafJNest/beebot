@@ -10,7 +10,7 @@ import java.util.Map;
 import java.util.PriorityQueue;
 import java.util.Set;
 
-import com.safjnest.database.sql.database.BotDB.SoundPlay;
+import com.safjnest.database.sql.database.SoundDB.SoundPlay;
 
 final class SoundHistory {
 

@@ -9,7 +9,7 @@ import com.jagrosh.jdautilities.command.SlashCommandEvent;
 import com.safjnest.bot.Bot;
 import com.safjnest.bot.model.customemoji.CustomEmojiHandler;
 import com.safjnest.database.sql.QueryRecord;
-import com.safjnest.database.sql.database.BotDB;
+import com.safjnest.database.sql.database.SoundDB;
 import com.safjnest.utils.BotCommand;
 import com.safjnest.utils.CommandsLoader;
 import com.safjnest.utils.PermissionHandler;
@@ -84,8 +84,8 @@ public class ListUser extends SlashCommand{
         eb.setColor(Bot.getColor());
 
         List<QueryRecord> sounds = (mentionedUser.getId().equals(event.getMember().getId()))
-                           ? BotDB.getlistUserSounds(mentionedUser.getId()) 
-                           : BotDB.getlistUserSounds(mentionedUser.getId(), event.getGuild().getId());
+                           ? SoundDB.get().getlistUserSounds(mentionedUser.getId())
+                           : SoundDB.get().getlistUserSounds(mentionedUser.getId(), event.getGuild().getId());
 
         eb.setDescription("Total Sound: " + sounds.size());
 
@@ -132,8 +132,8 @@ public class ListUser extends SlashCommand{
         eb.setColor(Bot.getColor());
 
         List<QueryRecord> sounds = (mentionedUser.getId().equals(event.getMember().getId()))
-                           ? BotDB.getlistUserSounds(mentionedUser.getId()) 
-                           : BotDB.getlistUserSounds(mentionedUser.getId(), event.getGuild().getId());
+                           ? SoundDB.get().getlistUserSounds(mentionedUser.getId())
+                           : SoundDB.get().getlistUserSounds(mentionedUser.getId(), event.getGuild().getId());
 
         eb.setDescription("Total Sound: " + sounds.size());
 

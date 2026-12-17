@@ -11,7 +11,7 @@ import java.util.Set;
 import com.jagrosh.jdautilities.command.SlashCommand;
 import com.jagrosh.jdautilities.command.SlashCommandEvent;
 import com.safjnest.bot.audio.SoundFiles;
-import com.safjnest.database.sql.database.BotDB;
+import com.safjnest.database.sql.database.SoundDB;
 import com.safjnest.sound.model.Sound;
 import com.safjnest.sound.model.Tag;
 import com.safjnest.utils.BotCommand;
@@ -95,7 +95,7 @@ public class SoundUpload extends SlashCommand{
     private void upload(SlashCommandEvent event, InteractionHook hook, String name, Attachment attachment,
             String extension, boolean isPublic, List<String> tags) {
         try (InputStream input = attachment.getProxy().download().get(30, TimeUnit.SECONDS)) {
-            SoundFiles.getInstance().create(BotDB.get(), name, null, event.getGuild().getId(), event.getUser().getId(), extension,
+            SoundFiles.getInstance().create(SoundDB.get(), name, null, event.getGuild().getId(), event.getUser().getId(), extension,
                 isPublic, tags, input);
 
             hook.editOriginal("Sound uploaded succesfully").queue();

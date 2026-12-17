@@ -66,6 +66,7 @@ public final class Observability {
 
         try {
             registry = new PrometheusMeterRegistry(PrometheusConfig.DEFAULT);
+            registry.config().commonTags("bot", settings.bot());
             gcMetrics = new JvmGcMetrics();
             gcMetrics.bindTo(registry);
             new JvmMemoryMetrics().bindTo(registry);

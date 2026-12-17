@@ -22,9 +22,11 @@ import net.dv8tion.jda.api.interactions.commands.OptionType;
 import net.dv8tion.jda.api.interactions.commands.build.OptionData;
 
 import com.safjnest.bot.Bot;
+import com.safjnest.config.BotModules;
 import com.safjnest.bot.cache.managers.UserCache;
 import com.safjnest.database.sql.QueryRecord;
 import com.safjnest.database.sql.database.BotDB;
+import com.safjnest.database.sql.database.SoundDB;
 import com.safjnest.lol.model.summoner.Summoner;
 
 /**
@@ -60,27 +62,7 @@ public class MemberInfo extends SlashCommand {
 
         String permissionNames = PermissionHandler.getFilteredPermissionNames(mentionedMember).toString();
 
-        Map<String, Summoner> lolAccounts = UserCache.getUser(mentionedMember.getId()).getRiotAccounts();
-        String lolAccountsString = "";
-        if(lolAccounts == null || lolAccounts.isEmpty()) {
-            lolAccountsString = mentionedMember.getEffectiveName() + " has not connected a riot account.";
-        }
-        else {
-            for(Summoner s : lolAccounts.values()) {
-                lolAccountsString += (s.riotId() == null || s.riotId().isBlank() ? s.puuid() : s.riotId()) + " - ";
-            }
-            lolAccountsString = lolAccountsString.substring(0, lolAccountsString.length() - 3);
-        }
-
-        QueryRecord userExp = BotDB.getUserExp(mentionedMember.getId(), guild.getId());
-        int exp = 0, lvl = 0, msg = 0;
-        if(userExp != null) {
-            exp = userExp.getAsInt("experience");
-            lvl = userExp.getAsInt("level");
-            msg = userExp.getAsInt("messages");
-        }
-        String lvlString = ExperienceSystem.getExpToLvlUp(lvl, exp) + "/" + ExperienceSystem.getExpToReachLvl(lvl);
-
+        BotModules modules = Bot.getModules();
         List<String> activityNames = new ArrayList<String>();
         mentionedMember.getActivities().forEach(activity -> activityNames.add(activity.getName()));
 
@@ -127,33 +109,37 @@ public class MemberInfo extends SlashCommand {
                 : permissionNames.substring(1, permissionNames.length() - 1)) + " "
         + "```", false);
         
-        eb.addField("League Of Legends Account [" + lolAccounts.size() + "]", "```" 
-            + lolAccountsString 
-        + "```", false);
-        
-        eb.addField("Level", "```" 
-            + lvl + " (" + lvlString + ")"
-        + "```", true);
+        if (modules.lol()) {
+            Map<String, Summoner> accounts = UserCache.getUser(mentionedMember.getId()).getRiotAccounts();
+            List<String> riotIds = new ArrayList<>();
+            for (Summoner account : accounts.values())
+                riotIds.add(account.riotId() == null || account.riotId().isBlank() ? account.puuid() : account.riotId());
 
-        eb.addField("Experience gained", "```"
-            + exp + " exp"
-        + "```", true);
-        
-        eb.addField("Total messages sent","```" 
-            + msg 
-        +"```", true);
-        
-        eb.addField("Total Sounds Uploaded", "```" 
-            + BotDB.getSoundsUploadedByUserCount(mentionedMember.getId())
-        + "```", true);
+            String summary = riotIds.isEmpty()
+                ? mentionedMember.getEffectiveName() + " has not connected a riot account."
+                : String.join(" - ", riotIds);
+            eb.addField("League Of Legends Account [" + accounts.size() + "]", "```" + summary + "```", false);
+        }
 
-        eb.addField("Sounds Uploaded in this server", "```" 
-            + BotDB.getSoundsUploadedByUserCount(mentionedMember.getId(), guild.getId())
-        + "```", true);
-        
-        eb.addField("Total Sound played (global)", "```"
-            + BotDB.getTotalPlays(mentionedMember.getId())
-        + "```", true);
+        if (modules.alerts()) {
+            QueryRecord userExp = BotDB.getUserExp(mentionedMember.getId(), guild.getId());
+            int exp = userExp == null ? 0 : userExp.getAsInt("experience");
+            int lvl = userExp == null ? 0 : userExp.getAsInt("level");
+            int msg = userExp == null ? 0 : userExp.getAsInt("messages");
+            String lvlString = ExperienceSystem.getExpToLvlUp(lvl, exp) + "/" + ExperienceSystem.getExpToReachLvl(lvl);
+            eb.addField("Level", "```" + lvl + " (" + lvlString + ")```", true);
+            eb.addField("Experience gained", "```" + exp + " exp```", true);
+            eb.addField("Total messages sent", "```" + msg + "```", true);
+        }
+
+        if (modules.sounds()) {
+            SoundDB sounds = SoundDB.get();
+            eb.addField("Total Sounds Uploaded", "```" + sounds.getSoundsUploadedByUserCount(mentionedMember.getId())
+                + "```", true);
+            eb.addField("Sounds Uploaded in this server",
+                "```" + sounds.getSoundsUploadedByUserCount(mentionedMember.getId(), guild.getId()) + "```", true);
+            eb.addField("Total Sound played (global)", "```" + sounds.getTotalPlays(mentionedMember.getId()) + "```", true);
+        }
 
         eb.addField("Member joined", 
             "<t:" + mentionedMember.getTimeJoined().toEpochSecond() + ":f>" + " | <t:" + mentionedMember.getTimeJoined().toEpochSecond() + ":R>",

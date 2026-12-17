@@ -66,6 +66,7 @@ import com.safjnest.bot.commands.queue.*;
 import com.safjnest.bot.commands.settings.*;
 import com.safjnest.bot.cache.managers.GuildCache;
 import com.safjnest.bot.events.*;
+import com.safjnest.config.BotModules;
 import com.safjnest.config.BotSettings;
 import com.safjnest.bot.model.customemoji.CustomEmojiHandler;
 import com.safjnest.bot.model.guild.GuildData;
@@ -99,6 +100,7 @@ public class Bot {
     private static volatile JDA jda;
     private static String botID;
     private static BotSettings settings;
+    private static BotModules modules;
 
     private static CommandClient client;
 
@@ -115,10 +117,11 @@ public class Bot {
         //https://patorjk.com/software/taag/#p=display&c=c%2B%2B&f=Delta%20Corps%20Priest%201
 
         settings = Settings.get().bot();
+        modules = Settings.get().modules();
 
         BotLogger.warning(settings.getInfo());
 
-        jda = JDABuilder
+        JDABuilder discord = JDABuilder
             .createLight(settings.getDiscordToken(), GatewayIntent.MESSAGE_CONTENT, GatewayIntent.GUILD_MESSAGES,
                 GatewayIntent.DIRECT_MESSAGES, GatewayIntent.GUILD_VOICE_STATES, GatewayIntent.GUILD_MEMBERS,
                 GatewayIntent.GUILD_EXPRESSIONS, GatewayIntent.GUILD_PRESENCES, GatewayIntent.GUILD_MODERATION)
@@ -126,10 +129,10 @@ public class Bot {
             .setChunkingFilter(ChunkingFilter.ALL)
             .enableCache(CacheFlag.VOICE_STATE, CacheFlag.EMOJI, CacheFlag.STICKER, CacheFlag.ACTIVITY)
             .setEventPool(JDA_EVENT_EXECUTOR)
-            .setCallbackPool(JDA_CALLBACK_EXECUTOR)
-            .setAudioModuleConfig(new AudioModuleConfig()
-                .withDaveSessionFactory(new JDaveSessionFactory()))
-            .build();
+            .setCallbackPool(JDA_CALLBACK_EXECUTOR);
+        if (modules.audio())
+            discord.setAudioModuleConfig(new AudioModuleConfig().withDaveSessionFactory(new JDaveSessionFactory()));
+        jda = discord.build();
 
         if (Observability.enabled()) {
             MeterRegistry registry = Observability.registry();
@@ -163,8 +166,10 @@ public class Bot {
             @Override
             public void onReady(ReadyEvent event) {
                 CustomEmojiHandler.loadEmoji();
-                AutomatedActionTimer.init();
-                TrackerScheduler.start();
+                if (modules.moderation())
+                    AutomatedActionTimer.init();
+                if (modules.tracker())
+                    TrackerScheduler.start();
                 BotLogger.info("Bot ready");
             }
         });
@@ -185,60 +190,11 @@ public class Bot {
             });
         }
 
-        ArrayList<Command> commandsList = new ArrayList<Command>();
-        Collections.addAll(commandsList, new PrintCache(), new Ping(), new Ram(), new Help(), new Prefix(), new Shutdown(), new Restart(),
-            new Query());
+        ArrayList<Command> commandsList = prefixCommands();
+        ArrayList<SlashCommand> slashCommandsList = slashCommands();
+        builder.addCommands(commandsList.toArray(new Command[0]));
+        builder.addSlashCommands(slashCommandsList.toArray(new SlashCommand[0]));
 
-        Collections.addAll(commandsList, new Summoner(), new Augment(), new Livegame(), 
-            new Opgg(), new UltimateBravery());
-
-        Collections.addAll(commandsList, new ChannelInfo(), new Clear(), new ServerInfo(), new MemberInfo(), new EmojiInfo(), 
-            new InviteBot(), new Ban(), new Unban(), new Kick(), new Mute(), new UnMute(), new Image(), 
-            new Permissions(), new Nickname(), new RandomMove(), new Calculator(), new Dice(), new VandalizeServer(), new Jelly(), new Alias());
-
-        
-        Collections.addAll(commandsList, new Connect(), new Disconnect(), new List(), new ListUser(), 
-            new PlayYoutube(), new PlaySound(), new TTS(), new Stop(), new Pause(), new Resume(), new Player(), new Queue(), 
-            new Skip(), new Previous(), new PlayYoutubeForce(), new JumpTo(), new QRCode(), new Chat(), new Omegle(), new Soundboard(), new Warn()
-        );
-        
-        Collections.addAll(commandsList, new Leaderboard(), new Test(), new ChampionStats(), new TrackerStatus(), new ListGuild());
-        
-    
-        builder.addCommands(commandsList.toArray(new Command[commandsList.size()]));
-
-        ArrayList<SlashCommand> slashCommandsList = new ArrayList<SlashCommand>();
-        Collections.addAll(slashCommandsList, new Ping(), new Bug(), new Help(), new Prefix());
-
-
-        Collections.addAll(slashCommandsList, new Summoner(), new Augment(), 
-            new Livegame(),
-            new Champion(), new Opgg(),
-            new Region(), new UltimateBravery(), new Item()
-        );
-    
-
-        Collections.addAll(slashCommandsList, new ChannelInfo(), new Clear(), new Msg(), 
-            new ServerInfo(), new MemberInfo(), new EmojiInfo(), new InviteBot(), new Ban(), 
-            new Unban(), new Kick(), new Move(),new Mute(), new UnMute(), new Image(), 
-            new Permissions(), new Nickname(), new Welcome(), new Leave(), new Boost(), 
-            new Blacklist(), new Twitch(), new Omegle(),new Prime(settings.getMaxPrime()), new Calculator(), new Dice(), 
-            new Weather(), new APOD(), new SpecialChar(), new Spotify(),new QRCode(), new Champions()
-        );
-
-        
-        Collections.addAll(slashCommandsList, new Disconnect(), 
-            new List(), new Play(), new Playlist(), new TTS(), new Stop(), new Sound(),
-            new Voice(), new Soundboard(), new Greet(), new Pause(), new Resume(),
-            new Player(), new Queue(), new Skip(), new Previous(), new JumpTo(), new Search(), new AutomatedAction(), new Warn()
-        );
-
-        Collections.addAll(slashCommandsList, new Reward(), new Leaderboard(), new LevelUp());
-        
-
-
-        builder.addSlashCommands(slashCommandsList.toArray(new SlashCommand[slashCommandsList.size()]));
-        
         client = builder.build();
         
         CommandEventHandler commands = new CommandEventHandler((EventListener) client, commandsList, slashCommandsList,
@@ -247,18 +203,81 @@ public class Bot {
 
         jda.addEventListener(commands);
         jda.addEventListener(new EventHandler());
-        jda.addEventListener(new EventHandlerBeebot());
+        if (modules.moderation())
+            jda.addEventListener(new EventHandlerBeebot());
         jda.addEventListener(new EventButtonHandler());
-        jda.addEventListener(new EventAutoCompleteInteractionHandler());
+        jda.addEventListener(new EventAutoCompleteInteractionHandler(slashCommandsList));
         jda.addEventListener(new EventModalInteractionHandler());
         jda.addEventListener(new EventComponentsHandler());
-        jda.addEventListener(new LeagueEventHandler());
-
-        BraveryReviewHandler bravery = new BraveryReviewHandler();
-        jda.addEventListener(bravery);
-        BraveryTrollService.notifier(bravery);
+        if (modules.lol()) {
+            jda.addEventListener(new LeagueEventHandler());
+            BraveryReviewHandler bravery = new BraveryReviewHandler();
+            jda.addEventListener(bravery);
+            BraveryTrollService.notifier(bravery);
+        }
     }
 
+    private static ArrayList<Command> prefixCommands() {
+        ArrayList<Command> commands = new ArrayList<>();
+        Collections.addAll(commands, new Ping(), new Help(), new Prefix());
+
+        if (modules.owner())
+            Collections.addAll(commands, new PrintCache(), new Ram(), new Shutdown(), new Restart(), new Query(),
+                new Test(), new ListGuild());
+        if (modules.lol()) {
+            Collections.addAll(commands, new Summoner(), new Augment(), new Livegame(), new Opgg(),
+                new UltimateBravery());
+            if (modules.owner() && modules.leagueJobs())
+                Collections.addAll(commands, new ChampionStats(), new TrackerStatus());
+        }
+        if (modules.alerts())
+            commands.add(new Leaderboard());
+        if (modules.moderation())
+            Collections.addAll(commands, new Clear(), new Ban(), new Unban(), new Kick(), new Mute(), new UnMute(),
+                new Nickname(), new RandomMove(), new VandalizeServer(), new Warn());
+        if (modules.utility())
+            Collections.addAll(commands, new ChannelInfo(), new ServerInfo(), new MemberInfo(), new EmojiInfo(),
+                new InviteBot(), new Image(), new Permissions(), new Calculator(), new Dice(), new Jelly(), new Alias(),
+                new QRCode(), new Chat(), new Omegle());
+        if (modules.audio())
+            Collections.addAll(commands, new Connect(), new Disconnect(), new Stop(), new Pause(), new Resume(),
+                new Player(), new Queue(), new Skip(), new Previous(), new JumpTo());
+        if (modules.music())
+            Collections.addAll(commands, new PlayYoutube(), new PlayYoutubeForce(), new TTS());
+        if (modules.sounds())
+            Collections.addAll(commands, new List(), new ListUser(), new PlaySound(), new Soundboard());
+
+        return commands;
+    }
+
+    private static ArrayList<SlashCommand> slashCommands() {
+        ArrayList<SlashCommand> commands = new ArrayList<>();
+        Collections.addAll(commands, new Ping(), new Help(), new Prefix());
+
+        if (modules.lol())
+            Collections.addAll(commands, new Summoner(), new Augment(), new Livegame(), new Champion(), new Opgg(),
+                new Region(), new UltimateBravery(), new Item(), new Champions());
+        if (modules.moderation())
+            Collections.addAll(commands, new Clear(), new Ban(), new Unban(), new Kick(), new Move(), new Mute(),
+                new UnMute(), new Nickname(), new Blacklist(), new AutomatedAction(), new Warn());
+        if (modules.alerts())
+            Collections.addAll(commands, new Welcome(), new Leave(), new Boost(), new Twitch(), new Reward(), new LevelUp(),
+                new Leaderboard());
+        if (modules.utility())
+            Collections.addAll(commands, new Bug(), new ChannelInfo(), new Msg(), new ServerInfo(), new MemberInfo(),
+                new EmojiInfo(), new InviteBot(), new Image(), new Permissions(), new Omegle(), new Calculator(),
+                new Dice(), new Weather(), new APOD(), new SpecialChar(), new QRCode(), new Prime(settings.getMaxPrime()));
+        if (modules.audio())
+            Collections.addAll(commands, new Disconnect(), new Play(modules.music(), modules.sounds()),
+                new Search(modules.music(), modules.sounds()), new Stop(), new Pause(), new Resume(), new Player(),
+                new Queue(), new Skip(), new Previous(), new JumpTo());
+        if (modules.music())
+            Collections.addAll(commands, new Playlist(), new TTS(), new Voice(), new Spotify());
+        if (modules.sounds())
+            Collections.addAll(commands, new List(), new Sound(), new Soundboard(), new Greet());
+
+        return commands;
+    }
 
     public void distruzione_demoniaca() {
         jda.shutdown();
@@ -269,7 +288,8 @@ public class Bot {
         }
         JDA_EVENT_EXECUTOR.close();
         JDA_CALLBACK_EXECUTOR.close();
-        PlayerManager.resetGuildPlayback();
+        if (modules.audio())
+            PlayerManager.resetGuildPlayback();
     }
 
     public static JDA getJDA() {
@@ -283,6 +303,10 @@ public class Bot {
 
     public static BotSettings getSettings() {
         return settings;
+    }
+
+    public static BotModules getModules() {
+        return modules;
     }
 
     public static String getPrefix() {

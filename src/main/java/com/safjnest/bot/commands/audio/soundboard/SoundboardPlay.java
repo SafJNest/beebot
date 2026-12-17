@@ -1,12 +1,12 @@
 package com.safjnest.bot.commands.audio.soundboard;
 
 
+import com.safjnest.database.sql.database.SoundDB;
 import java.util.Arrays;
 
 import com.jagrosh.jdautilities.command.SlashCommand;
 import com.jagrosh.jdautilities.command.SlashCommandEvent;
 import com.safjnest.bot.audio.SoundEmbed;
-import com.safjnest.database.sql.database.BotDB;
 import com.safjnest.utils.BotCommand;
 import com.safjnest.utils.CommandsLoader;
 
@@ -41,7 +41,7 @@ public class SoundboardPlay extends SlashCommand{
 	@Override
 	protected void execute(SlashCommandEvent event) {
         String soundboardID = event.getOption("name").getAsString();
-        if(!BotDB.soundboardExists(soundboardID, event.getGuild().getId(), event.getUser().getId())) {
+        if(!SoundDB.get().soundboardExists(soundboardID, event.getGuild().getId(), event.getUser().getId())) {
             event.deferReply(true).addContent("Soundboard does not exist or you dont have permission to play the selected one.").queue();
             return;
         }

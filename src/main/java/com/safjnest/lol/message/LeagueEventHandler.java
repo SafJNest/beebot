@@ -70,6 +70,9 @@ public class LeagueEventHandler extends EventButtonHandler {
 
     @Override
     public void onModalInteraction(ModalInteractionEvent event) {
+        if (!event.getModalId().startsWith("champion-") || event.getMessage() == null)
+            return;
+
         List<Button> buttons = EventUtils.getButtons(event.getMessage().getComponents());
         LeagueContext context = getContext(buttons, event.getUser().getId());
 

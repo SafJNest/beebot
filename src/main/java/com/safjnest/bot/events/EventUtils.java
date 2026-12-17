@@ -7,6 +7,9 @@ import java.util.stream.Stream;
 
 import org.jetbrains.annotations.Unmodifiable;
 
+import com.safjnest.bot.Bot;
+import com.safjnest.config.BotModules;
+
 import net.dv8tion.jda.api.components.MessageTopLevelComponentUnion;
 import net.dv8tion.jda.api.components.buttons.Button;
 import net.dv8tion.jda.api.components.selections.EntitySelectMenu;
@@ -79,5 +82,20 @@ public class EventUtils {
       return it.getCustomId().startsWith(prefix);
     }).findFirst().orElse((Button)null);
    }
+
+    public static boolean isEnabled(String prefix) {
+        BotModules modules = Bot.getModules();
+
+        return switch (prefix) {
+            case "sound", "tag", "greet", "list", "listuser", "soundplay", "soundboard" -> modules.sounds();
+            case "playlist", "spotify" -> modules.music();
+            case "queue", "player" -> modules.audio();
+            case "ban", "kick", "ignore", "unban", "blacklist" -> modules.moderation();
+            case "twitch", "alert", "reward" -> modules.alerts();
+            case "chat" -> modules.utility();
+            case "help" -> true;
+            default -> false;
+        };
+    }
 
 }

@@ -14,7 +14,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.safjnest.bot.cache.managers.SoundCache;
 import com.safjnest.bot.cache.managers.UserCache;
 import com.safjnest.database.sql.QueryRecord;
-import com.safjnest.database.sql.database.BotDB;
+import com.safjnest.database.sql.database.SoundDB;
 import com.safjnest.exception.Exception;
 import com.safjnest.exception.Exception.Type;
 import com.safjnest.discord.auth.DiscordApi.AuthUser;
@@ -54,7 +54,7 @@ public class MeController {
     private final DiscordAuthService auth;
     private final SoundCache sounds;
     private final UserCache users;
-    private final BotDB database;
+    private final SoundDB database;
 
     public record Me(AuthUser user, List<Server> servers, Map<String, Sound> greets,
             List<LinkedSummoner> riotAccounts) {}
@@ -64,10 +64,10 @@ public class MeController {
 
     @Autowired
     public MeController(DiscordAuthService auth) {
-        this(auth, SoundCache.getInstance(), UserCache.getInstance(), BotDB.get());
+        this(auth, SoundCache.getInstance(), UserCache.getInstance(), SoundDB.get());
     }
 
-    public MeController(DiscordAuthService auth, SoundCache sounds, UserCache users, BotDB database) {
+    public MeController(DiscordAuthService auth, SoundCache sounds, UserCache users, SoundDB database) {
         this.auth = auth;
         this.sounds = sounds;
         this.users = users;
@@ -209,7 +209,7 @@ public class MeController {
                         throw preloadError;
 
                     QueryRecord candidate = candidates.get(id);
-                    if (candidate == null || !BotDB.isSoundVisible(candidate, context.userId(), context.guilds().keySet()))
+                    if (candidate == null || !SoundDB.isSoundVisible(candidate, context.userId(), context.guilds().keySet()))
                         throw new Exception(Type.NOT_FOUND, "sound_not_found", "Sound not found");
                 }
 

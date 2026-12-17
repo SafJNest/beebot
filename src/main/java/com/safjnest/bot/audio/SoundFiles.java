@@ -27,7 +27,7 @@ import org.slf4j.LoggerFactory;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.safjnest.config.R2Settings;
 import com.safjnest.database.R2;
-import com.safjnest.database.sql.database.BotDB;
+import com.safjnest.database.sql.database.SoundDB;
 import com.safjnest.exception.Exception;
 import com.safjnest.exception.Exception.Type;
 import com.safjnest.sound.model.Sound;
@@ -172,7 +172,7 @@ public final class SoundFiles {
         return extension;
     }
 
-    public String create(BotDB database, String name, String description, String guildId, String userId, String extension,
+    public String create(SoundDB database, String name, String description, String guildId, String userId, String extension,
             boolean isPublic, List<String> tags, InputStream input) {
         Path staged = null;
 

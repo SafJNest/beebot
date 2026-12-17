@@ -6,6 +6,8 @@ import java.util.concurrent.TimeUnit;
 import com.safjnest.bot.Bot;
 import com.safjnest.bot.Chronos;
 import com.safjnest.bot.audio.SoundFiles;
+import com.safjnest.config.BotModules;
+import com.safjnest.config.R2Settings;
 import com.safjnest.config.Settings;
 import com.safjnest.database.R2;
 import com.safjnest.database.nosql.MongoDB;
@@ -49,27 +51,37 @@ public final class App {
     }
 
     private static void start(Settings settings) {
-        var r2 = settings.services().getR2();
+        BotModules modules = settings.modules();
+        if (modules.sounds() || modules.api()) {
+            R2Settings r2 = settings.services().getR2();
+            R2.configure(r2);
+            SoundFiles.configure(r2);
+        }
 
-        R2.configure(r2);
-        SoundFiles.configure(r2);
+        if (modules.lol()) {
+            StaticDataService.warmUp();
+            staticDataRefresh = Chronos.scheduleWithFixedDelay(StaticDataService::refresh, 1, 1, TimeUnit.HOURS);
+            QueueHandler.start();
+            if (modules.leagueJobs()) {
+                if (!settings.runtime().testing())
+                    LeagueMetricsStore.refresh();
+                leagueMetricsRefresh = Chronos.scheduleAtFixedRate(LeagueMetricsStore::refresh, 10, 10, TimeUnit.SECONDS);
+                ComputeScheduler.startChampionRefresh(settings.runtime());
+                LeaderboardService.warmupIndexAsync();
+            }
+        }
 
-        StaticDataService.warmUp();
-        staticDataRefresh = Chronos.scheduleWithFixedDelay(StaticDataService::refresh, 1, 1, TimeUnit.HOURS);
-        springServer = startSpring(settings.api());
-
-        TwitchClient.init();
-        if (!settings.runtime().testing())
-            LeagueMetricsStore.refresh();
-        leagueMetricsRefresh = Chronos.scheduleAtFixedRate(LeagueMetricsStore::refresh, 10, 10, TimeUnit.SECONDS);
-        QueueHandler.start();
-        ComputeScheduler.startChampionRefresh(settings.runtime());
-        LeaderboardService.warmupIndexAsync();
+        if (modules.api())
+            springServer = startSpring(settings.api());
+        if (modules.alerts())
+            TwitchClient.init();
 
         bot = new Bot();
         bot.il_risveglio_della_bestia();
-        lolEvents = new RedisEventHandler();
-        lolEvents.start();
+        if (modules.leagueJobs()) {
+            lolEvents = new RedisEventHandler();
+            lolEvents.start();
+        }
     }
 
     private static SpringServer startSpring(Settings.Api api) {
@@ -114,14 +126,18 @@ public final class App {
             lolEvents.close();
         if (bot != null) bot.distruzione_demoniaca();
 
-        MatchService.shutdownHistoryImports();
-        QueueHandler.shutdown();
-        SyncScheduler.shutdown();
-        ComputeScheduler.shutdown();
-        RiotScheduler.shutdown();
+        BotModules modules = Settings.get().modules();
+        if (modules.lol()) {
+            MatchService.shutdownHistoryImports();
+            QueueHandler.shutdown();
+            SyncScheduler.shutdown();
+            ComputeScheduler.shutdown();
+            RiotScheduler.shutdown();
+            MongoDB.close();
+        }
 
-        R2.getInstance().close();
-        MongoDB.close();
+        if (modules.sounds() || modules.api())
+            R2.getInstance().close();
     }
 
     public static void restart() {

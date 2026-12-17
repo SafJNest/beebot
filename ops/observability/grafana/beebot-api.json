@@ -23,6 +23,32 @@
         "refresh": 1
       },
       {
+        "name": "bot",
+        "label": "Bot",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${prometheus}"
+        },
+        "query": "label_values(beebot_build_info, bot)",
+        "definition": "label_values(beebot_build_info, bot)",
+        "refresh": 2,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "options": [],
+        "sort": 1
+      },
+      {
         "name": "route",
         "label": "Route",
         "type": "query",
@@ -30,8 +56,8 @@
           "type": "prometheus",
           "uid": "${prometheus}"
         },
-        "query": "label_values(beebot_http_requests_total, route)",
-        "definition": "label_values(beebot_http_requests_total, route)",
+        "query": "label_values(beebot_http_requests_total{bot=~\"${bot:regex}\"}, route)",
+        "definition": "label_values(beebot_http_requests_total{bot=~\"${bot:regex}\"}, route)",
         "refresh": 2,
         "multi": true,
         "includeAll": true,
@@ -67,7 +93,7 @@
         },
         "enable": true,
         "iconColor": "rgba(242, 149, 54, 1)",
-        "expr": "beebot_build_info and on (job, instance) (changes(beebot_start_time_seconds[1m]) > 0)",
+        "expr": "beebot_build_info{bot=~\"${bot:regex}\"} and on (job, instance) (changes(beebot_start_time_seconds{bot=~\"${bot:regex}\"}[1m]) > 0)",
         "step": "1m",
         "titleFormat": "BeeBot started",
         "textFormat": "commit={{commit}}, version={{version}}, Java={{java_version}}"
@@ -113,7 +139,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(increase(beebot_http_requests_total{route=~\"${route:regex}\"}[$__range]))",
+          "expr": "sum(increase(beebot_http_requests_total{bot=~\"${bot:regex}\",route=~\"${route:regex}\"}[$__range]))",
           "legendFormat": "Requests",
           "datasource": {
             "type": "prometheus",
@@ -162,7 +188,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(rate(beebot_http_requests_total{route=~\"${route:regex}\"}[$__rate_interval]))",
+          "expr": "sum(rate(beebot_http_requests_total{bot=~\"${bot:regex}\",route=~\"${route:regex}\"}[$__rate_interval]))",
           "legendFormat": "Requests/s",
           "datasource": {
             "type": "prometheus",
@@ -211,7 +237,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(increase(beebot_http_request_duration_seconds_sum{route=~\"${route:regex}\"}[$__range])) / (sum(increase(beebot_http_request_duration_seconds_count{route=~\"${route:regex}\"}[$__range])) > 0)",
+          "expr": "sum(increase(beebot_http_request_duration_seconds_sum{bot=~\"${bot:regex}\",route=~\"${route:regex}\"}[$__range])) / (sum(increase(beebot_http_request_duration_seconds_count{bot=~\"${bot:regex}\",route=~\"${route:regex}\"}[$__range])) > 0)",
           "legendFormat": "Mean",
           "datasource": {
             "type": "prometheus",
@@ -280,7 +306,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "(sum(increase(beebot_http_requests_total{route=~\"${route:regex}\",status=~\"5..\"}[$__range])) or (0 * sum(increase(beebot_http_requests_total{route=~\"${route:regex}\"}[$__range])))) / (sum(increase(beebot_http_requests_total{route=~\"${route:regex}\"}[$__range])) > 0)",
+          "expr": "(sum(increase(beebot_http_requests_total{bot=~\"${bot:regex}\",route=~\"${route:regex}\",status=~\"5..\"}[$__range])) or (0 * sum(increase(beebot_http_requests_total{bot=~\"${bot:regex}\",route=~\"${route:regex}\"}[$__range])))) / (sum(increase(beebot_http_requests_total{bot=~\"${bot:regex}\",route=~\"${route:regex}\"}[$__range])) > 0)",
           "legendFormat": "5xx fraction",
           "datasource": {
             "type": "prometheus",
@@ -347,7 +373,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "60 * sum by (method) (rate(beebot_http_requests_total{route=~\"${route:regex}\"}[$__rate_interval]))",
+          "expr": "60 * sum by (method) (rate(beebot_http_requests_total{bot=~\"${bot:regex}\",route=~\"${route:regex}\"}[$__rate_interval]))",
           "legendFormat": "{{method}}",
           "datasource": {
             "type": "prometheus",
@@ -401,7 +427,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "60 * sum by (status) (rate(beebot_http_requests_total{route=~\"${route:regex}\"}[$__rate_interval]))",
+          "expr": "60 * sum by (status) (rate(beebot_http_requests_total{bot=~\"${bot:regex}\",route=~\"${route:regex}\"}[$__rate_interval]))",
           "legendFormat": "{{status}}",
           "datasource": {
             "type": "prometheus",
@@ -455,7 +481,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(beebot_http_requests_in_flight)",
+          "expr": "sum(beebot_http_requests_in_flight{bot=~\"${bot:regex}\"})",
           "legendFormat": "In flight",
           "datasource": {
             "type": "prometheus",
@@ -509,7 +535,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(beebot_http_connections)",
+          "expr": "sum(beebot_http_connections{bot=~\"${bot:regex}\"})",
           "legendFormat": "Connections",
           "datasource": {
             "type": "prometheus",
@@ -569,7 +595,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "topk(15, sum by (method,route) (increase(beebot_http_requests_total{route=~\"${route:regex}\"}[$__range])) > 0)",
+          "expr": "topk(15, sum by (method,route) (increase(beebot_http_requests_total{bot=~\"${bot:regex}\",route=~\"${route:regex}\"}[$__range])) > 0)",
           "legendFormat": "{{method}} {{route}}",
           "datasource": {
             "type": "prometheus",
@@ -616,7 +642,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "topk(15, sum by (method,route,status) (increase(beebot_http_requests_total{route=~\"${route:regex}\",status=~\"[45]..\"}[$__range])) > 0)",
+          "expr": "topk(15, sum by (method,route,status) (increase(beebot_http_requests_total{bot=~\"${bot:regex}\",route=~\"${route:regex}\",status=~\"[45]..\"}[$__range])) > 0)",
           "legendFormat": "{{status}} {{method}} {{route}}",
           "datasource": {
             "type": "prometheus",
@@ -670,7 +696,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum (rate(beebot_http_request_duration_seconds_sum{route=~\"${route:regex}\"}[$__rate_interval])) / (sum (rate(beebot_http_request_duration_seconds_count{route=~\"${route:regex}\"}[$__rate_interval])) > 0)",
+          "expr": "sum (rate(beebot_http_request_duration_seconds_sum{bot=~\"${bot:regex}\",route=~\"${route:regex}\"}[$__rate_interval])) / (sum (rate(beebot_http_request_duration_seconds_count{bot=~\"${bot:regex}\",route=~\"${route:regex}\"}[$__rate_interval])) > 0)",
           "legendFormat": "Mean",
           "datasource": {
             "type": "prometheus",
@@ -681,7 +707,7 @@
         },
         {
           "refId": "B",
-          "expr": "histogram_quantile(0.5, sum by (le) (rate(beebot_http_request_duration_seconds_bucket{route=~\"${route:regex}\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.5, sum by (le) (rate(beebot_http_request_duration_seconds_bucket{bot=~\"${bot:regex}\",route=~\"${route:regex}\"}[$__rate_interval])))",
           "legendFormat": "p50",
           "datasource": {
             "type": "prometheus",
@@ -692,7 +718,7 @@
         },
         {
           "refId": "C",
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(beebot_http_request_duration_seconds_bucket{route=~\"${route:regex}\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(beebot_http_request_duration_seconds_bucket{bot=~\"${bot:regex}\",route=~\"${route:regex}\"}[$__rate_interval])))",
           "legendFormat": "p95",
           "datasource": {
             "type": "prometheus",
@@ -703,7 +729,7 @@
         },
         {
           "refId": "D",
-          "expr": "histogram_quantile(0.99, sum by (le) (rate(beebot_http_request_duration_seconds_bucket{route=~\"${route:regex}\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(beebot_http_request_duration_seconds_bucket{bot=~\"${bot:regex}\",route=~\"${route:regex}\"}[$__rate_interval])))",
           "legendFormat": "p99",
           "datasource": {
             "type": "prometheus",
@@ -757,7 +783,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "60 * sum by (route) (rate(beebot_http_requests_total{route=~\"${route:regex}\"}[$__rate_interval])) and on(route) topk(15, sum by(route) (increase(beebot_http_requests_total{route=~\"${route:regex}\"}[$__range] @ end())) > 0)",
+          "expr": "60 * sum by (route) (rate(beebot_http_requests_total{bot=~\"${bot:regex}\",route=~\"${route:regex}\"}[$__rate_interval])) and on(route) topk(15, sum by(route) (increase(beebot_http_requests_total{bot=~\"${bot:regex}\",route=~\"${route:regex}\"}[$__range] @ end())) > 0)",
           "legendFormat": "{{route}}",
           "datasource": {
             "type": "prometheus",
@@ -811,7 +837,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "histogram_quantile(0.95, sum by (route,le) (rate(beebot_http_request_duration_seconds_bucket{route=~\"${route:regex}\"}[$__rate_interval]))) and on(route) topk(15, sum by(route) (increase(beebot_http_requests_total{route=~\"${route:regex}\"}[$__range] @ end())) > 0)",
+          "expr": "histogram_quantile(0.95, sum by (route,le) (rate(beebot_http_request_duration_seconds_bucket{bot=~\"${bot:regex}\",route=~\"${route:regex}\"}[$__rate_interval]))) and on(route) topk(15, sum by(route) (increase(beebot_http_requests_total{bot=~\"${bot:regex}\",route=~\"${route:regex}\"}[$__range] @ end())) > 0)",
           "legendFormat": "{{route}}",
           "datasource": {
             "type": "prometheus",
@@ -858,7 +884,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "topk(15, sum by(route) (increase(beebot_http_request_duration_seconds_sum{route=~\"${route:regex}\"}[$__range])) / (sum by(route) (increase(beebot_http_request_duration_seconds_count{route=~\"${route:regex}\"}[$__range])) > 0))",
+          "expr": "topk(15, sum by(route) (increase(beebot_http_request_duration_seconds_sum{bot=~\"${bot:regex}\",route=~\"${route:regex}\"}[$__range])) / (sum by(route) (increase(beebot_http_request_duration_seconds_count{bot=~\"${bot:regex}\",route=~\"${route:regex}\"}[$__range])) > 0))",
           "legendFormat": "{{route}}",
           "datasource": {
             "type": "prometheus",
@@ -912,7 +938,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "60 * sum by(outcome) (rate(beebot_http_outcomes_total{route=~\"${route:regex}\"}[$__rate_interval]))",
+          "expr": "60 * sum by(outcome) (rate(beebot_http_outcomes_total{bot=~\"${bot:regex}\",route=~\"${route:regex}\"}[$__rate_interval]))",
           "legendFormat": "{{outcome}}",
           "datasource": {
             "type": "prometheus",

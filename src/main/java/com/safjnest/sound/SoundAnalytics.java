@@ -16,8 +16,8 @@ import java.util.TreeMap;
 import com.safjnest.bot.audio.types.AudioType;
 import com.safjnest.discord.auth.DiscordApi;
 import com.safjnest.database.sql.QueryRecord;
-import com.safjnest.database.sql.database.BotDB;
-import com.safjnest.database.sql.database.BotDB.SoundPlay;
+import com.safjnest.database.sql.database.SoundDB;
+import com.safjnest.database.sql.database.SoundDB.SoundPlay;
 import com.safjnest.sound.SoundHistory.Group;
 import com.safjnest.sound.SoundHistory.UserTotals;
 
@@ -30,10 +30,10 @@ public final class SoundAnalytics {
     private static final List<Integer> REPLAY_MINIMUMS = List.of(1, 2, 6, 21, 51);
     private static final List<Integer> REPLAY_MAXIMUMS = Arrays.asList(1, 5, 20, 50, null);
 
-    private final BotDB database;
+    private final SoundDB database;
     private final DiscordApi access;
 
-    public SoundAnalytics(BotDB database, DiscordApi access) {
+    public SoundAnalytics(SoundDB database, DiscordApi access) {
         this.database = database;
         this.access = access;
     }

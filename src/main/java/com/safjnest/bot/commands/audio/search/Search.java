@@ -1,5 +1,7 @@
 package com.safjnest.bot.commands.audio.search;
 
+import java.util.ArrayList;
+
 import com.jagrosh.jdautilities.command.SlashCommand;
 import com.jagrosh.jdautilities.command.SlashCommandEvent;
 import com.safjnest.utils.BotCommand;
@@ -12,7 +14,7 @@ import com.safjnest.utils.CommandsLoader;
  */
 public class Search extends SlashCommand{
 
-    public Search(){
+    public Search(boolean music, boolean sounds) {
         this.name = this.getClass().getSimpleName().replace("Slash", "").toLowerCase();
 
         BotCommand commandData = CommandsLoader.getCommand(this.name);
@@ -25,12 +27,14 @@ public class Search extends SlashCommand{
 
 
         String father = this.getClass().getSimpleName().replace("Slash", "");
-        
-        this.children = new SlashCommand[]{
-            new SearchSound(father),
-            new SearchYoutube(father)
-        };
+        ArrayList<SlashCommand> commands = new ArrayList<>();
+        if (sounds)
+            commands.add(new SearchSound(father));
+        if (music)
+            commands.add(new SearchYoutube(father));
+        this.children = commands.toArray(new SlashCommand[0]);
 
+        commandData.getChildren().removeIf(child -> !child.isSlash());
         commandData.setThings(this);
     }
 

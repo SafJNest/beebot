@@ -17,6 +17,10 @@ public record Settings(Runtime runtime, Api api, BotSettings bot, ServiceSetting
             api = new Api(null, null, null, null, null);
     }
 
+    public BotModules modules() {
+        return bot.getModules();
+    }
+
     public static Settings get() {
         return Loaded.instance;
     }

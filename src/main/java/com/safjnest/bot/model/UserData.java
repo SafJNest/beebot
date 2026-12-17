@@ -131,6 +131,10 @@ public class UserData {
 //    ████████▀    ███    ███   ██████████   ██████████    ▄████▀   
 //                 ███    ███                                       
 
+    public String resolveGreet(String guildId) {
+        return database.resolveGreet(USER_ID, guildId);
+    }
+
     public synchronized String getGreet(String guildId) {
         String guildGreet = getGuildGreet(guildId);
 

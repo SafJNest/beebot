@@ -4,7 +4,7 @@ import java.util.Arrays;
 
 import com.jagrosh.jdautilities.command.SlashCommand;
 import com.jagrosh.jdautilities.command.SlashCommandEvent;
-import com.safjnest.database.sql.database.BotDB;
+import com.safjnest.database.sql.database.SoundDB;
 import com.safjnest.exception.Exception;
 import com.safjnest.utils.BotCommand;
 import com.safjnest.utils.CommandsLoader;
@@ -40,7 +40,7 @@ public class SoundboardDelete extends SlashCommand{
         String boardId = event.getOption("name").getAsString();
 
         try {
-            BotDB.get().removeSoundboard(boardId, Soundboard.editAccess(event, boardId));
+            SoundDB.get().removeSoundboard(boardId, Soundboard.editAccess(event, boardId));
             event.deferReply(false).addContent("Soundboard deleted correctly.").queue();
         } catch (Exception failure) {
             event.deferReply(true).addContent(failure.getMessage()).queue();

@@ -236,11 +236,22 @@ effective Discord client ID, secret, encryption key and redirect URLs into
 `api.discord`. Stop and start the service to apply the selected file.
 
 Each file sets the MariaDB host and credentials in `services.database`.
-`runtime.bot` selects both the bot profile and the exact MariaDB catalog used
-by BotDB, including in test mode. `runtime.testing` controls the application's
-test behavior. `api.port` configures the embedded Tomcat server
-and defaults to `8080`. HTTP requests and responses keep the existing JSON
-contract.
+`runtime.bot` selects the profile and the BotDB catalog. The catalog name is
+lowercase with spaces replaced by underscores, including in test mode.
+`runtime.testing` controls the application's test behavior.
+
+The `modules` map belongs to the selected bot. Only features set to `true`
+are enabled. Profiles without `modules` start with the core commands.
+The [example YAML](../beebot.example.yml)
+configures `beebot` with the API and existing modules, `beebot 117` with LoL
+and owner commands, and `beebot music` with music, sounds and greetings.
+The `tracker` and `leagueJobs` switches require `lol`. Enable `leagueJobs`
+on the profile that owns the LoL Redis bridge and shared scheduled jobs.
+`api.port` configures the embedded Tomcat server for profiles with `api: true`
+and defaults to `8080`.
+
+All bots with sound features use the [shared sound catalog](../database/sql/sounds/README.md).
+Greetings and playlists stay in the individual bot catalogs.
 
 ## League of Legends API authentication
 

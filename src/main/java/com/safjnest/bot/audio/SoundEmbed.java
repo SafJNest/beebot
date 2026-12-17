@@ -4,7 +4,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
-
 import com.jagrosh.jdautilities.command.CommandEvent;
 import com.jagrosh.jdautilities.command.SlashCommandEvent;
 import com.safjnest.bot.Bot;
@@ -12,9 +11,9 @@ import com.safjnest.bot.cache.managers.SoundCache;
 import com.safjnest.bot.cache.managers.UserCache;
 import com.safjnest.bot.model.customemoji.CustomEmojiHandler;
 import com.safjnest.database.R2;
+import com.safjnest.database.sql.database.SoundDB;
 import com.safjnest.database.sql.QueryRecord;
-import com.safjnest.database.sql.database.BotDB;
-import com.safjnest.database.sql.database.BotDB.SoundboardData;
+import com.safjnest.database.sql.database.SoundDB.SoundboardData;
 import com.safjnest.exception.Exception;
 import com.safjnest.sound.model.Sound;
 import com.safjnest.sound.model.Tag;
@@ -87,7 +86,7 @@ public class SoundEmbed {
 
     public static List<MessageTopLevelComponent> getTagButton(String sound, String tag) {
         java.util.List<MessageTopLevelComponent> buttonRows = new ArrayList<>();
-        QueryRecord tagData = BotDB.getTag(tag);
+        QueryRecord tagData = SoundDB.get().getTag(tag);
 
         String name_tag = tagData.get("name") == null ? " " : tagData.get("name");
 
@@ -210,7 +209,7 @@ public class SoundEmbed {
         Set<String> guilds = Set.of(guildId);
         QueryRecord board;
         try {
-            board = BotDB.get().visibleSoundboard(soundboardId, viewer, guilds);
+            board = SoundDB.get().visibleSoundboard(soundboardId, viewer, guilds);
         } catch (Exception failure) {
             return event.deferReply(true).setContent("Soundboard not found");
         }
@@ -238,7 +237,7 @@ public class SoundEmbed {
     }
 
     public static void showCreatedSoundboard(InteractionHook hook, String soundboardId, String guildId) {
-        QueryRecord board = BotDB.get().visibleSoundboard(soundboardId, null, Set.of(guildId));
+        QueryRecord board = SoundDB.get().visibleSoundboard(soundboardId, null, Set.of(guildId));
         Thumbnail thumbnail = soundboardThumbnail(new SoundboardData(board.get("name"), board.get("thumbnail")),
             hook.getJDA().getSelfUser().getAvatarUrl());
         List<Sound> sounds = getSoundboardSounds(board, null, Set.of(guildId));
@@ -292,7 +291,7 @@ public class SoundEmbed {
         Set<String> guilds = Set.of(guildId);
         QueryRecord data;
         try {
-            data = BotDB.get().visibleSoundboard(soundboardId, event.getAuthor().getId(), guilds);
+            data = SoundDB.get().visibleSoundboard(soundboardId, event.getAuthor().getId(), guilds);
         } catch (Exception failure) {
             event.reply("Soundboard not found");
             return;
@@ -400,10 +399,8 @@ public class SoundEmbed {
         return buttonRows;
     }
 
-    public static List<MessageTopLevelComponent> getGreetSoundButton(String userId, String type, String soundId) {
+    public static List<MessageTopLevelComponent> getGreetSoundButton(String userId, String type, Sound sound) {
         java.util.List<MessageTopLevelComponent> buttonRows = new ArrayList<>();
-
-        Sound sound = SoundCache.getSoundById(soundId);
 
         Button back = Button.primary("greet-back-" + userId, " ")
                 .withEmoji(CustomEmojiHandler.getRichEmoji("leftarrow"));

@@ -13,7 +13,7 @@ import com.safjnest.bot.audio.SoundEmbed;
 import com.safjnest.bot.audio.SoundboardThumbnails;
 import com.safjnest.bot.audio.SoundboardThumbnails.Image;
 import com.safjnest.bot.cache.managers.SoundCache;
-import com.safjnest.database.sql.database.BotDB;
+import com.safjnest.database.sql.database.SoundDB;
 import com.safjnest.sound.model.Sound;
 import com.safjnest.utils.BotCommand;
 import com.safjnest.utils.CommandsLoader;
@@ -48,7 +48,7 @@ public class SoundboardCreate extends SlashCommand{
         this.options.add(new OptionData(OptionType.STRING, "name", "Leave blank to not save the soundboard.", false));
         this.options.add(new OptionData(OptionType.ATTACHMENT, "thumbnail", "Thumbnail for the soundboard.", false));
 
-        int soundOptions = Math.min(BotDB.MAX_SOUNDBOARD_SOUNDS, CommandData.MAX_OPTIONS - this.options.size());
+        int soundOptions = Math.min(SoundDB.MAX_SOUNDBOARD_SOUNDS, CommandData.MAX_OPTIONS - this.options.size());
         for (int i = 1; i <= soundOptions; i++)
             this.options.add(new OptionData(OptionType.STRING, "sound-" + i, "Sound " + i, false).setAutoComplete(true));
         
@@ -89,7 +89,7 @@ public class SoundboardCreate extends SlashCommand{
 
         String name = nameOption.getAsString();
         String guildId = event.getGuild().getId();
-        if (BotDB.soundboardExists(name, guildId)) {
+        if (SoundDB.get().soundboardExists(name, guildId)) {
             event.deferReply(true).addContent("A soundboard with that name in this guild already exists.").queue();
             return;
         }
@@ -113,7 +113,7 @@ public class SoundboardCreate extends SlashCommand{
                 upload = id -> thumbnails.upload(id, image);
             }
 
-            String id = BotDB.get().insertSoundBoard(name, guildId, userId, upload, soundIds);
+            String id = SoundDB.get().insertSoundBoard(name, guildId, userId, upload, soundIds);
             SoundEmbed.showCreatedSoundboard(hook, id, guildId);
         } catch (IllegalArgumentException exception) {
             hook.editOriginal("Invalid thumbnail.").queue();

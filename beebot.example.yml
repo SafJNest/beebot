@@ -36,6 +36,17 @@ api:
 bot:
   beebot:
     name: Beebot
+    modules:
+      api: true
+      lol: true
+      tracker: true
+      leagueJobs: true
+      owner: true
+      music: true
+      sounds: true
+      moderation: true
+      alerts: true
+      utility: true
     discordToken: "credential:discord-bot-token"
     embedColor: "#FFC645"
     prefix: "!"
@@ -51,8 +62,47 @@ bot:
     maxPremiumPlaylistSize: 100
     info: Beebot
 
+  beebot 117:
+    name: Iodid Bot
+    modules:
+      lol: true
+      owner: true
+    discordToken: "credential:iodid-discord-bot-token"
+    embedColor: "#FFC645"
+    prefix: "!"
+    activity: "{0}help"
+    ownerId: "123456789012345678"
+    coOwnersIds: []
+    helpWord: help
+    info: Iodid Bot
+
+  beebot music:
+    name: BeeBot Music
+    modules:
+      music: true
+      sounds: true
+    discordToken: "credential:beebot-music-discord-bot-token"
+    embedColor: "#FFC645"
+    prefix: "!"
+    activity: "{0}help"
+    ownerId: "123456789012345678"
+    coOwnersIds: []
+    helpWord: help
+    maxFreePlaylists: 5
+    maxFreePlaylistSize: 25
+    maxPremiumPlaylists: 20
+    maxPremiumPlaylistSize: 100
+    info: BeeBot Music
+
   canary:
     name: Beebot Canary
+    modules:
+      owner: true
+      music: true
+      sounds: true
+      moderation: true
+      alerts: true
+      utility: true
     discordToken: "credential:discord-canary-token"
     embedColor: "#FFC645"
     prefix: "!"

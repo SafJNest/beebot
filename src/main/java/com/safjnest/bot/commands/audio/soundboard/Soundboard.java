@@ -7,8 +7,8 @@ import com.jagrosh.jdautilities.command.CommandEvent;
 import com.jagrosh.jdautilities.command.SlashCommand;
 import com.jagrosh.jdautilities.command.SlashCommandEvent;
 import com.safjnest.bot.audio.SoundEmbed;
-import com.safjnest.database.sql.database.BotDB;
-import com.safjnest.database.sql.database.BotDB.SoundboardAccess;
+import com.safjnest.database.sql.database.SoundDB;
+import com.safjnest.database.sql.database.SoundDB.SoundboardAccess;
 import com.safjnest.exception.Exception;
 import com.safjnest.utils.ValidationUtils;
 
@@ -47,7 +47,7 @@ public class Soundboard extends SlashCommand{
         if (!ValidationUtils.isDecimalId(id) || id.startsWith("0"))
             throw Exception.invalidRequest("Invalid soundboard ID");
 
-        return BotDB.get().soundboardEditAccess(id, event.getUser().getId(), event.getGuild().getId(),
+        return SoundDB.get().soundboardEditAccess(id, event.getUser().getId(), event.getGuild().getId(),
             event.getMember().hasPermission(Permission.ADMINISTRATOR));
     }
 
@@ -58,8 +58,8 @@ public class Soundboard extends SlashCommand{
 
     @Override
     public void execute(CommandEvent event) {
-        String soundboardID = BotDB.searchSoundboard(event.getArgs(), event.getGuild().getId(), event.getAuthor().getId()).get("id");
-        if(soundboardID == null || soundboardID.isEmpty() || !BotDB.soundboardExists(soundboardID, event.getGuild().getId(), event.getAuthor().getId())) {
+        String soundboardID = SoundDB.get().searchSoundboard(event.getArgs(), event.getGuild().getId(), event.getAuthor().getId()).get("id");
+        if(soundboardID == null || soundboardID.isEmpty() || !SoundDB.get().soundboardExists(soundboardID, event.getGuild().getId(), event.getAuthor().getId())) {
             event.reply("Soundboard does not exist or you dont have permission to play the selected one.");
             return;
         }

@@ -31,4 +31,5 @@ public class BotSettings {
     private Integer maxPremiumPlaylists;
     private Integer maxPremiumPlaylistSize;
     private String info;
+    private BotModules modules = BotModules.NONE;
 }

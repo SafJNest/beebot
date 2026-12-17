@@ -2,6 +2,7 @@ package com.safjnest.bot.commands.owner;
 
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -10,6 +11,8 @@ import java.util.UUID;
 import com.jagrosh.jdautilities.command.Command;
 import com.jagrosh.jdautilities.command.CommandEvent;
 import com.safjnest.App;
+import com.safjnest.config.BotModules;
+import com.safjnest.config.Settings;
 import com.safjnest.bot.cache.managers.GuildCache;
 import com.safjnest.bot.cache.managers.UserCache;
 import com.safjnest.bot.model.guild.BlacklistData;
@@ -93,18 +96,28 @@ public class Test extends Command {
     protected void execute(CommandEvent event) {
         String[] arguments = event.getArgs().trim().split("\\s+", 2);
         String operation = arguments.length == 0 ? "" : arguments[0].toLowerCase();
-        if (!canExecute(event, operation, arguments)) return;
+        if (!canExecute(event, operation, arguments))
+            return;
+
+        Settings settings = Settings.get();
+        BotModules modules = settings.modules();
+        boolean operationEnabled = switch (operation) {
+            case "list", "gc" -> true;
+            case "13", "14" -> modules.alerts() && modules.moderation();
+            case "tracking" -> modules.tracker();
+            case "generate", "revoke", "cleanup" -> modules.api();
+            case "getblacklist" -> modules.moderation();
+            case "getserver" -> modules.utility();
+            case "sound" -> modules.sounds();
+            default -> modules.leagueJobs();
+        };
+        if (!operationEnabled) {
+            event.reply("This operation is disabled on this bot.");
+            return;
+        }
 
         switch (operation) {
-            case "list" -> event.reply("gc | tracking | log | ranking | regenerate <"
-                + String.join("|", REGENERATION_OPERATIONS) + "> | 13 | 14 | getblacklist | getserver | queue"
-                + " | pushsamplegame [GameQueueType] | pushsamplegamecherry | pushsamplegamearam | pushhighelo"
-                + " | retrieveallgames <summoner> | retrieveallgamesfast <summoner> | getrank | getallrank | highstats"
-                + " | audit <" + String.join("|", AUDIT_OPERATIONS) + "> | migrate [" + String.join(" | ", MIGRATION_OPERATIONS)
-                + "] | regenerate aggregates [all|" + String.join("|", AggregateService.types())
-                + "] | regenerate champion [patch] [stats|builds|all|tiers] | regenerate profile <puuid> [section]"
-                + " | export-match-search | fix-timeline <puuid> | fix-timeline-patch <patch> [evolve] | test-matchups <puuid> <shard>"
-                + " | sound <operation> | generate apikey <name> | revoke apikey <name> | generate personalkey <name> | revoke personalkey <name> | cleanup auth");
+            case "list" -> event.reply(listOperations(modules));
             case "gc" -> {
                 System.gc();
                 event.reply("Garbage collection requested.");
@@ -161,6 +174,35 @@ public class Test extends Command {
     }
 
     // ============================================================================
+
+    private static String listOperations(BotModules modules) {
+        List<String> operations = new ArrayList<>();
+        operations.add("gc");
+        if (modules.tracker())
+            operations.add("tracking");
+        if (modules.leagueJobs())
+            operations.add("log | ranking | regenerate <" + String.join("|", REGENERATION_OPERATIONS) + ">");
+        if (modules.alerts() && modules.moderation())
+            operations.add("13 | 14");
+        if (modules.moderation())
+            operations.add("getblacklist");
+        if (modules.utility())
+            operations.add("getserver");
+        if (modules.leagueJobs())
+            operations.add("queue | pushsamplegame [GameQueueType] | pushsamplegamecherry | pushsamplegamearam | pushhighelo"
+                + " | retrieveallgames <summoner> | retrieveallgamesfast <summoner> | getrank | getallrank | highstats"
+                + " | audit <" + String.join("|", AUDIT_OPERATIONS) + "> | migrate [" + String.join(" | ", MIGRATION_OPERATIONS)
+                + "] | regenerate aggregates [all|" + String.join("|", AggregateService.types())
+                + "] | regenerate champion [patch] [stats|builds|all|tiers] | regenerate profile <puuid> [section]"
+                + " | export-match-search | fix-timeline <puuid> | fix-timeline-patch <patch> [evolve] | test-matchups <puuid> <shard>");
+        if (modules.sounds())
+            operations.add("sound <operation>");
+        if (modules.api())
+            operations.add("generate apikey <name> | revoke apikey <name> | generate personalkey <name>"
+                + " | revoke personalkey <name> | cleanup auth");
+
+        return String.join(" | ", operations);
+    }
 
     static boolean canExecute(CommandEvent event, String operation, String[] arguments) {
         if (("generate".equals(operation) || "revoke".equals(operation)) && arguments.length > 1) {

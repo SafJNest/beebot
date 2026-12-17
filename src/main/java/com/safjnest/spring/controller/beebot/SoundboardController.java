@@ -17,8 +17,8 @@ import com.safjnest.bot.cache.managers.SoundCache;
 import com.safjnest.bot.cache.managers.SoundCache.Context;
 import com.safjnest.database.R2;
 import com.safjnest.database.sql.QueryRecord;
-import com.safjnest.database.sql.database.BotDB;
-import com.safjnest.database.sql.database.BotDB.SoundboardAccess;
+import com.safjnest.database.sql.database.SoundDB;
+import com.safjnest.database.sql.database.SoundDB.SoundboardAccess;
 import com.safjnest.discord.auth.DiscordAuthService.AuthContext;
 import com.safjnest.exception.Exception;
 import com.safjnest.exception.Exception.Type;
@@ -59,15 +59,15 @@ public class SoundboardController {
     private static final String MANAGE = "/soundboards/{id}";
 
     private final SoundCache sounds;
-    private final BotDB database;
+    private final SoundDB database;
     private final SoundService community;
 
     @Autowired
     public SoundboardController() {
-        this(SoundCache.getInstance(), BotDB.get(), SoundService.getInstance());
+        this(SoundCache.getInstance(), SoundDB.get(), SoundService.getInstance());
     }
 
-    public SoundboardController(SoundCache sounds, BotDB database, SoundService community) {
+    public SoundboardController(SoundCache sounds, SoundDB database, SoundService community) {
         this.sounds = sounds;
         this.database = database;
         this.community = community;
@@ -107,7 +107,7 @@ public class SoundboardController {
     @GetMapping(GUILD + "/{id}")
     public Detail get(@RequestAttribute(AuthFilter.AUTH_CONTEXT) AuthContext auth,
             @PathVariable("guildId") String guildId, @PathVariable("id") String id) {
-        return database.withSoundReadSession(() -> detail(context(auth, guildId), database.readSoundboard(guildId, id(id))));
+        return database.read(() -> detail(context(auth, guildId), database.readSoundboard(guildId, id(id))));
     }
 
     @GetMapping("/public/soundboards/{id}")
@@ -132,7 +132,7 @@ public class SoundboardController {
         URI location = URI.create(guildId == null ? "/api/beebot/soundboards/" + boardId
             : "/api/beebot/guilds/" + guildId + "/soundboards/" + boardId);
 
-        Detail result = database.withSoundReadSession(() -> detail(context, database.readSoundboard(guildId, boardId)));
+        Detail result = database.read(() -> detail(context, database.readSoundboard(guildId, boardId)));
 
         return ResponseEntity.created(location).body(result);
     }
@@ -222,13 +222,13 @@ public class SoundboardController {
         if (row.getAsBoolean("public"))
             sounds.requireGuild(context, guildId);
         else
-            BotDB.requireSoundboardVisibility(row, actor, context.guilds().keySet());
+            SoundDB.requireSoundboardVisibility(row, actor, context.guilds().keySet());
 
         return access(context, guildId);
     }
 
     private Detail managedDetail(AuthContext auth, String id, String guildId) {
-        return database.withSoundReadSession(() -> {
+        return database.read(() -> {
             SoundboardAccess access = editAccess(auth, guildId, id);
             QueryRecord row = database.readSoundboard(access.guildId(), id);
             if (!access.administrator() && !access.userId().equals(row.get("user_id")))
@@ -277,8 +277,8 @@ public class SoundboardController {
         List<String> ids = null;
         if (create || body.has("soundIds")) {
             JsonNode list = body.path("soundIds");
-            if (!list.isArray() || list.size() > BotDB.MAX_SOUNDBOARD_SOUNDS)
-                throw Exception.invalidRequest("Expected soundIds with up to " + BotDB.MAX_SOUNDBOARD_SOUNDS + " sounds");
+            if (!list.isArray() || list.size() > SoundDB.MAX_SOUNDBOARD_SOUNDS)
+                throw Exception.invalidRequest("Expected soundIds with up to " + SoundDB.MAX_SOUNDBOARD_SOUNDS + " sounds");
 
             Set<String> unique = new LinkedHashSet<>();
             for (JsonNode value : list) {

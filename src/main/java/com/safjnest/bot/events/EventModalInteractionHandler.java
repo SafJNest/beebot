@@ -1,11 +1,7 @@
 package com.safjnest.bot.events;
 
 import net.dv8tion.jda.api.hooks.ListenerAdapter;
-import no.stelar7.api.r4j.basic.constants.api.regions.LeagueShard;
-import no.stelar7.api.r4j.pojo.lol.staticdata.champion.StaticChampion;
-import com.safjnest.lol.model.summoner.Summoner;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
@@ -22,22 +18,16 @@ import com.safjnest.bot.model.guild.alert.TwitchData;
 import com.safjnest.bot.cache.managers.GuildCache;
 import com.safjnest.bot.cache.managers.SoundCache;
 import com.safjnest.bot.cache.managers.UserCache;
-import com.safjnest.lol.message.LeagueMessage;
-import com.safjnest.lol.message.LeagueMessageParameter;
 import com.safjnest.sound.model.Sound;
 import com.safjnest.sound.model.Tag;
 import com.safjnest.utils.AlertMessage;
-import com.safjnest.utils.SafJNest;
 import com.safjnest.utils.twitch.TwitchClient;
 
-import net.dv8tion.jda.api.components.buttons.Button;
 import net.dv8tion.jda.api.components.selections.EntitySelectMenu;
 import net.dv8tion.jda.api.entities.Guild;
 import net.dv8tion.jda.api.entities.Role;
 import net.dv8tion.jda.api.events.interaction.ModalInteractionEvent;
 
-import com.safjnest.lol.service.SummonerService;
-import com.safjnest.lol.utils.ChampionUtils;
 
 public class EventModalInteractionHandler extends ListenerAdapter {
 
@@ -45,6 +35,9 @@ public class EventModalInteractionHandler extends ListenerAdapter {
     public void onModalInteraction(ModalInteractionEvent event) {
         String id = event.getModalId().split("-", 2)[0];
         
+        if (!EventUtils.isEnabled(id))
+            return;
+
         switch (id) {
             case "sound" -> sound(event);
             case "tag" -> tag(event);
@@ -52,7 +45,6 @@ public class EventModalInteractionHandler extends ListenerAdapter {
             case "greet" -> greet(event);
             case "alert" -> alert(event);
             case "reward" -> reward(event);
-            case "champion" -> champion(event);
             case "blacklist" -> blacklist(event);
         }
     }
@@ -255,46 +247,6 @@ public class EventModalInteractionHandler extends ListenerAdapter {
     }
 
 
-
-    private void champion(ModalInteractionEvent event) {
-        String champoString = event.getValue("champion-change").getAsString();
-
-        ArrayList<String> championsName = new ArrayList<>();
-        for (String champion : ChampionUtils.getChampionsNames()) {
-            championsName.add(champion);
-        }
-        champoString = SafJNest.findSimilarWord(champoString, championsName);
-        StaticChampion newChampion = ChampionUtils.getChampion(champoString);
-
-
-        if (newChampion == null) {
-            event.deferReply().setEphemeral(true).addContent("Cannot find the champion you are looking for").queue();
-            return;
-        }
-
-        String puuid = "";
-        String region = "";
-
-
-        for (Button b : EventUtils.getButtons(event.getMessage().getComponents())) {
-            if (b.getCustomId().startsWith(LeagueMessage.BUTTON_ID_PREFIX + "-center-")) {
-                puuid = b.getCustomId().split("-", 3)[2].substring(0, b.getCustomId().split("-", 3)[2].indexOf("#"));
-                region = b.getCustomId().split("-", 3)[2].substring(b.getCustomId().split("-", 3)[2].indexOf("#") + 1);
-            }
-        }
-
-        LeagueMessageParameter parameter = new LeagueMessageParameter(EventUtils.getButtons(event.getMessage().getComponents()));
-        parameter.setChampion(newChampion);
-        parameter.setShowChampion(true);
-        
-        
-        event.deferEdit().queue();
-        String user_id = SummonerService.getUserId(puuid, LeagueShard.valueOf(region));
-        if (EventUtils.getButtonById(event.getMessage().getComponents(), LeagueMessage.BUTTON_ID_PREFIX + "-left") == null) user_id = "";
-        Summoner s = SummonerService.get(puuid, LeagueShard.valueOf(region));
-
-        LeagueMessage.send(event.getHook(), user_id, s, s.puuid(), parameter);
-    }
 
     private void blacklist(ModalInteractionEvent event) {
         try {

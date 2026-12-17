@@ -17,7 +17,7 @@ import com.safjnest.bot.audio.SoundFiles;
 import com.safjnest.bot.audio.types.AudioType;
 import com.safjnest.bot.cache.managers.SoundCache;
 import com.safjnest.database.sql.QueryRecord;
-import com.safjnest.database.sql.database.BotDB;
+import com.safjnest.database.sql.database.SoundDB;
 import com.safjnest.exception.Exception;
 import com.safjnest.exception.Exception.Type;
 
@@ -50,7 +50,7 @@ public class Sound {
     @JsonProperty("dislikes")
     private volatile int dislikes;
 
-    private final BotDB database;
+    private final SoundDB database;
     private final Runnable catalogChanged;
 
     private Sound original;
@@ -125,7 +125,7 @@ public class Sound {
     }
 
     public Sound() {
-        this.database = BotDB.get();
+        this.database = SoundDB.get();
         this.catalogChanged = () -> SoundCache.catalogChanged(null);
 
         this.ID = null;
@@ -139,10 +139,10 @@ public class Sound {
     }
 
     public Sound(QueryRecord data, List<Tag> tags) {
-        this(data, tags, BotDB.get(), () -> SoundCache.catalogChanged(null));
+        this(data, tags, SoundDB.get(), () -> SoundCache.catalogChanged(null));
     }
 
-    public Sound(QueryRecord data, List<Tag> tags, BotDB database, Runnable catalogChanged) {
+    public Sound(QueryRecord data, List<Tag> tags, SoundDB database, Runnable catalogChanged) {
         this.database = database;
         this.catalogChanged = catalogChanged;
 
@@ -365,7 +365,7 @@ public class Sound {
 
     public synchronized int recordWebPlay(String userId, UUID playbackId, String soundboardId, Set<String> guilds) {
         requireCurrent();
-        plays = database.communitySounds().recordWebPlay(ID, userId, playbackId, soundboardId, guilds);
+        plays = database.recordWebPlay(ID, userId, playbackId, soundboardId, guilds);
 
         return plays;
     }
@@ -450,7 +450,7 @@ public class Sound {
 
     public synchronized SoundVote.Result vote(String userId, SoundVote vote) {
         requireCurrent();
-        SoundVote.Result saved = database.communitySounds().vote(ID, null, userId, vote);
+        SoundVote.Result saved = database.vote(ID, null, userId, vote);
         likes = (int) saved.likes();
         dislikes = saved.dislikes().intValue();
         catalogChanged.run();

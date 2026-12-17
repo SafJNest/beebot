@@ -9,6 +9,10 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.HashSet;
+import java.util.Set;
+
+import com.jagrosh.jdautilities.command.SlashCommand;
 
 import com.safjnest.utils.CommandsLoader;
 import com.safjnest.utils.PermissionHandler;
@@ -35,6 +39,7 @@ import com.safjnest.bot.model.guild.alert.TwitchData;
 import com.safjnest.database.nosql.MongoDB;
 import com.safjnest.database.sql.QueryRecord;
 import com.safjnest.database.sql.database.BotDB;
+import com.safjnest.database.sql.database.SoundDB;
 import com.safjnest.lol.LeagueHandler;
 import com.safjnest.lol.model.Augment;
 import com.safjnest.lol.service.SummonerService;
@@ -44,11 +49,27 @@ import com.safjnest.lol.utils.ChampionUtils;
 public class EventAutoCompleteInteractionHandler extends ListenerAdapter {
     private static final int MAX_CHOICES = 25;
 
+    private final Set<String> commands = new HashSet<>();
+
     private boolean isFocused;
     private String value;
 
+    public EventAutoCompleteInteractionHandler(List<SlashCommand> registered) {
+        for (SlashCommand command : registered) {
+            if (command.getChildren().length == 0)
+                commands.add(command.getName());
+            for (SlashCommand child : command.getChildren()) {
+                String group = child.getSubcommandGroup() == null ? "" : child.getSubcommandGroup().getName() + " ";
+                commands.add(command.getName() + " " + group + child.getName());
+            }
+        }
+    }
+
     @Override
     public void onCommandAutoCompleteInteraction(CommandAutoCompleteInteractionEvent e) {
+        if (!commands.contains(e.getFullCommandName()))
+            return;
+
         String query = e.getFocusedOption().getValue();
         if (e.getFocusedOption().getName().equals("voice")) {
             e.replyChoices(voiceChoices(query)).queue();
@@ -154,9 +175,9 @@ public class EventAutoCompleteInteractionHandler extends ListenerAdapter {
         ArrayList<Choice> choices = new ArrayList<>();
 
         List<QueryRecord> sounds = null;
-        if (isFocused) sounds = BotDB.getFocusedListUserSounds(e.getUser().getId(), e.getGuild().getId(), value);
+        if (isFocused) sounds = SoundDB.get().getFocusedListUserSounds(e.getUser().getId(), e.getGuild().getId(), value);
         else {
-            sounds = new ArrayList<>(BotDB.getUserGuildSounds(e.getUser().getId(), e.getGuild().getId()));
+            sounds = new ArrayList<>(SoundDB.get().getUserGuildSounds(e.getUser().getId(), e.getGuild().getId()));
             Collections.shuffle(sounds);
             if (sounds.size() > MAX_CHOICES) sounds = new ArrayList<>(sounds.subList(0, MAX_CHOICES));
         }
@@ -176,9 +197,9 @@ public class EventAutoCompleteInteractionHandler extends ListenerAdapter {
 
         List<QueryRecord> sounds = null;
         
-        if (isFocused) sounds = BotDB.getFocusedUserSound(e.getUser().getId(), value);
+        if (isFocused) sounds = SoundDB.get().getFocusedUserSound(e.getUser().getId(), value);
         else {
-            sounds = new ArrayList<>(BotDB.getUserSound(e.getUser().getId()));
+            sounds = new ArrayList<>(SoundDB.get().getUserSound(e.getUser().getId()));
             Collections.shuffle(sounds);
             if (sounds.size() > MAX_CHOICES) sounds = new ArrayList<>(sounds.subList(0, MAX_CHOICES));
         }
@@ -269,7 +290,7 @@ public class EventAutoCompleteInteractionHandler extends ListenerAdapter {
         
         boolean edit = !"soundboard play".equals(e.getFullCommandName());
         boolean administrator = e.getMember().hasPermission(Permission.ADMINISTRATOR);
-        List<QueryRecord> boards = BotDB.get().discordSoundboards(e.getGuild().getId(), e.getUser().getId(), edit, administrator, value);
+        List<QueryRecord> boards = SoundDB.get().discordSoundboards(e.getGuild().getId(), e.getUser().getId(), edit, administrator, value);
         for (QueryRecord board : boards) {
             String guildId = board.get("guild_id");
             Guild guild = guildId == null ? null : e.getJDA().getGuildById(guildId);
@@ -292,7 +313,7 @@ public class EventAutoCompleteInteractionHandler extends ListenerAdapter {
         if (!soundboardId.matches("[1-9][0-9]*"))
             return choices;
         try {
-            BotDB.get().soundboardEditAccess(soundboardId, e.getUser().getId(), e.getGuild().getId(),
+            SoundDB.get().soundboardEditAccess(soundboardId, e.getUser().getId(), e.getGuild().getId(),
                 e.getMember().hasPermission(Permission.ADMINISTRATOR));
         } catch (com.safjnest.exception.Exception failure) {
             return choices;
@@ -300,10 +321,10 @@ public class EventAutoCompleteInteractionHandler extends ListenerAdapter {
 
         String viewer = e.getUser().getId();
         String guildId = e.getGuild().getId();
-        BotDB database = BotDB.get();
+        SoundDB database = SoundDB.get();
         for (QueryRecord sound : database.readSoundboardSounds(soundboardId)) {
             String name = sound.get("name");
-            if (!BotDB.isSoundVisible(sound, viewer, java.util.Set.of(guildId))
+            if (!SoundDB.isSoundVisible(sound, viewer, java.util.Set.of(guildId))
                     || isFocused && !name.regionMatches(true, 0, value, 0, value.length()))
                 continue;
 
@@ -322,8 +343,8 @@ public class EventAutoCompleteInteractionHandler extends ListenerAdapter {
 
 
         List<QueryRecord> sounds = null;
-        if (isFocused) sounds = BotDB.getFocusedListUserSounds(e.getUser().getId(), e.getGuild().getId(), e.getFocusedOption().getValue());
-        else sounds = BotDB.getlistGuildSounds(e.getGuild().getId(), 25);
+        if (isFocused) sounds = SoundDB.get().getFocusedListUserSounds(e.getUser().getId(), e.getGuild().getId(), e.getFocusedOption().getValue());
+        else sounds = SoundDB.get().getlistGuildSounds(e.getGuild().getId(), 25);
 
         for (QueryRecord sound : sounds) {
             String server_name = Bot.getJDA().getGuildById(sound.get("guild_id")) == null ? "Unknown" : Bot.getJDA().getGuildById(sound.get("guild_id")).getName();

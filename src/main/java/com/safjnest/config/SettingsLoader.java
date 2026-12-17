@@ -48,6 +48,12 @@ final class SettingsLoader {
             throw new IllegalStateException("Missing configuration section: " + botPath);
 
         document.set("bot", bot);
+        if (!bot.path("modules").path("api").asBoolean()) {
+            document.remove("api");
+            if (document.path("runtime").path("observability") instanceof ObjectNode observability)
+                observability.remove("opsBearerToken");
+        }
+
         Path credentials = credentialDirectory(directory, environment);
         Settings settings = bind(resolveCredentials(document, credentials), Settings.class, "Beebot configuration");
 
@@ -70,7 +76,6 @@ final class SettingsLoader {
         JsonNode document = readObject(directory.resolve("rsc/settings.json"), JSON);
         Path credentials = credentialDirectory(directory, environment);
         Properties runtime = readProperties(directory.resolve("config.properties"), true);
-        Properties api = readProperties(directory.resolve("spring.properties"), false);
 
         String botName = runtime.getProperty("bot");
         if (blank(botName))
@@ -86,6 +91,10 @@ final class SettingsLoader {
         ServiceSettings services = bind(resolveCredentials(serviceData, credentials), ServiceSettings.class, "settings");
         BotSettings bot = bind(resolveCredentials(document.path("bots").path(botName), credentials), BotSettings.class, "selected bot");
         Settings.Runtime app = new Settings.Runtime(Boolean.parseBoolean(runtime.getProperty("testing")), runtime.getProperty("host"), botName);
+        if (!bot.getModules().api())
+            return new Settings(app, null, bot, services);
+
+        Properties api = readProperties(directory.resolve("spring.properties"), false);
         Settings.Discord discord = new Settings.Discord(
             property(api, environment, "DISCORD_CLIENT_ID", credentials),
             property(api, environment, "DISCORD_CLIENT_SECRET", credentials),

@@ -30,8 +30,7 @@ import com.safjnest.bot.Bot;
 import com.safjnest.bot.cache.managers.GuildCache;
 import com.safjnest.bot.cache.managers.SoundCache;
 import com.safjnest.bot.cache.managers.UserCache;
-import com.safjnest.lol.message.BraveryReviewMessage;
-import com.safjnest.lol.message.LeagueMessage;
+import com.safjnest.database.sql.database.SoundDB;
 import com.safjnest.sound.model.Sound;
 import com.safjnest.sound.model.Tag;
 import com.sedmelluq.discord.lavaplayer.player.AudioLoadResultHandler;
@@ -90,86 +89,34 @@ public class EventButtonHandler extends ListenerAdapter {
 
     @Override
     public void onButtonInteraction(ButtonInteractionEvent event) {
-        if (event.getMessage().isUsingComponentsV2()) return;
-        String buttonId = event.getButton().getCustomId();
-
-        if (buttonId.startsWith("sound-")) {
-            sound(event);
+        if (event.getMessage().isUsingComponentsV2())
             return;
-        }
 
-        else if (buttonId.startsWith("tag")) {
-            tag(event);
+        String id = event.getComponentId().split("-", 2)[0];
+        if (!EventUtils.isEnabled(id))
             return;
+
+        if (!id.equals("sound") && !id.equals("tag") && !id.equals("twitch") && !id.equals("greet"))
+            event.deferEdit().queue();
+
+        switch (id) {
+            case "sound" -> sound(event);
+            case "tag" -> tag(event);
+            case "twitch" -> twitch(event);
+            case "greet" -> greet(event);
+            case "list" -> listButtonEvent(event);
+            case "listuser" -> listUserButtonEvent(event);
+            case "ban" -> banUserEvent(event);
+            case "kick" -> kickUserEvent(event);
+            case "ignore" -> ignoreUserEvent(event);
+            case "unban" -> pardonUserEvent(event);
+            case "queue" -> queue(event);
+            case "player" -> player(event);
+            case "soundplay" -> soundplay(event);
+            case "help" -> help(event);
+            case "playlist" -> playlist(event);
+            case "chat" -> chat(event);
         }
-
-        else if (buttonId.startsWith("twitch")) {
-            twitch(event);
-            return;
-        }
-
-        else if (buttonId.startsWith("greet")) {
-            greet(event);
-            return;
-        }
-
-        else if (buttonId.startsWith(LeagueMessage.BUTTON_ID_PREFIX + "-")) {
-            return;
-        }
-
-        else if (buttonId.startsWith(BraveryReviewMessage.PREFIX)) {
-            return;
-        }
-
-
-        event.deferEdit().queue();
-
-        /* like this
-        switch (buttonId.substring(0, buttonId.indexOf("-"))) {
-            case "lol":
-                lolButtonEvent(event);
-                break;
-
-            default:
-                break;
-        }
-        */
-
-        if (buttonId.startsWith("list-"))
-            listButtonEvent(event);
-
-        else if (buttonId.startsWith("listuser-"))
-            listUserButtonEvent(event);
-
-        else if(buttonId.startsWith("ban-"))
-            banUserEvent(event);
-
-        else if(buttonId.startsWith("kick-"))
-            kickUserEvent(event);
-
-        else if(buttonId.startsWith("ignore-"))
-            ignoreUserEvent(event);
-
-        else if(buttonId.startsWith("unban-"))
-            pardonUserEvent(event);
-
-        else if(buttonId.startsWith("queue-"))
-            queue(event);
-
-        else if (buttonId.startsWith("player-"))
-            player(event);
-
-        else if (buttonId.startsWith("soundplay-"))
-            soundplay(event);
-
-        else if (buttonId.startsWith("help"))
-            help(event);
-
-        else if (buttonId.startsWith("playlist"))
-            playlist(event);
-
-        else if (buttonId.startsWith("chat-"))
-            chat(event);
     }
 
     private void greet(ButtonInteractionEvent event) {
@@ -232,7 +179,10 @@ public class EventButtonHandler extends ListenerAdapter {
                     UserCache.withUser(event.getUser().getId(), user -> user.unsetGreet(event.getGuild().getId()));
         }
 
-        List<MessageTopLevelComponent> buttons = soundSwitch ? SoundEmbed.getGreetSoundButton(event.getUser().getId(), type, soundId) : SoundEmbed.getGreetButton(event.getUser().getId(), event.getGuild().getId());
+        Sound greet = soundSwitch && soundId != null ? SoundCache.getSoundById(soundId) : null;
+        List<MessageTopLevelComponent> buttons = greet == null
+            ? SoundEmbed.getGreetButton(event.getUser().getId(), event.getGuild().getId())
+            : SoundEmbed.getGreetSoundButton(event.getUser().getId(), type, greet);
 
         event.deferEdit().queue();
         event.getMessage().editMessageEmbeds(SoundEmbed.getGreetViewEmbed(event.getUser().getId(), event.getGuild().getId()).build())
@@ -775,7 +725,7 @@ public class EventButtonHandler extends ListenerAdapter {
         boolean timeOrder = listOrderData.active();
         order = timeOrder ? order.withStyle(ButtonStyle.SUCCESS) : order.withStyle(ButtonStyle.SECONDARY);
 
-        List<QueryRecord> sounds = BotDB.getlistGuildSounds(event.getGuild().getId(), timeOrder ? "time" : "name");
+        List<QueryRecord> sounds = SoundDB.get().getlistGuildSounds(event.getGuild().getId(), timeOrder ? "time" : "name");
 
         EmbedBuilder eb = new EmbedBuilder();
         eb.setAuthor(event.getUser().getName(), "https://github.com/SafJNest",
@@ -837,7 +787,7 @@ public class EventButtonHandler extends ListenerAdapter {
                 timeOrder = !timeOrder;
 
                 order = timeOrder ? order.withStyle(ButtonStyle.SUCCESS) : order.withStyle(ButtonStyle.SECONDARY);
-                sounds = BotDB.getlistGuildSounds(event.getGuild().getId(), timeOrder ? "time" : "name");
+                sounds = SoundDB.get().getlistGuildSounds(event.getGuild().getId(), timeOrder ? "time" : "name");
 
                 for (Button b : EventUtils.getButtons(event)) {
                     if (b.getLabel().startsWith("Page"))
@@ -896,12 +846,12 @@ public class EventButtonHandler extends ListenerAdapter {
         List<QueryRecord> sounds = null;
         if (!timeOrder) {
             sounds = (userId.equals(event.getMember().getId()))
-                               ? BotDB.getlistUserSounds(userId)
-                               : BotDB.getlistUserSounds(userId, event.getGuild().getId());
+                               ? SoundDB.get().getlistUserSounds(userId)
+                               : SoundDB.get().getlistUserSounds(userId, event.getGuild().getId());
         } else {
             sounds = (userId.equals(event.getMember().getId()))
-                               ? BotDB.getlistUserSoundsTime(userId)
-                               : BotDB.getlistUserSoundsTime(userId, event.getGuild().getId());
+                               ? SoundDB.get().getlistUserSoundsTime(userId)
+                               : SoundDB.get().getlistUserSoundsTime(userId, event.getGuild().getId());
         }
 
         EmbedBuilder eb = new EmbedBuilder();
@@ -956,12 +906,12 @@ public class EventButtonHandler extends ListenerAdapter {
                 order = timeOrder ? order.withStyle(ButtonStyle.SUCCESS) : order.withStyle(ButtonStyle.SECONDARY);
                 if (!timeOrder) {
                     sounds = (userId.equals(event.getMember().getId()))
-                                       ? BotDB.getlistUserSounds(userId)
-                                       : BotDB.getlistUserSounds(userId, event.getGuild().getId());
+                                       ? SoundDB.get().getlistUserSounds(userId)
+                                       : SoundDB.get().getlistUserSounds(userId, event.getGuild().getId());
                 } else {
                     sounds = (userId.equals(event.getMember().getId()))
-                                       ? BotDB.getlistUserSoundsTime(userId)
-                                       : BotDB.getlistUserSoundsTime(userId, event.getGuild().getId());
+                                       ? SoundDB.get().getlistUserSoundsTime(userId)
+                                       : SoundDB.get().getlistUserSoundsTime(userId, event.getGuild().getId());
                 }
 
                 for (Button b : EventUtils.getButtons(event)) {

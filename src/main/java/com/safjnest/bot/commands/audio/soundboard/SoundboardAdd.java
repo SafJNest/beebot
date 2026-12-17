@@ -6,7 +6,7 @@ import java.util.Set;
 
 import com.jagrosh.jdautilities.command.SlashCommand;
 import com.jagrosh.jdautilities.command.SlashCommandEvent;
-import com.safjnest.database.sql.database.BotDB;
+import com.safjnest.database.sql.database.SoundDB;
 import com.safjnest.exception.Exception;
 import com.safjnest.utils.BotCommand;
 import com.safjnest.utils.CommandsLoader;
@@ -23,7 +23,7 @@ import net.dv8tion.jda.api.interactions.commands.build.OptionData;
  * @since 3.0
  */
 public class SoundboardAdd extends SlashCommand{
-    private static final int maxSounds = BotDB.MAX_SOUNDBOARD_SOUNDS;
+    private static final int maxSounds = SoundDB.MAX_SOUNDBOARD_SOUNDS;
 
     public SoundboardAdd(String father){
         this.name = this.getClass().getSimpleName().replace("Slash", "").replace(father, "").toLowerCase();
@@ -58,7 +58,7 @@ public class SoundboardAdd extends SlashCommand{
         }
 
         try {
-            BotDB.get().addSoundsToBoard(boardId, Soundboard.editAccess(event, boardId), ids);
+            SoundDB.get().addSoundsToBoard(boardId, Soundboard.editAccess(event, boardId), ids);
             event.deferReply(false).addContent("Sound added correctly").queue();
         } catch (Exception failure) {
             event.deferReply(true).addContent(failure.getMessage()).queue();

@@ -5,12 +5,11 @@ import java.io.InputStream;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.benmanes.caffeine.cache.Ticker;
-import com.safjnest.App;
 import com.safjnest.bot.audio.SoundFiles;
 import com.safjnest.bot.cache.CacheAdapter;
 import com.safjnest.database.redis.RedisClient;
 import com.safjnest.database.sql.QueryRecord;
-import com.safjnest.database.sql.database.BotDB;
+import com.safjnest.database.sql.database.SoundDB;
 import com.safjnest.exception.Exception;
 import com.safjnest.exception.Exception.Type;
 import com.safjnest.discord.auth.DiscordApi;
@@ -46,6 +45,7 @@ public class SoundCache extends CacheAdapter<String, Sound> {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final TypeReference<List<String>> SELECTION_IDS = new TypeReference<>() {};
     private static final int SELECTION_TTL_SECONDS = 60;
+    private static final String SELECTION_PREFIX = "sounds:sound:query:";
     private static final SelectionStore REDIS = new SelectionStore() {
         @Override
         public String get(String key) {
@@ -60,7 +60,7 @@ public class SoundCache extends CacheAdapter<String, Sound> {
 
     private static final SoundCache instance = new SoundCache();
 
-    private final BotDB database;
+    private final SoundDB database;
     private final UserCache users;
     private final DiscordApi access;
     private final SelectionStore selections;
@@ -69,14 +69,14 @@ public class SoundCache extends CacheAdapter<String, Sound> {
     private volatile String cdnUrl = "";
 
     public SoundCache() {
-        this(BotDB.get(), new DiscordApi(), Ticker.systemTicker());
+        this(SoundDB.get(), new DiscordApi(), Ticker.systemTicker());
     }
 
-    SoundCache(BotDB database, DiscordApi access, Ticker ticker) {
+    SoundCache(SoundDB database, DiscordApi access, Ticker ticker) {
         this(database, access, REDIS, ticker, UserCache.getInstance());
     }
 
-    public SoundCache(BotDB database, DiscordApi access, SelectionStore selections, Ticker ticker, UserCache users) {
+    public SoundCache(SoundDB database, DiscordApi access, SelectionStore selections, Ticker ticker, UserCache users) {
         super(100, 1, TimeUnit.MINUTES, ticker, false);
 
         this.database = database;
@@ -129,8 +129,7 @@ public class SoundCache extends CacheAdapter<String, Sound> {
     }
 
     public static Sound getSoundById(String soundId) {
-        List<Sound> sounds=instance.load(List.of(soundId));
-        return sounds.isEmpty()?null:sounds.get(0);
+        return instance.database.read(() -> instance.loadValues(List.of(soundId)).get(soundId));
     }
 
     public static List<Sound> getSoundsByIds(String[] soundIds) {
@@ -142,28 +141,9 @@ public class SoundCache extends CacheAdapter<String, Sound> {
     }
 
     public Sound resolveGreet(String userId, String guildId) {
-        String[] configured = users.with(userId, user -> new String[] {
-            user.getGuildGreet(guildId), user.getGlobalGreet()
-        });
-        boolean global = configured[0] == null;
-        String selected = global ? configured[1] : configured[0];
+        String selected = users.with(userId, user -> user.resolveGreet(guildId));
 
-        if (selected == null)
-            return null;
-
-        List<QueryRecord> rows = database.readSounds(List.of(selected));
-        if (rows.isEmpty())
-            return null;
-
-        QueryRecord row = rows.get(0);
-        boolean allowed = row.getAsBoolean("public") || (global
-            ? userId.equals(row.get("user_id"))
-            : guildId.equals(row.get("guild_id")));
-
-        if (!allowed)
-            return null;
-
-        return getOrLoad(selected);
+        return selected == null ? null : getOrLoad(selected);
     }
 
     public static void catalogChanged(String id) {
@@ -278,7 +258,7 @@ public class SoundCache extends CacheAdapter<String, Sound> {
 
         for (QueryRecord row : database.readSoundboardSounds(board.get("id"))) {
             boolean visible = publicView && board.getAsBoolean("public")
-                ? row.getAsBoolean("public") : BotDB.isSoundVisible(row, viewer, guilds);
+                ? row.getAsBoolean("public") : SoundDB.isSoundVisible(row, viewer, guilds);
             if (visible)
                 rows.add(row);
         }
@@ -420,7 +400,7 @@ public class SoundCache extends CacheAdapter<String, Sound> {
             List<QueryRecord> permitted = new ArrayList<>();
 
             for (QueryRecord row : rows) {
-                if (BotDB.isSoundVisible(row, context.userId(), context.guilds().keySet()))
+                if (SoundDB.isSoundVisible(row, context.userId(), context.guilds().keySet()))
                     permitted.add(row);
             }
 
@@ -457,7 +437,7 @@ public class SoundCache extends CacheAdapter<String, Sound> {
 
     private <T> T readRequest(String operation, Supplier<T> work) {
         long started = System.nanoTime();
-        try { return database.withSoundReadSession(work); }
+        try { return database.read(work); }
         finally { LOG.debug("Sound read {} completed in {} ms", operation, (System.nanoTime() - started) / 1_000_000); }
     }
 
@@ -485,7 +465,7 @@ public class SoundCache extends CacheAdapter<String, Sound> {
         validateId(id);
 
         List<QueryRecord> rows = database.readSounds(List.of(id));
-        if (rows.isEmpty() || !BotDB.isSoundVisible(rows.get(0), context.userId(), context.guilds().keySet()))
+        if (rows.isEmpty() || !SoundDB.isSoundVisible(rows.get(0), context.userId(), context.guilds().keySet()))
             throw new Exception(Type.NOT_FOUND, "sound_not_found", "Sound not found");
 
         return rows.get(0);
@@ -494,7 +474,7 @@ public class SoundCache extends CacheAdapter<String, Sound> {
     private List<QueryRecord> selection(Context context, String guild, boolean mine, String q, String tag,
             String sort, String order, int limit) {
         Set<String> memberships = context.guilds().keySet();
-        BotDB.SoundSelection select = new BotDB.SoundSelection(context.userId(), memberships, guild, mine, q, tag, sort, order, limit);
+        SoundDB.SoundSelection select = new SoundDB.SoundSelection(context.userId(), memberships, guild, mine, q, tag, sort, order, limit);
         List<?> parameters = List.of(context.userId(), new TreeSet<>(memberships), guild == null ? "" : guild,
             mine, q, tag, sort, order, limit);
 
@@ -503,7 +483,7 @@ public class SoundCache extends CacheAdapter<String, Sound> {
         Map<String, QueryRecord> byId = new HashMap<>();
 
         for (QueryRecord row : rows) {
-            if (BotDB.isSoundVisible(row, context.userId(), memberships)
+            if (SoundDB.isSoundVisible(row, context.userId(), memberships)
                     && (guild == null || guild.equals(row.get("guild_id")))
                     && (!mine || context.userId().equals(row.get("user_id"))))
                 byId.put(row.get("id"), row);
@@ -515,7 +495,7 @@ public class SoundCache extends CacheAdapter<String, Sound> {
             byId.clear();
 
             for (QueryRecord row : rows) {
-                if (BotDB.isSoundVisible(row, context.userId(), memberships))
+                if (SoundDB.isSoundVisible(row, context.userId(), memberships))
                     byId.put(row.get("id"), row);
             }
         }
@@ -530,17 +510,16 @@ public class SoundCache extends CacheAdapter<String, Sound> {
         return ordered;
     }
 
-    private List<String> selectionIds(BotDB.SoundSelection select, List<?> parameters) {
-        String prefix = selectionPrefix();
-        String generation = selections.get(prefix + "generation");
+    private List<String> selectionIds(SoundDB.SoundSelection select, List<?> parameters) {
+        String generation = selections.get(SELECTION_PREFIX + "generation");
         if (generation == null) {
             invalidateSelections();
-            generation = selections.get(prefix + "generation");
+            generation = selections.get(SELECTION_PREFIX + "generation");
         }
         if (generation == null)
             return database.selectSounds(select);
 
-        String key = prefix + "v1:" + generation + ":" + selectionHash(parameters);
+        String key = SELECTION_PREFIX + "v1:" + generation + ":" + selectionHash(parameters);
         String value = selections.get(key);
         if (value != null) {
             try {
@@ -561,11 +540,7 @@ public class SoundCache extends CacheAdapter<String, Sound> {
     }
 
     private void invalidateSelections() {
-        selections.put(selectionPrefix() + "generation", UUID.randomUUID().toString(), 0);
-    }
-
-    private String selectionPrefix() {
-        return (App.isTesting() ? "beebot_test" : "beebot") + ":sound:query:";
+        selections.put(SELECTION_PREFIX + "generation", UUID.randomUUID().toString(), 0);
     }
 
     private String selectionHash(List<?> parameters) {

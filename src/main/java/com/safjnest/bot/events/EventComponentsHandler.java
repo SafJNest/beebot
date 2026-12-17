@@ -60,24 +60,22 @@ import net.dv8tion.jda.api.modals.Modal;
       String innerType = event.getComponentId().split("-", 3)[1];
       String args = event.getComponentId().split("-", 3).length > 2 ? event.getComponentId().split("-", 3)[2] : "";
 
-      switch (type) {
-        case "alert" -> {
-          alert(event, innerType, args);
-          return;
-        }
-        case "blacklist" -> {
-          blacklist(event, innerType, args);
-          return;
-        }
-      }
+      if (!EventUtils.isEnabled(type))
+        return;
 
-      event.deferEdit().queue();
       switch (type) {
-        case "spotify" -> spotify(event, innerType, args);
-        case "soundboard" -> soundboard(event, innerType);
+        case "alert" -> alert(event, innerType, args);
+        case "blacklist" -> blacklist(event, innerType, args);
+        case "spotify" -> {
+          event.deferEdit().queue();
+          spotify(event, innerType, args);
+        }
+        case "soundboard" -> {
+          event.deferEdit().queue();
+          soundboard(event, innerType);
+        }
       }
     }
-
 
     private void spotify(GenericComponentInteractionCreateEvent event, String innerType, String args) {
       List<Object> oldTimeMsgInfo = SpotifyMessage.getMsgInfo(event.getMessage());

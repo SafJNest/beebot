@@ -23,6 +23,32 @@
         "refresh": 1
       },
       {
+        "name": "bot",
+        "label": "Bot",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${prometheus}"
+        },
+        "query": "label_values(beebot_build_info, bot)",
+        "definition": "label_values(beebot_build_info, bot)",
+        "refresh": 2,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "options": [],
+        "sort": 1
+      },
+      {
         "name": "command",
         "label": "Command",
         "type": "query",
@@ -30,8 +56,8 @@
           "type": "prometheus",
           "uid": "${prometheus}"
         },
-        "query": "label_values(beebot_discord_command_duration_seconds_count, command)",
-        "definition": "label_values(beebot_discord_command_duration_seconds_count, command)",
+        "query": "label_values(beebot_discord_command_duration_seconds_count{bot=~\"${bot:regex}\"}, command)",
+        "definition": "label_values(beebot_discord_command_duration_seconds_count{bot=~\"${bot:regex}\"}, command)",
         "refresh": 2,
         "multi": true,
         "includeAll": true,
@@ -67,7 +93,7 @@
         },
         "enable": true,
         "iconColor": "rgba(242, 149, 54, 1)",
-        "expr": "beebot_build_info and on (job, instance) (changes(beebot_start_time_seconds[1m]) > 0)",
+        "expr": "beebot_build_info{bot=~\"${bot:regex}\"} and on (job, instance) (changes(beebot_start_time_seconds{bot=~\"${bot:regex}\"}[1m]) > 0)",
         "step": "1m",
         "titleFormat": "BeeBot started",
         "textFormat": "commit={{commit}}, version={{version}}, Java={{java_version}}"
@@ -144,7 +170,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "min(beebot_discord_connected)",
+          "expr": "min(beebot_discord_connected{bot=~\"${bot:regex}\"})",
           "legendFormat": "JDA",
           "datasource": {
             "type": "prometheus",
@@ -193,7 +219,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(beebot_discord_guilds)",
+          "expr": "sum(beebot_discord_guilds{bot=~\"${bot:regex}\"})",
           "legendFormat": "Guilds",
           "datasource": {
             "type": "prometheus",
@@ -242,7 +268,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(beebot_discord_users_cached)",
+          "expr": "sum(beebot_discord_users_cached{bot=~\"${bot:regex}\"})",
           "legendFormat": "Cached users",
           "datasource": {
             "type": "prometheus",
@@ -291,7 +317,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "max(beebot_discord_gateway_ping_seconds >= 0)",
+          "expr": "max(beebot_discord_gateway_ping_seconds{bot=~\"${bot:regex}\"} >= 0)",
           "legendFormat": "Ping",
           "datasource": {
             "type": "prometheus",
@@ -340,7 +366,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(increase(beebot_discord_command_duration_seconds_count{command=~\"${command:regex}\"}[$__range]))",
+          "expr": "sum(increase(beebot_discord_command_duration_seconds_count{bot=~\"${bot:regex}\",command=~\"${command:regex}\"}[$__range]))",
           "legendFormat": "Commands",
           "datasource": {
             "type": "prometheus",
@@ -389,7 +415,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "(sum(increase(beebot_discord_command_duration_seconds_count{command=~\"${command:regex}\",outcome=\"error\"}[$__range])) or (0 * sum(increase(beebot_discord_command_duration_seconds_count{command=~\"${command:regex}\"}[$__range]))))",
+          "expr": "(sum(increase(beebot_discord_command_duration_seconds_count{bot=~\"${bot:regex}\",command=~\"${command:regex}\",outcome=\"error\"}[$__range])) or (0 * sum(increase(beebot_discord_command_duration_seconds_count{bot=~\"${bot:regex}\",command=~\"${command:regex}\"}[$__range]))))",
           "legendFormat": "Errors",
           "datasource": {
             "type": "prometheus",
@@ -438,7 +464,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(increase(beebot_discord_command_duration_seconds_sum{command=~\"${command:regex}\"}[$__range])) / (sum(increase(beebot_discord_command_duration_seconds_count{command=~\"${command:regex}\"}[$__range])) > 0)",
+          "expr": "sum(increase(beebot_discord_command_duration_seconds_sum{bot=~\"${bot:regex}\",command=~\"${command:regex}\"}[$__range])) / (sum(increase(beebot_discord_command_duration_seconds_count{bot=~\"${bot:regex}\",command=~\"${command:regex}\"}[$__range])) > 0)",
           "legendFormat": "Mean",
           "datasource": {
             "type": "prometheus",
@@ -487,7 +513,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(beebot_discord_voice_connections)",
+          "expr": "sum(beebot_discord_voice_connections{bot=~\"${bot:regex}\"})",
           "legendFormat": "Voice",
           "datasource": {
             "type": "prometheus",
@@ -554,7 +580,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "beebot_discord_gateway_ping_seconds >= 0",
+          "expr": "beebot_discord_gateway_ping_seconds{bot=~\"${bot:regex}\"} >= 0",
           "legendFormat": "Ping",
           "datasource": {
             "type": "prometheus",
@@ -610,7 +636,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "beebot_discord_connected",
+          "expr": "beebot_discord_connected{bot=~\"${bot:regex}\"}",
           "legendFormat": "Connected",
           "datasource": {
             "type": "prometheus",
@@ -664,7 +690,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(beebot_discord_guilds)",
+          "expr": "sum(beebot_discord_guilds{bot=~\"${bot:regex}\"})",
           "legendFormat": "Guilds",
           "datasource": {
             "type": "prometheus",
@@ -718,7 +744,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(beebot_discord_users_cached)",
+          "expr": "sum(beebot_discord_users_cached{bot=~\"${bot:regex}\"})",
           "legendFormat": "Users",
           "datasource": {
             "type": "prometheus",
@@ -785,7 +811,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "60 * sum by(kind) (rate(beebot_discord_command_duration_seconds_count{command=~\"${command:regex}\"}[$__rate_interval]))",
+          "expr": "60 * sum by(kind) (rate(beebot_discord_command_duration_seconds_count{bot=~\"${bot:regex}\",command=~\"${command:regex}\"}[$__rate_interval]))",
           "legendFormat": "{{kind}}",
           "datasource": {
             "type": "prometheus",
@@ -839,7 +865,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "60 * sum by(outcome) (rate(beebot_discord_command_duration_seconds_count{command=~\"${command:regex}\"}[$__rate_interval]))",
+          "expr": "60 * sum by(outcome) (rate(beebot_discord_command_duration_seconds_count{bot=~\"${bot:regex}\",command=~\"${command:regex}\"}[$__rate_interval]))",
           "legendFormat": "{{outcome}}",
           "datasource": {
             "type": "prometheus",
@@ -886,7 +912,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "topk(15, sum by(command,kind) (increase(beebot_discord_command_duration_seconds_count{command=~\"${command:regex}\"}[$__range])) > 0)",
+          "expr": "topk(15, sum by(command,kind) (increase(beebot_discord_command_duration_seconds_count{bot=~\"${bot:regex}\",command=~\"${command:regex}\"}[$__range])) > 0)",
           "legendFormat": "{{kind}} · {{command}}",
           "datasource": {
             "type": "prometheus",
@@ -933,7 +959,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "topk(15, sum by(command,kind,outcome) (increase(beebot_discord_command_duration_seconds_count{command=~\"${command:regex}\",outcome=~\"error|rejected\"}[$__range])) > 0)",
+          "expr": "topk(15, sum by(command,kind,outcome) (increase(beebot_discord_command_duration_seconds_count{bot=~\"${bot:regex}\",command=~\"${command:regex}\",outcome=~\"error|rejected\"}[$__range])) > 0)",
           "legendFormat": "{{outcome}} · {{kind}} {{command}}",
           "datasource": {
             "type": "prometheus",
@@ -987,7 +1013,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by(kind) (rate(beebot_discord_command_duration_seconds_sum{command=~\"${command:regex}\"}[$__rate_interval])) / (sum by(kind) (rate(beebot_discord_command_duration_seconds_count{command=~\"${command:regex}\"}[$__rate_interval])) > 0)",
+          "expr": "sum by(kind) (rate(beebot_discord_command_duration_seconds_sum{bot=~\"${bot:regex}\",command=~\"${command:regex}\"}[$__rate_interval])) / (sum by(kind) (rate(beebot_discord_command_duration_seconds_count{bot=~\"${bot:regex}\",command=~\"${command:regex}\"}[$__rate_interval])) > 0)",
           "legendFormat": "{{kind}}",
           "datasource": {
             "type": "prometheus",
@@ -1034,7 +1060,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "topk(15, sum by(command,kind) (increase(beebot_discord_command_duration_seconds_sum{command=~\"${command:regex}\"}[$__range])) / (sum by(command,kind) (increase(beebot_discord_command_duration_seconds_count{command=~\"${command:regex}\"}[$__range])) > 0))",
+          "expr": "topk(15, sum by(command,kind) (increase(beebot_discord_command_duration_seconds_sum{bot=~\"${bot:regex}\",command=~\"${command:regex}\"}[$__range])) / (sum by(command,kind) (increase(beebot_discord_command_duration_seconds_count{bot=~\"${bot:regex}\",command=~\"${command:regex}\"}[$__range])) > 0))",
           "legendFormat": "{{kind}} · {{command}}",
           "datasource": {
             "type": "prometheus",
@@ -1101,7 +1127,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(beebot_discord_voice_connections)",
+          "expr": "sum(beebot_discord_voice_connections{bot=~\"${bot:regex}\"})",
           "legendFormat": "Voice connections",
           "datasource": {
             "type": "prometheus",
@@ -1112,7 +1138,7 @@
         },
         {
           "refId": "B",
-          "expr": "sum(beebot_audio_players_active)",
+          "expr": "sum(beebot_audio_players_active{bot=~\"${bot:regex}\"})",
           "legendFormat": "Audio players",
           "datasource": {
             "type": "prometheus",
@@ -1166,7 +1192,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "60 * sum by(kind) (rate(beebot_audio_playbacks_total[$__rate_interval]))",
+          "expr": "60 * sum by(kind) (rate(beebot_audio_playbacks_total{bot=~\"${bot:regex}\"}[$__rate_interval]))",
           "legendFormat": "{{kind}}",
           "datasource": {
             "type": "prometheus",
@@ -1210,7 +1236,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(beebot_discord_command_duration_seconds_count{command=~\"${command:regex}\"})",
+          "expr": "sum(beebot_discord_command_duration_seconds_count{bot=~\"${bot:regex}\",command=~\"${command:regex}\"})",
           "instant": true,
           "range": false,
           "datasource": {
@@ -1254,7 +1280,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(beebot_discord_command_duration_seconds_count{command=~\"${command:regex}\",outcome=\"error\"})",
+          "expr": "sum(beebot_discord_command_duration_seconds_count{bot=~\"${bot:regex}\",command=~\"${command:regex}\",outcome=\"error\"})",
           "instant": true,
           "range": false,
           "datasource": {

@@ -7,8 +7,8 @@ import com.jagrosh.jdautilities.command.SlashCommand;
 import com.jagrosh.jdautilities.command.SlashCommandEvent;
 import com.safjnest.bot.audio.SoundboardThumbnails;
 import com.safjnest.bot.audio.SoundboardThumbnails.Image;
-import com.safjnest.database.sql.database.BotDB;
-import com.safjnest.database.sql.database.BotDB.SoundboardAccess;
+import com.safjnest.database.sql.database.SoundDB.SoundboardAccess;
+import com.safjnest.database.sql.database.SoundDB;
 import com.safjnest.exception.Exception;
 import com.safjnest.utils.BotCommand;
 import com.safjnest.utils.CommandsLoader;
@@ -65,7 +65,7 @@ public class SoundboardThumbnail extends SlashCommand{
     private void update(InteractionHook hook, String id, SoundboardAccess access, Attachment attachment) {
         try {
             Image image = SoundboardThumbnails.download(attachment);
-            BotDB.get().replaceSoundboardThumbnail(id, access, boardId -> SoundboardThumbnails.configured().upload(boardId, image));
+            SoundDB.get().replaceSoundboardThumbnail(id, access, boardId -> SoundboardThumbnails.configured().upload(boardId, image));
 
             hook.editOriginal("Thumbnail updated correctly.").queue();
         } catch (IllegalArgumentException exception) {

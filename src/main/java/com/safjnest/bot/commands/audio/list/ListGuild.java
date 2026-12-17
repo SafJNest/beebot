@@ -7,7 +7,7 @@ import com.jagrosh.jdautilities.command.SlashCommandEvent;
 import com.safjnest.bot.Bot;
 import com.safjnest.bot.model.customemoji.CustomEmojiHandler;
 import com.safjnest.database.sql.QueryRecord;
-import com.safjnest.database.sql.database.BotDB;
+import com.safjnest.database.sql.database.SoundDB;
 import com.safjnest.utils.BotCommand;
 import com.safjnest.utils.CommandsLoader;
 
@@ -53,7 +53,7 @@ public class ListGuild extends SlashCommand{
         eb.setTitle("List of " + event.getGuild().getName());
         eb.setColor(Bot.getColor());
 
-        List<QueryRecord> sounds = BotDB.getlistGuildSounds(event.getGuild().getId());
+        List<QueryRecord> sounds = SoundDB.get().getlistGuildSounds(event.getGuild().getId());
 
         eb.setDescription("Total Sound: " + sounds.size());
         
