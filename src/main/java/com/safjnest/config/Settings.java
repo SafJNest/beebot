@@ -22,11 +22,7 @@ public record Settings(Runtime runtime, Api api, BotSettings bot, ServiceSetting
     }
 
     public String botDatabaseName() {
-        DatabaseSettings database = runtime.testing() ? services.getTestDatabase() : null;
-        if (database == null)
-            database = services.getDatabase();
-
-        return database.getDatabaseName();
+        return runtime.bot().replace(" ", "_").toLowerCase();
     }
 
     public record Runtime(boolean testing, String host, String bot, ChampionRefresh championRefresh,

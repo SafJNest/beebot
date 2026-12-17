@@ -55,8 +55,8 @@ final class SettingsLoader {
             throw new IllegalStateException("Missing " + botPath + ".discordToken");
 
         DatabaseSettings database = settings.services().getDatabase();
-        if (database == null || blank(database.getHost()) || blank(database.getUsername()) || blank(settings.botDatabaseName()))
-            throw new IllegalStateException("services.database requires host, username and the active databaseName");
+        if (database == null || blank(database.getHost()) || blank(database.getUsername()))
+            throw new IllegalStateException("services.database requires host and username");
 
         Settings.Discord discord = settings.api().discord();
         if (discord != null && (blank(discord.clientId()) || blank(discord.clientSecret())
@@ -86,9 +86,6 @@ final class SettingsLoader {
         ServiceSettings services = bind(resolveCredentials(serviceData, credentials), ServiceSettings.class, "settings");
         BotSettings bot = bind(resolveCredentials(document.path("bots").path(botName), credentials), BotSettings.class, "selected bot");
         Settings.Runtime app = new Settings.Runtime(Boolean.parseBoolean(runtime.getProperty("testing")), runtime.getProperty("host"), botName);
-        if (app.testing() && (services.getTestDatabase() == null || blank(services.getTestDatabase().getDatabaseName())))
-            throw new IllegalStateException("Missing settings.testDatabase.databaseName for legacy test mode");
-
         Settings.Discord discord = new Settings.Discord(
             property(api, environment, "DISCORD_CLIENT_ID", credentials),
             property(api, environment, "DISCORD_CLIENT_SECRET", credentials),

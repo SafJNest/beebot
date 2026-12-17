@@ -2,7 +2,6 @@ package com.safjnest.database.sql;
 
 import java.sql.Connection;
 import java.sql.SQLException;
-import java.sql.Statement;
 
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
@@ -54,13 +53,21 @@ public class DatabaseHandler {
         if (dataSource == null) {
             throw new IllegalStateException("Call initialize() first!");
         }
-        Connection conn = dataSource.getConnection();
+        if (db == null || db.isBlank())
+            throw new SQLException("Database catalog is required");
 
-        // Switch to subclass database
-        try (Statement stmt = conn.createStatement()) {
-            stmt.execute("USE " + db);
+        Connection conn = dataSource.getConnection();
+        try {
+            conn.setCatalog(db);
+            return conn;
+        } catch (SQLException failure) {
+            try {
+                conn.close();
+            } catch (SQLException closeFailure) {
+                failure.addSuppressed(closeFailure);
+            }
+            throw failure;
         }
-        return conn;
     }
 
 }

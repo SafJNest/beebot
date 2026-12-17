@@ -1,10 +1,10 @@
 # Copy to beebot.yml for local use. Set BEEBOT_CONFIG for deployed instances.
 # Values prefixed with credential: refer to files supplied by the service manager.
 runtime:
-  # Test behavior and database selection are independent of the Discord bot profile.
+  # Enable test behavior independently of the selected bot profile.
   testing: false
   host: production
-  # Select a profile from the bot section below.
+  # Select the bot profile and its MariaDB catalog by the same name.
   bot: beebot
   # Set a free port, for example 9464, to enable GET /metrics on 127.0.0.1.
   observability:
@@ -69,10 +69,9 @@ bot:
     info: Beebot Canary
 
 services:
-  # Main MariaDB connection. Set databaseName to the catalog for this instance.
+  # Main MariaDB connection. BotDB selects the catalog from runtime.bot.
   database:
     host: "127.0.0.1:3306"
-    databaseName: berbit
     username: beebot
     password: "credential:mariadb-password"
 

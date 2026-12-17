@@ -22,6 +22,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
+import com.safjnest.bot.Bot;
 import com.safjnest.bot.Chronos;
 import com.safjnest.database.redis.RedisClient;
 import com.safjnest.lol.model.status.JobProgress;
@@ -51,6 +52,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.spi.LoggingEventBuilder;
 import io.opentelemetry.context.Scope;
+import net.dv8tion.jda.api.JDA;
 import redis.clients.jedis.Jedis;
 import redis.clients.jedis.exceptions.JedisException;
 
@@ -63,6 +65,23 @@ public final class Registry {
     private static final int SNAPSHOT_INTERVAL_SECONDS = 5;
     private static final int SNAPSHOT_TTL_SECONDS = 30;
     private static final int HISTORY_TTL_SECONDS = 86_400;
+    private static final String PUBLISH_ACTIVE = """
+        local previous = redis.call('GET', KEYS[1])
+        if previous and previous ~= ARGV[1] then
+            local previousKey = 'registry:' .. previous .. ':active'
+            local value = redis.call('GET', previousKey)
+            if value then
+                local ok, snapshot = pcall(cjson.decode, value)
+                if ok and type(snapshot) == 'table' and snapshot.owner == ARGV[5] then
+                    if redis.call('PTTL', previousKey) > tonumber(ARGV[4]) then return 0 end
+                    redis.call('DEL', previousKey)
+                end
+            end
+        end
+        redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[6])
+        redis.call('SET', KEYS[2], ARGV[2], 'EX', ARGV[3])
+        return 1
+        """;
     private static final String APPEND_HISTORY = """
         for i = 3, #ARGV do redis.call('LREM', KEYS[1], 0, ARGV[i]) end
         redis.call('LPUSH', KEYS[1], unpack(ARGV, 3))
@@ -90,9 +109,11 @@ public final class Registry {
     public record JobDetail(String instanceId, OperationalJob job, JobProgress legacyProgress, List<Progress> progress,
             boolean progressTruncated, boolean progressDetailsEvicted) {}
 
-    public record ActiveJob(OperationalJob job, JobProgress progress) {}
+    public record ActiveJob(String owner, OperationalJob job, JobProgress progress) {}
 
-    public record ActiveSnapshot(String instanceId, long updatedAt, List<ActiveJob> jobs) {}
+    public record ActiveSnapshot(String instanceId, String owner, long updatedAt, List<ActiveJob> jobs) {}
+
+    private record StoredJob(String owner, JobDetail detail) {}
 
     public enum LiveState { QUEUED, RUNNING, WAITING, SUSPECTED_STALL }
 
@@ -179,7 +200,14 @@ public final class Registry {
     }
 
     public static Registry instance() {
+        INSTANCE.startSnapshots();
         return INSTANCE;
+    }
+
+    private synchronized void startSnapshots() {
+        if (snapshotTask == null)
+            snapshotTask = Chronos.scheduleWithFixedDelay(this::publishSnapshot, 0,
+                SNAPSHOT_INTERVAL_SECONDS, TimeUnit.SECONDS);
     }
 
     synchronized <T> Job<T> create(Class<?> scheduler, Object route, String key, String name, JobPriority priority,
@@ -187,10 +215,6 @@ public final class Registry {
         Objects.requireNonNull(scheduler, "scheduler");
         Objects.requireNonNull(key, "key");
         Objects.requireNonNull(name, "name");
-        if (this == INSTANCE && snapshotTask == null)
-            snapshotTask = Chronos.scheduleWithFixedDelay(this::publishSnapshot, 0,
-                SNAPSHOT_INTERVAL_SECONDS, TimeUnit.SECONDS);
-
         Objects.requireNonNull(priority, "priority");
         Entry<?> parent = current.get();
         long ppid = parent == null ? 0 : parent.job.pid();
@@ -413,6 +437,16 @@ public final class Registry {
     }
 
     private void publishSnapshot() {
+        JDA discord = Bot.getJDA();
+        if (discord == null)
+            return;
+
+        String owner;
+        try {
+            owner = discord.getSelfUser().getId();
+        } catch (IllegalStateException connecting) {
+            return;
+        }
         ActiveSnapshot snapshot;
         List<JobDetail> completed;
         synchronized (this) {
@@ -423,31 +457,35 @@ public final class Registry {
             List<ActiveJob> jobs = new ArrayList<>();
             for (Entry<?> entry : entries.values()) {
                 if (!entry.state.terminal())
-                    jobs.add(new ActiveJob(operational(entry, now), progress(entry)));
+                    jobs.add(new ActiveJob(owner, operational(entry, now), progress(entry)));
             }
             jobs.sort(Comparator.comparingLong(job -> job.job().pid()));
-            snapshot = new ActiveSnapshot(instanceId, now, jobs);
+            snapshot = new ActiveSnapshot(instanceId, owner, now, jobs);
             completed = List.copyOf(unpublishedHistory);
         }
 
-        RedisClient.setValue(redisKey(instanceId, "active"), JsonCodec.toJson(snapshot), SNAPSHOT_TTL_SECONDS);
-        if (completed.isEmpty())
-            return;
-
-        List<String> arguments = new ArrayList<>(completed.size() + 2);
-        arguments.add(Integer.toString(RECENT_LIMIT));
-        arguments.add(Integer.toString(HISTORY_TTL_SECONDS));
-        for (JobDetail job : completed)
-            arguments.add(JsonCodec.toJson(job));
-
         try (Jedis client = RedisClient.openListenerConnection()) {
+            long minimumLiveTtl = TimeUnit.SECONDS.toMillis(SNAPSHOT_TTL_SECONDS - 3L * SNAPSHOT_INTERVAL_SECONDS);
+            Object published = client.eval(PUBLISH_ACTIVE,
+                List.of("registry:owner:" + owner, redisKey(instanceId, "active")),
+                List.of(instanceId, JsonCodec.toJson(snapshot), Integer.toString(SNAPSHOT_TTL_SECONDS),
+                    Long.toString(minimumLiveTtl), owner, Integer.toString(HISTORY_TTL_SECONDS)));
+            if (!Long.valueOf(1).equals(published) || completed.isEmpty())
+                return;
+
+            List<String> arguments = new ArrayList<>(completed.size() + 2);
+            arguments.add(Integer.toString(RECENT_LIMIT));
+            arguments.add(Integer.toString(HISTORY_TTL_SECONDS));
+            for (JobDetail job : completed)
+                arguments.add(JsonCodec.toJson(new StoredJob(owner, job)));
+
             client.eval(APPEND_HISTORY, List.of(redisKey(instanceId, "recent")), arguments);
             synchronized (this) {
                 for (JobDetail job : completed)
                     unpublishedHistory.removeFirstOccurrence(job);
             }
         } catch (JedisException unavailable) {
-            LIFECYCLE.debug("Cannot publish completed jobs to Redis");
+            LIFECYCLE.debug("Cannot publish job registry to Redis");
         }
     }
 
@@ -468,7 +506,8 @@ public final class Registry {
         List<String> stored = RedisClient.lrangeAll(redisKey(instanceId, "recent"));
         if (stored != null) {
             for (String value : stored) {
-                JobDetail job = JsonCodec.fromJson(value, JobDetail.class);
+                StoredJob archived = JsonCodec.fromJson(value, StoredJob.class);
+                JobDetail job = archived == null ? JsonCodec.fromJson(value, JobDetail.class) : archived.detail();
                 if (job != null && seen.add(job.job().pid()))
                     jobs.add(job);
                 if (jobs.size() >= RECENT_LIMIT)

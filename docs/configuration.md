@@ -235,10 +235,10 @@ for current integrations under `services`. Set
 effective Discord client ID, secret, encryption key and redirect URLs into
 `api.discord`. Stop and start the service to apply the selected file.
 
-Each new file sets `services.database` to the MariaDB host, credentials and
-catalog for that instance. `runtime.testing` still selects the application's
-test behavior. Deployments carrying a `services.testDatabase` block keep its
-catalog selection in test mode. `api.port` configures the embedded Tomcat server
+Each file sets the MariaDB host and credentials in `services.database`.
+`runtime.bot` selects both the bot profile and the exact MariaDB catalog used
+by BotDB, including in test mode. `runtime.testing` controls the application's
+test behavior. `api.port` configures the embedded Tomcat server
 and defaults to `8080`. HTTP requests and responses keep the existing JSON
 contract.
 
