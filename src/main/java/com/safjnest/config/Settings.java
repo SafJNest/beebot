@@ -4,6 +4,7 @@ import java.nio.file.Path;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.Objects;
+import java.util.Set;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 
@@ -17,8 +18,8 @@ public record Settings(Runtime runtime, Api api, BotSettings bot, ServiceSetting
             api = new Api(null, null, null, null, null);
     }
 
-    public BotModules modules() {
-        return bot.getModules();
+    public Set<BotModule> modules() {
+        return BotModule.enabled(bot.getModules());
     }
 
     public static Settings get() {

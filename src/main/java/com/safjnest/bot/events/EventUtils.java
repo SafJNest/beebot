@@ -1,5 +1,7 @@
 package com.safjnest.bot.events;
 
+import static com.safjnest.config.BotModule.has;
+
 import java.util.List;
 import java.util.Objects;
 import java.util.stream.Collectors;
@@ -7,8 +9,7 @@ import java.util.stream.Stream;
 
 import org.jetbrains.annotations.Unmodifiable;
 
-import com.safjnest.bot.Bot;
-import com.safjnest.config.BotModules;
+import com.safjnest.config.BotModule;
 
 import net.dv8tion.jda.api.components.MessageTopLevelComponentUnion;
 import net.dv8tion.jda.api.components.buttons.Button;
@@ -84,15 +85,14 @@ public class EventUtils {
    }
 
     public static boolean isEnabled(String prefix) {
-        BotModules modules = Bot.getModules();
 
         return switch (prefix) {
-            case "sound", "tag", "greet", "list", "listuser", "soundplay", "soundboard" -> modules.sounds();
-            case "playlist", "spotify" -> modules.music();
-            case "queue", "player" -> modules.audio();
-            case "ban", "kick", "ignore", "unban", "blacklist" -> modules.moderation();
-            case "twitch", "alert", "reward" -> modules.alerts();
-            case "chat" -> modules.utility();
+            case "sound", "tag", "greet", "list", "listuser", "soundplay", "soundboard" -> has(BotModule.SOUNDS);
+            case "playlist", "spotify" -> has(BotModule.MUSIC);
+            case "queue", "player" -> has(BotModule.AUDIO);
+            case "ban", "kick", "ignore", "unban", "blacklist" -> has(BotModule.MODERATION);
+            case "twitch", "alert", "reward" -> has(BotModule.ALERTS);
+            case "chat" -> has(BotModule.UTILITY);
             case "help" -> true;
             default -> false;
         };

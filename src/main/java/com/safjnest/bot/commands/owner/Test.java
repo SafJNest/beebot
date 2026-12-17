@@ -1,5 +1,7 @@
 package com.safjnest.bot.commands.owner;
 
+import static com.safjnest.config.BotModule.has;
+
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.ArrayList;
@@ -11,7 +13,7 @@ import java.util.UUID;
 import com.jagrosh.jdautilities.command.Command;
 import com.jagrosh.jdautilities.command.CommandEvent;
 import com.safjnest.App;
-import com.safjnest.config.BotModules;
+import com.safjnest.config.BotModule;
 import com.safjnest.config.Settings;
 import com.safjnest.bot.cache.managers.GuildCache;
 import com.safjnest.bot.cache.managers.UserCache;
@@ -100,16 +102,15 @@ public class Test extends Command {
             return;
 
         Settings settings = Settings.get();
-        BotModules modules = settings.modules();
         boolean operationEnabled = switch (operation) {
             case "list", "gc" -> true;
-            case "13", "14" -> modules.alerts() && modules.moderation();
-            case "tracking" -> modules.tracker();
-            case "generate", "revoke", "cleanup" -> modules.api();
-            case "getblacklist" -> modules.moderation();
-            case "getserver" -> modules.utility();
-            case "sound" -> modules.sounds();
-            default -> modules.leagueJobs();
+            case "13", "14" -> has(BotModule.ALERTS) && has(BotModule.MODERATION);
+            case "tracking" -> has(BotModule.TRACKER);
+            case "generate", "revoke", "cleanup" -> has(BotModule.API);
+            case "getblacklist" -> has(BotModule.MODERATION);
+            case "getserver" -> has(BotModule.UTILITY);
+            case "sound" -> has(BotModule.SOUNDS);
+            default -> has(BotModule.LEAGUE_JOBS);
         };
         if (!operationEnabled) {
             event.reply("This operation is disabled on this bot.");
@@ -117,7 +118,7 @@ public class Test extends Command {
         }
 
         switch (operation) {
-            case "list" -> event.reply(listOperations(modules));
+            case "list" -> event.reply(listOperations());
             case "gc" -> {
                 System.gc();
                 event.reply("Garbage collection requested.");
@@ -175,29 +176,29 @@ public class Test extends Command {
 
     // ============================================================================
 
-    private static String listOperations(BotModules modules) {
+    private static String listOperations() {
         List<String> operations = new ArrayList<>();
         operations.add("gc");
-        if (modules.tracker())
+        if (has(BotModule.TRACKER))
             operations.add("tracking");
-        if (modules.leagueJobs())
+        if (has(BotModule.LEAGUE_JOBS))
             operations.add("log | ranking | regenerate <" + String.join("|", REGENERATION_OPERATIONS) + ">");
-        if (modules.alerts() && modules.moderation())
+        if (has(BotModule.ALERTS) && has(BotModule.MODERATION))
             operations.add("13 | 14");
-        if (modules.moderation())
+        if (has(BotModule.MODERATION))
             operations.add("getblacklist");
-        if (modules.utility())
+        if (has(BotModule.UTILITY))
             operations.add("getserver");
-        if (modules.leagueJobs())
+        if (has(BotModule.LEAGUE_JOBS))
             operations.add("queue | pushsamplegame [GameQueueType] | pushsamplegamecherry | pushsamplegamearam | pushhighelo"
                 + " | retrieveallgames <summoner> | retrieveallgamesfast <summoner> | getrank | getallrank | highstats"
                 + " | audit <" + String.join("|", AUDIT_OPERATIONS) + "> | migrate [" + String.join(" | ", MIGRATION_OPERATIONS)
                 + "] | regenerate aggregates [all|" + String.join("|", AggregateService.types())
                 + "] | regenerate champion [patch] [stats|builds|all|tiers] | regenerate profile <puuid> [section]"
                 + " | export-match-search | fix-timeline <puuid> | fix-timeline-patch <patch> [evolve] | test-matchups <puuid> <shard>");
-        if (modules.sounds())
+        if (has(BotModule.SOUNDS))
             operations.add("sound <operation>");
-        if (modules.api())
+        if (has(BotModule.API))
             operations.add("generate apikey <name> | revoke apikey <name> | generate personalkey <name>"
                 + " | revoke personalkey <name> | cleanup auth");
 

@@ -91,7 +91,7 @@ final class SettingsLoader {
         ServiceSettings services = bind(resolveCredentials(serviceData, credentials), ServiceSettings.class, "settings");
         BotSettings bot = bind(resolveCredentials(document.path("bots").path(botName), credentials), BotSettings.class, "selected bot");
         Settings.Runtime app = new Settings.Runtime(Boolean.parseBoolean(runtime.getProperty("testing")), runtime.getProperty("host"), botName);
-        if (!bot.getModules().api())
+        if (!BotModule.enabled(bot.getModules()).contains(BotModule.API))
             return new Settings(app, null, bot, services);
 
         Properties api = readProperties(directory.resolve("spring.properties"), false);

@@ -15,7 +15,7 @@ import org.junit.Test;
 import com.jagrosh.jdautilities.command.Command;
 import com.jagrosh.jdautilities.command.SlashCommand;
 import com.safjnest.bot.events.EventUtils;
-import com.safjnest.config.BotModules;
+import com.safjnest.config.BotModule;
 import com.safjnest.config.BotModulesProfilesTest;
 import com.safjnest.config.BotSettings;
 
@@ -65,7 +65,7 @@ public class BotWiringTest {
 
     // ============================================================================
 
-    private static Set<String> commands(BotModules modules) throws ReflectiveOperationException {
+    private static Set<String> commands(Set<BotModule> modules) throws ReflectiveOperationException {
         BotSettings settings = new BotSettings();
         settings.setMaxPrime(1000);
         set("settings", settings);
@@ -89,7 +89,7 @@ public class BotWiringTest {
             assertEquals(command + " in " + commands, present, commands.contains(command));
     }
 
-    private static void assertInteractions(BotModules modules, String... enabled) throws ReflectiveOperationException {
+    private static void assertInteractions(Set<BotModule> modules, String... enabled) throws ReflectiveOperationException {
         set("modules", modules);
         Set<String> allowed = Set.of(enabled);
 
@@ -107,7 +107,8 @@ public class BotWiringTest {
     }
 
     private static void set(String name, Object value) throws ReflectiveOperationException {
-        Field field = Bot.class.getDeclaredField(name);
+        Class<?> owner = name.equals("modules") ? BotModule.class : Bot.class;
+        Field field = owner.getDeclaredField(name.equals("modules") ? "active" : name);
         field.setAccessible(true);
         field.set(null, value);
     }

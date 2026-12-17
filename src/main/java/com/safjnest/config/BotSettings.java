@@ -2,6 +2,7 @@ package com.safjnest.config;
 
 import java.awt.Color;
 import java.util.List;
+import java.util.Map;
 
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import com.safjnest.utils.ColorDeserializer;
@@ -31,5 +32,5 @@ public class BotSettings {
     private Integer maxPremiumPlaylists;
     private Integer maxPremiumPlaylistSize;
     private String info;
-    private BotModules modules = BotModules.NONE;
+    private Map<BotModule, Boolean> modules = Map.of();
 }

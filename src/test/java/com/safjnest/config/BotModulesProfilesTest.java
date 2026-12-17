@@ -9,10 +9,13 @@ import static org.junit.Assume.assumeTrue;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.EnumSet;
 import java.util.Map;
+import java.util.Set;
 
 import org.junit.Test;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
@@ -23,9 +26,9 @@ import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 public class BotModulesProfilesTest {
     private static final ObjectMapper YAML = new ObjectMapper(new YAMLFactory());
 
-    public static final BotModules BEEBOT = new BotModules(true, true, true, true, true, true, true, true, true, true);
-    public static final BotModules UDID = new BotModules(false, true, true, false, false, false, false, false, false, false);
-    public static final BotModules MUSIC = new BotModules(false, false, false, true, true, false, false, false, false, false);
+    public static final Set<BotModule> BEEBOT = EnumSet.allOf(BotModule.class);
+    public static final Set<BotModule> UDID = EnumSet.of(BotModule.LOL, BotModule.OWNER);
+    public static final Set<BotModule> MUSIC = EnumSet.of(BotModule.MUSIC, BotModule.SOUNDS, BotModule.AUDIO);
 
     @Test
     public void exampleProfilesDeclareTheExpectedModules() throws IOException {
@@ -42,17 +45,17 @@ public class BotModulesProfilesTest {
 
     @Test
     public void leagueJobsRequireLeague() {
-        BotModules modules = new BotModules(false, false, false, false, false, false, false, false, true, true);
+        Set<BotModule> modules = BotModule.enabled(Map.of(BotModule.TRACKER, true, BotModule.LEAGUE_JOBS, true));
 
-        assertFalse(modules.tracker());
-        assertFalse(modules.leagueJobs());
+        assertFalse(modules.contains(BotModule.TRACKER));
+        assertFalse(modules.contains(BotModule.LEAGUE_JOBS));
     }
 
     @Test
     public void profileWithoutApiDropsTheApiSection() throws IOException {
         Settings settings = load("udid", "lol: true");
 
-        assertFalse(settings.modules().api());
+        assertFalse(settings.modules().contains(BotModule.API));
         assertEquals(Integer.valueOf(8080), settings.api().port());
         assertNull(settings.api().cdnUrl());
         assertNull(settings.runtime().observability().opsBearerToken());
@@ -62,7 +65,7 @@ public class BotModulesProfilesTest {
     public void profileWithApiKeepsTheApiSection() throws IOException {
         Settings settings = load("beebot", "api: true");
 
-        assertTrue(settings.modules().api());
+        assertTrue(settings.modules().contains(BotModule.API));
         assertEquals(Integer.valueOf(9999), settings.api().port());
         assertEquals("https://cdn.test", settings.api().cdnUrl());
         assertEquals("ops-test", settings.runtime().observability().opsBearerToken());
@@ -72,7 +75,7 @@ public class BotModulesProfilesTest {
     public void profileWithoutModulesStartsOnlyTheCore() throws IOException {
         Settings settings = load("core", null);
 
-        assertEquals(new BotModules(false, false, false, false, false, false, false, false, false, false), settings.modules());
+        assertEquals(Set.of(), settings.modules());
     }
 
     // ============================================================================
@@ -85,11 +88,11 @@ public class BotModulesProfilesTest {
         assertEquals("beebot music", MUSIC, modules(bots, "beebot music"));
     }
 
-    private static BotModules modules(JsonNode bots, String profile) throws IOException {
+    private static Set<BotModule> modules(JsonNode bots, String profile) throws IOException {
         JsonNode modules = bots.path(profile).path("modules");
         assertTrue("Missing bot." + profile + ".modules", modules.isObject());
 
-        return YAML.treeToValue(modules, BotModules.class);
+        return BotModule.enabled(YAML.convertValue(modules, new TypeReference<Map<BotModule, Boolean>>() {}));
     }
 
     private static Settings load(String profile, String module) throws IOException {

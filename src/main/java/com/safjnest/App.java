@@ -1,12 +1,14 @@
 package com.safjnest;
 
+import static com.safjnest.config.BotModule.has;
+
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
 import com.safjnest.bot.Bot;
 import com.safjnest.bot.Chronos;
 import com.safjnest.bot.audio.SoundFiles;
-import com.safjnest.config.BotModules;
+import com.safjnest.config.BotModule;
 import com.safjnest.config.R2Settings;
 import com.safjnest.config.Settings;
 import com.safjnest.database.R2;
@@ -51,18 +53,17 @@ public final class App {
     }
 
     private static void start(Settings settings) {
-        BotModules modules = settings.modules();
-        if (modules.sounds() || modules.api()) {
+        if (has(BotModule.SOUNDS) || has(BotModule.API)) {
             R2Settings r2 = settings.services().getR2();
             R2.configure(r2);
             SoundFiles.configure(r2);
         }
 
-        if (modules.lol()) {
+        if (has(BotModule.LOL)) {
             StaticDataService.warmUp();
             staticDataRefresh = Chronos.scheduleWithFixedDelay(StaticDataService::refresh, 1, 1, TimeUnit.HOURS);
             QueueHandler.start();
-            if (modules.leagueJobs()) {
+            if (has(BotModule.LEAGUE_JOBS)) {
                 if (!settings.runtime().testing())
                     LeagueMetricsStore.refresh();
                 leagueMetricsRefresh = Chronos.scheduleAtFixedRate(LeagueMetricsStore::refresh, 10, 10, TimeUnit.SECONDS);
@@ -71,14 +72,14 @@ public final class App {
             }
         }
 
-        if (modules.api())
+        if (has(BotModule.API))
             springServer = startSpring(settings.api());
-        if (modules.alerts())
+        if (has(BotModule.ALERTS))
             TwitchClient.init();
 
         bot = new Bot();
         bot.il_risveglio_della_bestia();
-        if (modules.leagueJobs()) {
+        if (has(BotModule.LEAGUE_JOBS)) {
             lolEvents = new RedisEventHandler();
             lolEvents.start();
         }
@@ -126,8 +127,7 @@ public final class App {
             lolEvents.close();
         if (bot != null) bot.distruzione_demoniaca();
 
-        BotModules modules = Settings.get().modules();
-        if (modules.lol()) {
+        if (has(BotModule.LOL)) {
             MatchService.shutdownHistoryImports();
             QueueHandler.shutdown();
             SyncScheduler.shutdown();
@@ -136,7 +136,7 @@ public final class App {
             MongoDB.close();
         }
 
-        if (modules.sounds() || modules.api())
+        if (has(BotModule.SOUNDS) || has(BotModule.API))
             R2.getInstance().close();
     }
 

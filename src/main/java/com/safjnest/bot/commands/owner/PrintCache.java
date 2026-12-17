@@ -1,5 +1,7 @@
 package com.safjnest.bot.commands.owner;
 
+import static com.safjnest.config.BotModule.has;
+
 
 
 import java.util.ArrayList;
@@ -17,7 +19,7 @@ import com.safjnest.utils.twitch.TwitchClient;
 import net.dv8tion.jda.api.entities.channel.middleman.MessageChannel;
 
 import com.safjnest.bot.Bot;
-import com.safjnest.config.BotModules;
+import com.safjnest.config.BotModule;
 import com.safjnest.bot.cache.managers.GenericCache;
 import com.safjnest.bot.cache.managers.GuildCache;
 import com.safjnest.bot.cache.managers.SoundCache;
@@ -65,9 +67,8 @@ public class PrintCache extends Command {
             return;
         }
 
-        BotModules modules = Bot.getModules();
-        if ((args[0].equals("sound") || args[0].equals("soundsize")) && !modules.sounds()
-                || args[0].equals("twitch") && !modules.alerts())
+        if ((args[0].equals("sound") || args[0].equals("soundsize")) && !has(BotModule.SOUNDS)
+                || args[0].equals("twitch") && !has(BotModule.ALERTS))
             return;
 
         switch (args[0]) {
@@ -95,7 +96,7 @@ public class PrintCache extends Command {
             case "clear":
                 GuildCache.getInstance().clear();
                 UserCache.getInstance().clear();
-                if (modules.sounds())
+                if (has(BotModule.SOUNDS))
                     SoundCache.getInstance().clear();
                 event.reply("Cache cleared");
                 break;
@@ -122,7 +123,7 @@ public class PrintCache extends Command {
         String header = "**Tier god information about the insane beebots cache**```" + "Total Streamer: " + streamers.getSize() + " / " + streamers.getMaxSize() + "\n"
             + "Other bot information\n"
             + "Total Emojis: " + CustomEmojiHandler.getEmojis().size() + "\n"
-            + (Bot.getModules().lol() ? "League Version: " + PatchUtils.getPatch() : "") + "```";
+            + (has(BotModule.LOL) ? "League Version: " + PatchUtils.getPatch() : "") + "```";
         cache.add(0, header);
 
         MessageChannel channel = event.getChannel();
@@ -166,7 +167,7 @@ public class PrintCache extends Command {
             }
         }
         String soundStats = "";
-        if (Bot.getModules().sounds()) {
+        if (has(BotModule.SOUNDS)) {
             SoundCache sounds = SoundCache.getInstance();
             soundStats = "Total Sounds: " + sounds.getSize() + " / " + sounds.getMaxSize() + "\n";
         }
@@ -179,7 +180,7 @@ public class PrintCache extends Command {
             + "Total BlackList: " + totalBlackList + "\n\n"
             + "Other bot information\n"
             + "Total Emojis: " + CustomEmojiHandler.getEmojis().size() + "\n"
-            + (Bot.getModules().lol() ? "League Version: " + PatchUtils.getPatch() : "") + "```";
+            + (has(BotModule.LOL) ? "League Version: " + PatchUtils.getPatch() : "") + "```";
         cache.add(0, header);
 
         MessageChannel channel = event.getChannel();
@@ -196,8 +197,7 @@ public class PrintCache extends Command {
         for(UserData ud : UserCache.getInstance().values()) {
             long time = UserCache.getInstance().expiresAfter(ud.getId());
 
-            BotModules modules = Bot.getModules();
-            Map<String, Summoner> lolAccounts = modules.lol() ? ud.getRiotAccounts() : Map.of();
+            Map<String, Summoner> lolAccounts = has(BotModule.LOL) ? ud.getRiotAccounts() : Map.of();
             String lolAccountsString = "";
             if(lolAccounts == null || lolAccounts.isEmpty()) {
                 lolAccountsString = "Zero accounts\n";
@@ -211,10 +211,10 @@ public class PrintCache extends Command {
 
 
             msg += "**" + ud.getName() + "** expires " + "<t:" + ((time + System.currentTimeMillis())/1000) + ":R>" + "```"
-                + (modules.sounds() ? "GlobalGreet: " + ud.getGlobalGreet() + "\n"
+                + (has(BotModule.SOUNDS) ? "GlobalGreet: " + ud.getGlobalGreet() + "\n"
                     + "GuildGreet: " + ud.getGreets().size() + "\n" : "")
                 + "Aliases: " + ud.getAliases().size() + "\n"
-                + (modules.lol() ? "Lol: " + lolAccountsString : "") + "```";
+                + (has(BotModule.LOL) ? "Lol: " + lolAccountsString : "") + "```";
             cache.add(msg);
             msg = "";
         }
@@ -225,7 +225,7 @@ public class PrintCache extends Command {
             + "Total Users: " + UserCache.getInstance().getSize() + " / " + UserCache.getInstance().getMaxSize() + "\n"
             + "Other bot information\n"
             + "Total Emojis: " + CustomEmojiHandler.getEmojis().size() + "\n"
-            + (Bot.getModules().lol() ? "League Version: " + PatchUtils.getPatch() : "") + "```";
+            + (has(BotModule.LOL) ? "League Version: " + PatchUtils.getPatch() : "") + "```";
         cache.add(0, header);
 
         MessageChannel channel = event.getChannel();
@@ -263,7 +263,7 @@ public class PrintCache extends Command {
         + "Total Sounds: " + ss.getSize() + " / " + ss.getMaxSize() + "\n"
         + "Other bot information\n"
         + "Total Emojis: " + CustomEmojiHandler.getEmojis().size() + "\n"
-        + (Bot.getModules().lol() ? "League Version: " + PatchUtils.getPatch() : "") + "```";
+        + (has(BotModule.LOL) ? "League Version: " + PatchUtils.getPatch() : "") + "```";
 
         cache.add(0, header);
 

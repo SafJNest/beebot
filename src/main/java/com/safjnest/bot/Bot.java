@@ -5,8 +5,11 @@
  */
 package com.safjnest.bot;
 
+import static com.safjnest.config.BotModule.has;
+
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.function.Supplier;
 import java.awt.Color;
 import java.text.MessageFormat;
 import java.util.concurrent.ExecutorService;
@@ -66,7 +69,7 @@ import com.safjnest.bot.commands.queue.*;
 import com.safjnest.bot.commands.settings.*;
 import com.safjnest.bot.cache.managers.GuildCache;
 import com.safjnest.bot.events.*;
-import com.safjnest.config.BotModules;
+import com.safjnest.config.BotModule;
 import com.safjnest.config.BotSettings;
 import com.safjnest.bot.model.customemoji.CustomEmojiHandler;
 import com.safjnest.bot.model.guild.GuildData;
@@ -100,7 +103,6 @@ public class Bot {
     private static volatile JDA jda;
     private static String botID;
     private static BotSettings settings;
-    private static BotModules modules;
 
     private static CommandClient client;
 
@@ -117,7 +119,6 @@ public class Bot {
         //https://patorjk.com/software/taag/#p=display&c=c%2B%2B&f=Delta%20Corps%20Priest%201
 
         settings = Settings.get().bot();
-        modules = Settings.get().modules();
 
         BotLogger.warning(settings.getInfo());
 
@@ -130,7 +131,7 @@ public class Bot {
             .enableCache(CacheFlag.VOICE_STATE, CacheFlag.EMOJI, CacheFlag.STICKER, CacheFlag.ACTIVITY)
             .setEventPool(JDA_EVENT_EXECUTOR)
             .setCallbackPool(JDA_CALLBACK_EXECUTOR);
-        if (modules.audio())
+        if (has(BotModule.AUDIO))
             discord.setAudioModuleConfig(new AudioModuleConfig().withDaveSessionFactory(new JDaveSessionFactory()));
         jda = discord.build();
 
@@ -166,9 +167,9 @@ public class Bot {
             @Override
             public void onReady(ReadyEvent event) {
                 CustomEmojiHandler.loadEmoji();
-                if (modules.moderation())
+                if (has(BotModule.MODERATION))
                     AutomatedActionTimer.init();
-                if (modules.tracker())
+                if (has(BotModule.TRACKER))
                     TrackerScheduler.start();
                 BotLogger.info("Bot ready");
             }
@@ -203,13 +204,13 @@ public class Bot {
 
         jda.addEventListener(commands);
         jda.addEventListener(new EventHandler());
-        if (modules.moderation())
+        if (has(BotModule.MODERATION))
             jda.addEventListener(new EventHandlerBeebot());
         jda.addEventListener(new EventButtonHandler());
         jda.addEventListener(new EventAutoCompleteInteractionHandler(slashCommandsList));
         jda.addEventListener(new EventModalInteractionHandler());
         jda.addEventListener(new EventComponentsHandler());
-        if (modules.lol()) {
+        if (has(BotModule.LOL)) {
             jda.addEventListener(new LeagueEventHandler());
             BraveryReviewHandler bravery = new BraveryReviewHandler();
             jda.addEventListener(bravery);
@@ -221,31 +222,9 @@ public class Bot {
         ArrayList<Command> commands = new ArrayList<>();
         Collections.addAll(commands, new Ping(), new Help(), new Prefix());
 
-        if (modules.owner())
-            Collections.addAll(commands, new PrintCache(), new Ram(), new Shutdown(), new Restart(), new Query(),
-                new Test(), new ListGuild());
-        if (modules.lol()) {
-            Collections.addAll(commands, new Summoner(), new Augment(), new Livegame(), new Opgg(),
-                new UltimateBravery());
-            if (modules.owner() && modules.leagueJobs())
-                Collections.addAll(commands, new ChampionStats(), new TrackerStatus());
-        }
-        if (modules.alerts())
-            commands.add(new Leaderboard());
-        if (modules.moderation())
-            Collections.addAll(commands, new Clear(), new Ban(), new Unban(), new Kick(), new Mute(), new UnMute(),
-                new Nickname(), new RandomMove(), new VandalizeServer(), new Warn());
-        if (modules.utility())
-            Collections.addAll(commands, new ChannelInfo(), new ServerInfo(), new MemberInfo(), new EmojiInfo(),
-                new InviteBot(), new Image(), new Permissions(), new Calculator(), new Dice(), new Jelly(), new Alias(),
-                new QRCode(), new Chat(), new Omegle());
-        if (modules.audio())
-            Collections.addAll(commands, new Connect(), new Disconnect(), new Stop(), new Pause(), new Resume(),
-                new Player(), new Queue(), new Skip(), new Previous(), new JumpTo());
-        if (modules.music())
-            Collections.addAll(commands, new PlayYoutube(), new PlayYoutubeForce(), new TTS());
-        if (modules.sounds())
-            Collections.addAll(commands, new List(), new ListUser(), new PlaySound(), new Soundboard());
+        for (BotModule module : BotModule.active())
+            for (Supplier<? extends Command> command : prefixCommands(module))
+                commands.add(command.get());
 
         return commands;
     }
@@ -254,28 +233,56 @@ public class Bot {
         ArrayList<SlashCommand> commands = new ArrayList<>();
         Collections.addAll(commands, new Ping(), new Help(), new Prefix());
 
-        if (modules.lol())
-            Collections.addAll(commands, new Summoner(), new Augment(), new Livegame(), new Champion(), new Opgg(),
-                new Region(), new UltimateBravery(), new Item(), new Champions());
-        if (modules.moderation())
-            Collections.addAll(commands, new Clear(), new Ban(), new Unban(), new Kick(), new Move(), new Mute(),
-                new UnMute(), new Nickname(), new Blacklist(), new AutomatedAction(), new Warn());
-        if (modules.alerts())
-            Collections.addAll(commands, new Welcome(), new Leave(), new Boost(), new Twitch(), new Reward(), new LevelUp(),
-                new Leaderboard());
-        if (modules.utility())
-            Collections.addAll(commands, new Bug(), new ChannelInfo(), new Msg(), new ServerInfo(), new MemberInfo(),
-                new EmojiInfo(), new InviteBot(), new Image(), new Permissions(), new Omegle(), new Calculator(),
-                new Dice(), new Weather(), new APOD(), new SpecialChar(), new QRCode(), new Prime(settings.getMaxPrime()));
-        if (modules.audio())
-            Collections.addAll(commands, new Disconnect(), new Play(modules.music(), modules.sounds()),
-                new Search(modules.music(), modules.sounds()), new Stop(), new Pause(), new Resume(), new Player(),
-                new Queue(), new Skip(), new Previous(), new JumpTo());
-        if (modules.music())
-            Collections.addAll(commands, new Playlist(), new TTS(), new Voice(), new Spotify());
-        if (modules.sounds())
-            Collections.addAll(commands, new List(), new Sound(), new Soundboard(), new Greet());
+        for (BotModule module : BotModule.active())
+            for (Supplier<? extends SlashCommand> command : slashCommands(module))
+                commands.add(command.get());
 
+        return commands;
+    }
+
+    private static Supplier<? extends Command>[] prefixCommands(BotModule module) {
+        return switch (module) {
+            case OWNER -> commands(PrintCache::new, Ram::new, Shutdown::new, Restart::new, Query::new, Test::new,
+                ListGuild::new);
+            case LOL -> commands(Summoner::new, Augment::new, Livegame::new, Opgg::new, UltimateBravery::new);
+            case LEAGUE_JOBS -> commands(ChampionStats::new, TrackerStatus::new);
+            case ALERTS -> commands(Leaderboard::new);
+            case MODERATION -> commands(Clear::new, Ban::new, Unban::new, Kick::new, Mute::new, UnMute::new,
+                Nickname::new, RandomMove::new, VandalizeServer::new, Warn::new);
+            case UTILITY -> commands(ChannelInfo::new, ServerInfo::new, MemberInfo::new, EmojiInfo::new,
+                InviteBot::new, Image::new, Permissions::new, Calculator::new, Dice::new, Jelly::new, Alias::new,
+                QRCode::new, Chat::new, Omegle::new);
+            case AUDIO -> commands(Connect::new, Disconnect::new, Stop::new, Pause::new, Resume::new, Player::new,
+                Queue::new, Skip::new, Previous::new, JumpTo::new);
+            case MUSIC -> commands(PlayYoutube::new, PlayYoutubeForce::new, TTS::new);
+            case SOUNDS -> commands(List::new, ListUser::new, PlaySound::new, Soundboard::new);
+            case API, TRACKER -> commands();
+        };
+    }
+
+    private static Supplier<? extends SlashCommand>[] slashCommands(BotModule module) {
+        return switch (module) {
+            case LOL -> commands(Summoner::new, Augment::new, Livegame::new, Champion::new, Opgg::new, Region::new,
+                UltimateBravery::new, Item::new, Champions::new);
+            case MODERATION -> commands(Clear::new, Ban::new, Unban::new, Kick::new, Move::new, Mute::new,
+                UnMute::new, Nickname::new, Blacklist::new, AutomatedAction::new, Warn::new);
+            case ALERTS -> commands(Welcome::new, Leave::new, Boost::new, Twitch::new, Reward::new, LevelUp::new,
+                Leaderboard::new);
+            case UTILITY -> commands(Bug::new, ChannelInfo::new, Msg::new, ServerInfo::new, MemberInfo::new,
+                EmojiInfo::new, InviteBot::new, Image::new, Permissions::new, Omegle::new, Calculator::new, Dice::new,
+                Weather::new, APOD::new, SpecialChar::new, QRCode::new, () -> new Prime(settings.getMaxPrime()));
+            case AUDIO -> commands(Disconnect::new, () -> new Play(has(BotModule.MUSIC),
+                has(BotModule.SOUNDS)), () -> new Search(has(BotModule.MUSIC),
+                has(BotModule.SOUNDS)), Stop::new, Pause::new, Resume::new, Player::new, Queue::new,
+                Skip::new, Previous::new, JumpTo::new);
+            case MUSIC -> commands(Playlist::new, TTS::new, Voice::new, Spotify::new);
+            case SOUNDS -> commands(List::new, Sound::new, Soundboard::new, Greet::new);
+            case API, TRACKER, LEAGUE_JOBS, OWNER -> commands();
+        };
+    }
+
+    @SafeVarargs
+    private static <T> Supplier<? extends T>[] commands(Supplier<? extends T>... commands) {
         return commands;
     }
 
@@ -288,7 +295,7 @@ public class Bot {
         }
         JDA_EVENT_EXECUTOR.close();
         JDA_CALLBACK_EXECUTOR.close();
-        if (modules.audio())
+        if (has(BotModule.AUDIO))
             PlayerManager.resetGuildPlayback();
     }
 
@@ -303,10 +310,6 @@ public class Bot {
 
     public static BotSettings getSettings() {
         return settings;
-    }
-
-    public static BotModules getModules() {
-        return modules;
     }
 
     public static String getPrefix() {

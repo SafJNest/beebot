@@ -1,10 +1,11 @@
 package com.safjnest.bot.events;
 
+import static com.safjnest.config.BotModule.has;
+
 import java.util.Collections;
 
 import com.safjnest.App;
-import com.safjnest.bot.Bot;
-import com.safjnest.config.BotModules;
+import com.safjnest.config.BotModule;
 import com.safjnest.bot.chat.ChatHandler;
 import com.safjnest.bot.model.UserData;
 import com.safjnest.bot.model.guild.GuildData;
@@ -49,8 +50,7 @@ public class EventHandler extends ListenerAdapter {
 
     @Override
     public void onGuildVoiceUpdate(GuildVoiceUpdateEvent e) {
-        BotModules modules = Bot.getModules();
-        if (!modules.audio())
+        if (!has(BotModule.AUDIO))
             return;
 
         Guild guild = e.getGuild();
@@ -69,7 +69,7 @@ public class EventHandler extends ListenerAdapter {
         if (Functions.isBotAlone(connectChannel, channelLeft))
             Functions.handleBotLeave(guild);
         
-        if (modules.sounds() && !App.isTesting() && channelJoined != null && (afkChannel != null && channelJoined.getIdLong() != afkChannel.getIdLong()) &&
+        if (has(BotModule.SOUNDS) && !App.isTesting() && channelJoined != null && (afkChannel != null && channelJoined.getIdLong() != afkChannel.getIdLong()) &&
             (connectChannel == null || channelJoined.getId().equals(connectChannel.getId())) && !userJoined.isBot()) {
             Functions.handleGreetSound(channelJoined, userJoined, guild);
         }
@@ -78,23 +78,22 @@ public class EventHandler extends ListenerAdapter {
 
     @Override
     public void onMessageReceived(MessageReceivedEvent e) {
-        BotModules modules = Bot.getModules();
-        if ((!modules.alerts() && !modules.utility()) || e.getAuthor().isBot())
+        if ((!has(BotModule.ALERTS) && !has(BotModule.UTILITY)) || e.getAuthor().isBot())
             return;
 
         if (e.isFromType(ChannelType.PRIVATE)) {
-            if (modules.utility() && e.getJDA().getTextChannelById("1294052017815158804") != null)
+            if (has(BotModule.UTILITY) && e.getJDA().getTextChannelById("1294052017815158804") != null)
                 e.getJDA().getTextChannelById("1294052017815158804").sendMessage(e.getAuthor().getName() + "(" + e.getAuthor().getId() + "): " + e.getMessage().getContentDisplay()).queue();
             return;
         }
 
         GuildData guildData = GuildCache.getGuildOrPut(e.getGuild().getId());
-        if (modules.utility()) {
+        if (has(BotModule.UTILITY)) {
             UserData userData = UserCache.getUser(e.getAuthor().getId());
             Functions.handleAlias(guildData, userData, e);
             ChatHandler.relayMessage(e);
         }
-        if (modules.alerts())
+        if (has(BotModule.ALERTS))
             Functions.handleExperience(guildData, e);
     }
 
@@ -113,15 +112,15 @@ public class EventHandler extends ListenerAdapter {
         User newGuy = event.getUser();
         Guild guild = event.getGuild();
 
-        if (Bot.getModules().alerts())
+        if (has(BotModule.ALERTS))
             Functions.handleAlert(newGuy, guild, AlertType.WELCOME);
-        if (Bot.getModules().moderation())
+        if (has(BotModule.MODERATION))
             Functions.handleBlacklist(newGuy, guild);
     }
 
     @Override
     public void onGuildMemberRemove(GuildMemberRemoveEvent event){
-        if (!Bot.getModules().alerts())
+        if (!has(BotModule.ALERTS))
             return;
 
         User oldGuy = event.getUser();
@@ -132,7 +131,7 @@ public class EventHandler extends ListenerAdapter {
 
     @Override
     public void onGuildBan(GuildBanEvent event) {
-        if (!Bot.getModules().moderation())
+        if (!has(BotModule.MODERATION))
             return;
 
         User theGuy = event.getUser();
@@ -143,7 +142,7 @@ public class EventHandler extends ListenerAdapter {
 
     @Override
     public void onGuildUnban(GuildUnbanEvent event) {
-        if (!Bot.getModules().moderation())
+        if (!has(BotModule.MODERATION))
             return;
 
         User theGuy = event.getUser();
@@ -152,7 +151,7 @@ public class EventHandler extends ListenerAdapter {
 
     @Override
     public void onGuildMemberUpdateBoostTime(GuildMemberUpdateBoostTimeEvent event) {
-        if (!Bot.getModules().alerts())
+        if (!has(BotModule.ALERTS))
             return;
 
         User theGuy = event.getUser();
@@ -163,7 +162,7 @@ public class EventHandler extends ListenerAdapter {
 
     @Override
     public void onChannelDelete(ChannelDeleteEvent event){
-        if (!Bot.getModules().alerts())
+        if (!has(BotModule.ALERTS))
             return;
 
         if(!event.getChannelType().isAudio()){
@@ -173,7 +172,7 @@ public class EventHandler extends ListenerAdapter {
 
     @Override
     public void onRoleDelete(RoleDeleteEvent event){
-        if (!Bot.getModules().alerts())
+        if (!has(BotModule.ALERTS))
             return;
 
         Functions.handleRoleDeleteAlert(event.getGuild(), event.getRole().getId());
@@ -181,7 +180,7 @@ public class EventHandler extends ListenerAdapter {
 
     @Override
     public void onChannelCreate(ChannelCreateEvent event){      
-        if (!Bot.getModules().moderation())
+        if (!has(BotModule.MODERATION))
             return;
 
         if (GuildCache.getGuildOrPut(event.getGuild()).hasMutedRole()) {

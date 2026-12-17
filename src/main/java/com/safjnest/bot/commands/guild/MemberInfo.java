@@ -1,5 +1,7 @@
 package com.safjnest.bot.commands.guild;
 
+import static com.safjnest.config.BotModule.has;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -22,7 +24,7 @@ import net.dv8tion.jda.api.interactions.commands.OptionType;
 import net.dv8tion.jda.api.interactions.commands.build.OptionData;
 
 import com.safjnest.bot.Bot;
-import com.safjnest.config.BotModules;
+import com.safjnest.config.BotModule;
 import com.safjnest.bot.cache.managers.UserCache;
 import com.safjnest.database.sql.QueryRecord;
 import com.safjnest.database.sql.database.BotDB;
@@ -62,7 +64,6 @@ public class MemberInfo extends SlashCommand {
 
         String permissionNames = PermissionHandler.getFilteredPermissionNames(mentionedMember).toString();
 
-        BotModules modules = Bot.getModules();
         List<String> activityNames = new ArrayList<String>();
         mentionedMember.getActivities().forEach(activity -> activityNames.add(activity.getName()));
 
@@ -109,7 +110,7 @@ public class MemberInfo extends SlashCommand {
                 : permissionNames.substring(1, permissionNames.length() - 1)) + " "
         + "```", false);
         
-        if (modules.lol()) {
+        if (has(BotModule.LOL)) {
             Map<String, Summoner> accounts = UserCache.getUser(mentionedMember.getId()).getRiotAccounts();
             List<String> riotIds = new ArrayList<>();
             for (Summoner account : accounts.values())
@@ -121,7 +122,7 @@ public class MemberInfo extends SlashCommand {
             eb.addField("League Of Legends Account [" + accounts.size() + "]", "```" + summary + "```", false);
         }
 
-        if (modules.alerts()) {
+        if (has(BotModule.ALERTS)) {
             QueryRecord userExp = BotDB.getUserExp(mentionedMember.getId(), guild.getId());
             int exp = userExp == null ? 0 : userExp.getAsInt("experience");
             int lvl = userExp == null ? 0 : userExp.getAsInt("level");
@@ -132,7 +133,7 @@ public class MemberInfo extends SlashCommand {
             eb.addField("Total messages sent", "```" + msg + "```", true);
         }
 
-        if (modules.sounds()) {
+        if (has(BotModule.SOUNDS)) {
             SoundDB sounds = SoundDB.get();
             eb.addField("Total Sounds Uploaded", "```" + sounds.getSoundsUploadedByUserCount(mentionedMember.getId())
                 + "```", true);
