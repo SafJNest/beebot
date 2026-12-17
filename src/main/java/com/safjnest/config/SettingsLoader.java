@@ -110,8 +110,12 @@ final class SettingsLoader {
                 throw new IllegalStateException("Expected a configuration object in " + source);
 
             return document;
+        } catch (JsonProcessingException failure) {
+            int line = failure.getLocation() == null ? -1 : failure.getLocation().getLineNr();
+            throw new IllegalStateException("Invalid configuration in " + source + " at line " + line);
         } catch (IOException failure) {
-            throw new IllegalStateException("Could not read configuration from " + source);
+            throw new IllegalStateException("Could not read configuration from " + source + " ("
+                + failure.getClass().getSimpleName() + ")");
         }
     }
 
