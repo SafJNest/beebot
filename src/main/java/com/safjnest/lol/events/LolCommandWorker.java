@@ -9,6 +9,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
 
@@ -16,7 +17,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.safjnest.database.redis.RedisClient;
-import com.safjnest.lol.events.LolEvents.JobStatus;
+import com.safjnest.lol.events.LolEvents.Entry;
+import com.safjnest.lol.events.LolEvents.Error;
 import com.safjnest.lol.events.LolEvents.Request;
 import com.safjnest.utils.JsonCodec;
 
@@ -51,23 +53,23 @@ final class LolCommandWorker implements AutoCloseable {
         return 1
         """;
 
+    /** Runs the job again in 30 seconds; after six attempts it ends with {@code error}. */
     static final class RetryCommand extends RuntimeException {
-        private final String resourceId;
-        private final String error;
+        private final Error error;
 
-        RetryCommand(String resourceId, String error, Throwable cause) {
+        RetryCommand(Error error, Throwable cause) {
             super(cause);
-            this.resourceId = resourceId;
             this.error = error;
         }
     }
 
+    /** Returns the job result. A known failure throws {@link LolEvents.Failure}. */
     @FunctionalInterface
     interface Command {
-        JobStatus run(Request request, CommandContext context) throws InterruptedException, ExecutionException;
+        Object run(Request request, CommandContext context) throws InterruptedException, ExecutionException;
     }
 
-    record CommandContext(Consumer<JobStatus> progress, UnaryOperator<String> pinPatch) {}
+    record CommandContext(Consumer<Object> progress, UnaryOperator<String> pinPatch) {}
 
     private final Map<String, Command> handlers = new HashMap<>();
     private final String leaseToken = UUID.randomUUID().toString();
@@ -158,15 +160,17 @@ final class LolCommandWorker implements AutoCloseable {
         try (Jedis client = RedisClient.openListenerConnection()) {
             requireLease(client);
             String key = request == null ? RedisEventKeys.INVALID_COMMAND : RedisEventKeys.job(request.requestId());
-            JobStatus result = request == null ? null : JsonCodec.fromJson(client.get(key), JobStatus.class);
-            if (request != null && (result == null || !"READY".equals(result.status()) && !"FAILED".equals(result.status()))) {
+            Entry stored = request == null ? null : JsonCodec.fromJson(client.get(key), Entry.class);
+            Entry result = null;
+            if (request != null && (stored == null || !stored.terminal())) {
                 if (client.exists(RedisEventKeys.jobRetry(key)))
                     return;
-                saveRunning(client, key, new JobStatus(request.requestId(), "RUNNING", null, null, null, null));
+                Entry running = Entry.running(request.requestId(), request.type(), request.payload(),
+                    stored == null ? null : stored.createdAt());
+                save(client, key, running);
+                index(client, running);
                 try {
-                    result = run(client, key, request);
-                } catch (IllegalArgumentException invalid) {
-                    result = JobStatus.failed(request, "INVALID_REQUEST");
+                    result = run(client, key, request, running);
                 } catch (RetryCommand retry) {
                     long attempts = client.incr(RedisEventKeys.jobAttempts(key));
                     client.expire(RedisEventKeys.jobAttempts(key), RedisEventKeys.JOB_TTL_SECONDS);
@@ -174,19 +178,12 @@ final class LolCommandWorker implements AutoCloseable {
                         client.setex(RedisEventKeys.jobRetry(key), 30, "1");
                         return;
                     }
-                    result = new JobStatus(request.requestId(), "FAILED", retry.resourceId,
-                        null, null, retry.error);
+                    result = running.failed(retry.error);
                 } catch (JedisException redisUnavailable) {
                     throw redisUnavailable;
                 } catch (InterruptedException stopped) {
                     Thread.currentThread().interrupt();
                     return;
-                } catch (com.safjnest.exception.Exception domainError) {
-                    LOG.debug("LoL Redis command {} rejected", request.requestId());
-                    result = JobStatus.failed(request, "REQUEST_REJECTED");
-                } catch (RuntimeException | ExecutionException failure) {
-                    LOG.warn("LoL Redis command {} failed ({})", request.requestId(), failure.getClass().getSimpleName());
-                    result = JobStatus.failed(request, "WORK_FAILED");
                 }
             }
 
@@ -198,18 +195,43 @@ final class LolCommandWorker implements AutoCloseable {
         }
     }
 
+    /** Returns the terminal entry, keeping the last progress the handler reported. */
+    private Entry run(Jedis client, String key, Request request, Entry running) throws InterruptedException {
+        Command handler = handlers.get(request.type());
+        if (handler == null)
+            return running.failed(Error.of("UNKNOWN_COMMAND", "The command type is not supported.", null));
+
+        AtomicReference<Entry> current = new AtomicReference<>(running);
+        CommandContext context = new CommandContext(value -> save(client, key, current.updateAndGet(job -> job.progress(value))),
+            patch -> pinPatch(client, key, patch));
+        try {
+            return current.get().ready(handler.run(request, context));
+        } catch (RetryCommand | JedisException | InterruptedException passThrough) {
+            throw passThrough;
+        } catch (RuntimeException | ExecutionException failure) {
+            Error error = Error.from(failure);
+            if ("WORK_FAILED".equals(error.code()))
+                LOG.warn("LoL Redis command {} failed ({})", request.requestId(), failure.getClass().getSimpleName());
+            return current.get().failed(error);
+        }
+    }
+
+    /** Lists the job under the bot that took it, most recent first. */
+    private void index(Jedis client, Entry running) {
+        if (running.owner() == null)
+            return;
+
+        String key = RedisEventKeys.ownerJobs(running.owner());
+        String id = running.id().toString();
+        client.lrem(key, 0, id);
+        client.lpush(key, id);
+        client.ltrim(key, 0, RedisEventKeys.OWNER_JOBS_LIMIT - 1);
+        client.expire(key, RedisEventKeys.JOB_TTL_SECONDS);
+    }
+
     private void requireLease(Jedis client) {
         if (!leaseToken.equals(client.get(RedisEventKeys.COMMAND_WORKER)))
             throw new JedisException("LoL command lease expired");
-    }
-
-    private JobStatus run(Jedis client, String key, Request request) throws InterruptedException, ExecutionException {
-        Command handler = handlers.get(request.type());
-        if (handler == null)
-            return JobStatus.failed(request, "UNKNOWN_COMMAND");
-
-        return handler.run(request, new CommandContext(status -> saveRunning(client, key, status),
-            patch -> pinPatch(client, key, patch)));
     }
 
     private String pinPatch(Jedis client, String key, String patch) {
@@ -219,7 +241,7 @@ final class LolCommandWorker implements AutoCloseable {
         return client.get(patchKey);
     }
 
-    private void saveRunning(Jedis client, String key, JobStatus status) {
+    private void save(Jedis client, String key, Entry status) {
         String update = "if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end;"
             + "redis.call('SET', KEYS[2], ARGV[2]); return 1";
         if (!Long.valueOf(1).equals(client.eval(update, List.of(RedisEventKeys.COMMAND_WORKER, key), List.of(leaseToken, JsonCodec.toJson(status)))))

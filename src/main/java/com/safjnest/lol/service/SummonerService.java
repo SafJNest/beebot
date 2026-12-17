@@ -98,8 +98,11 @@ public final class SummonerService {
     }
 
     public static CompletableFuture<String> resolveSummonerFromRedis(String puuid, LeagueShard shard) {
-        return getAsync(puuid, shard).thenApply(profile ->
-            profile == null && isMissing(puuid, shard) ? "NOT_FOUND" : null);
+        return getAsync(puuid, shard).thenApply(profile -> {
+            if (profile != null)
+                return profile.puuid();
+            return isMissing(puuid, shard) ? "NOT_FOUND" : null;
+        });
     }
 
     public static CompletableFuture<String> resolveSummonerFromRedis(String name, String tag, LeagueShard shard) {

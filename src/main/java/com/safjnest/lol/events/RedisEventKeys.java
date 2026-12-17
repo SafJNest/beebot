@@ -15,7 +15,7 @@ public final class RedisEventKeys {
     static final String LIVE_GAME_LOOKUP = "live-game.lookup";
     static final String SUMMONER_RESOLVE = "summoner.resolve";
     static final String PROFILE_HYDRATE = "profile.hydrate";
-    static final String MATCH_ENSURE = "match.ensure";
+    public static final String MATCH_ENSURE = "match.ensure";
     static final String PROFILE_ANALYTICS_ENSURE = "profile-analytics.ensure";
     static final String CHAMPION_ANALYTICS_ENSURE = "champion-analytics.ensure";
     static final String LEADERBOARD_ENSURE_INDEX = "leaderboard.ensure-index";
@@ -27,6 +27,8 @@ public final class RedisEventKeys {
     public static final int LIVE_TTL_SECONDS = 30;
     public static final int LOOKUP_TTL_SECONDS = 60;
     static final int JOB_TTL_SECONDS = 86_400;
+    static final int REQUEST_TTL_SECONDS = 3_600;
+    static final int OWNER_JOBS_LIMIT = 128;
 
     private RedisEventKeys() {}
 
@@ -35,7 +37,7 @@ public final class RedisEventKeys {
     }
 
     public static String lookupResult(String kind, LeagueShard shard, String identity) {
-        return "iodid:lookup:" + kind + ":" + shard.name() + ":" + identity;
+        return "registry:lookup:" + kind + ":" + shard.name() + ":" + identity;
     }
 
     static String jobRequest(String job) {
@@ -55,6 +57,10 @@ public final class RedisEventKeys {
     }
 
     static String job(UUID id) {
-        return "iodid:job:" + id;
+        return "registry:job:" + id;
+    }
+
+    static String ownerJobs(String owner) {
+        return "registry:owner:" + owner + ":jobs";
     }
 }

@@ -436,17 +436,23 @@ public final class Registry {
         return RedisClient.get(redisKey(UUID.fromString(instanceId).toString(), "active"), ActiveSnapshot.class);
     }
 
-    private void publishSnapshot() {
+    /** Discord ID of the bot running this process, or null while it is still connecting. */
+    public static String owner() {
         JDA discord = Bot.getJDA();
         if (discord == null)
-            return;
+            return null;
 
-        String owner;
         try {
-            owner = discord.getSelfUser().getId();
+            return discord.getSelfUser().getId();
         } catch (IllegalStateException connecting) {
-            return;
+            return null;
         }
+    }
+
+    private void publishSnapshot() {
+        String owner = owner();
+        if (owner == null)
+            return;
         ActiveSnapshot snapshot;
         List<JobDetail> completed;
         synchronized (this) {

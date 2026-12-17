@@ -24,6 +24,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.safjnest.database.nosql.MongoDB;
 import com.safjnest.database.redis.RedisClient;
 import com.safjnest.database.redis.RedisKey;
+import com.safjnest.lol.events.LolEvents;
 import com.safjnest.lol.events.RedisEventKeys;
 import com.safjnest.database.sql.QueryRecord;
 import com.safjnest.lol.model.ApiResult;
@@ -226,7 +227,7 @@ public final class MatchService {
                     return match;
                 }
                 if (response instanceof Pair<?, ?> error && Integer.valueOf(404).equals(error.getKey())) {
-                    RedisClient.setValue(RedisEventKeys.lookupResult("match", shard, gameId), "NOT_FOUND", RedisEventKeys.LOOKUP_TTL_SECONDS);
+                    lookupFailed(shard, gameId, "NOT_FOUND", "Riot has no match with this ID.");
                     return null;
                 }
                 throw new IllegalStateException("Riot match lookup failed");
@@ -676,9 +677,15 @@ public final class MatchService {
         LOLMatch source = fetchAsync(gameId, shard, task.priority()).join();
         MatchImport result = insertForImport(source, task.priority());
         if (result.outcome() == ImportOutcome.SKIPPED && source != null && MatchUtils.isRemake(source))
-            RedisClient.setValue(RedisEventKeys.lookupResult("match", shard, gameId), "EXCLUDED", RedisEventKeys.LOOKUP_TTL_SECONDS);
+            lookupFailed(shard, gameId, "EXCLUDED", "Remakes are not stored.");
         recordImport(task, gameId, result.outcome());
         return result;
+    }
+
+    private static void lookupFailed(LeagueShard shard, String gameId, String code, String message) {
+        LolEvents.Entry.running(null, RedisEventKeys.MATCH_ENSURE, Map.of("gameId", gameId), null)
+            .failed(LolEvents.Error.of(code, message, null))
+            .store(RedisEventKeys.lookupResult("match", shard, gameId), RedisEventKeys.LOOKUP_TTL_SECONDS);
     }
 
     private static MatchImport insertForImport(LOLMatch source, JobPriority priority) {

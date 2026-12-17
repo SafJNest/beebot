@@ -11,7 +11,9 @@ Questo documento descrive il codice nel checkout Beebot e nella patch BeeGraph. 
 | Canale `iodid:events:request` | BeeGraph | `RedisEventHandler` in Beebot | Una stringa JSON con `type`, `requestId` UUID e `payload`. Il campo `type` identifica una delle sette richieste. |
 | Canale `iodid:events:live-ready` | Beebot | BeeGraph | Una **stringa semplice** con la chiave dello snapshot, per esempio `iodid:live:EUW1:player`. |
 | Stream `iodid:commands` | BeeGraph | `LolCommandWorker` in Beebot, gruppo `league` | Una voce Stream con ID Redis e campo `request`. Il valore di `request` è lo stesso envelope JSON. |
-| Chiave `iodid:job:<requestId>` | BeeGraph all'accettazione, poi Beebot | BeeGraph tramite `job(id:)` | Lo stato del comando con eventuale progresso, ID del risultato o errore. Si legge con `GET` o GraphQL. |
+| Chiave `registry:job:<requestId>` | BeeGraph all'accettazione, poi Beebot | BeeGraph tramite `job(id:)` | La voce di registro di ogni comando Stream e di ogni richiesta Pub/Sub. |
+| Chiave `registry:owner:<ownerId>:jobs` | Beebot | Chi controlla un bot | Lista degli ID dei job presi da quel bot, i più recenti per primi, al massimo 128, TTL 24 h. |
+| Chiave `registry:lookup:<kind>:<shard>:<identità>` | Beebot | BeeGraph | L'esito di un lookup, con la stessa voce di registro. |
 
 ```json
 {
@@ -29,7 +31,49 @@ Per osservare richieste e notifiche, si può aprire `redis-cli` sull'istanza con
 SUBSCRIBE iodid:events:request iodid:events:live-ready
 ```
 
-In una seconda sessione, `XREAD BLOCK 10000 STREAMS iodid:commands $` mostra le nuove voci dello Stream senza entrare nel gruppo del worker. Da lì il `requestId` permette di leggere lo stato con `GET iodid:job:<requestId>` anche dopo la rimozione della voce dallo Stream.
+In una seconda sessione, `XREAD BLOCK 10000 STREAMS iodid:commands $` mostra le nuove voci dello Stream senza entrare nel gruppo del worker. Da lì il `requestId` permette di leggere lo stato con `GET registry:job:<requestId>` anche dopo la rimozione della voce dallo Stream.
+
+## Voce di registro
+
+Job dello Stream, richieste Pub/Sub ed esiti dei lookup usano sempre lo stesso body:
+
+```json
+{
+  "id": "550e8400-e29b-41d4-a716-446655440000",
+  "type": "summoner.resolve",
+  "owner": "1234567890",
+  "payload": { "shard": "EUW1", "gameName": "Sunyx", "tagLine": "0117" },
+  "status": "FAILED",
+  "progress": null,
+  "result": null,
+  "error": {
+    "code": "RIOT_UNAVAILABLE",
+    "message": "Riot did not answer.",
+    "cause": "IllegalStateException: Riot account lookup failed",
+    "traceId": null
+  },
+  "createdAt": "2026-12-17T13:00:00Z",
+  "updatedAt": "2026-12-17T13:00:01Z"
+}
+```
+
+- `id` è il `requestId`. È `null` negli esiti dei lookup, che appartengono all'identità cercata e non alla singola richiesta.
+- `owner` è l'ID Discord del bot che esegue il lavoro, lo stesso di `registry:owner:<ownerId>`. È `null` finché nessun bot ha preso la richiesta.
+- `status` vale `QUEUED`, `RUNNING`, `READY` o `FAILED`. `progress` conserva l'ultimo avanzamento anche a conclusione. `READY` porta `result` (può essere `null` per le richieste che accodano soltanto), `FAILED` porta `error`.
+- `error.cause` è l'eccezione all'origine, `error.traceId` la traccia OpenTelemetry attiva, se c'è.
+
+| Codice | Quando |
+| --- | --- |
+| `NOT_FOUND` | Riot conferma con un 404 che summoner o match non esistono, oppure il profilo da importare o aggiornare è sconosciuto. |
+| `EXCLUDED` | Il match è un remake e non viene salvato. |
+| `RIOT_UNAVAILABLE` | Riot non ha risposto o ha risposto con un errore. |
+| `PERSISTENCE_FAILED` | Riot ha risposto, ma il dato non si salva o non si rilegge. |
+| `IMPORT_FAILED`, `IMPORT_STATUS_LOST` | L'import di un match o dello storico si è interrotto, o se ne è perso lo stato. |
+| `DISCORD_DELIVERY_FAILED` | La review Bravery non arriva su Discord dopo sei tentativi. |
+| `INVALID_REQUEST`, `UNKNOWN_REQUEST`, `UNKNOWN_COMMAND`, `REQUEST_REJECTED` | Richiesta non valida, tipo sconosciuto o rifiutata dal dominio. |
+| `WORK_FAILED` | Qualsiasi altro errore. |
+
+Le voci delle richieste Pub/Sub durano un'ora, quelle dei job Stream 24 ore dalla conclusione, gli esiti dei lookup 60 secondi.
 
 ## Richieste su `iodid:events:request`
 
@@ -48,13 +92,13 @@ In una seconda sessione, `XREAD BLOCK 10000 STREAMS iodid:commands $` mostra le 
 | Chiave | Valore | TTL imposto dal bridge |
 | --- | --- | --- |
 | `iodid:live:<shard>:<puuid>` | JSON del live game, JSON con `notInGame: true`, oppure `{"status":"UNKNOWN"}`. | 30 s |
-| `iodid:lookup:summoner:<shard>:<puuid>` | Stringa `NOT_FOUND` quando Riot conferma l'assenza. Per un esito positivo si rilegge MongoDB. | 60 s |
-| `iodid:lookup:summoner-name:<shard>:<nome>#<tag>` | PUUID come stringa oppure `NOT_FOUND`. Nome e tag sono normalizzati in minuscolo. Per esempio `iodid:lookup:summoner-name:EUW1:sunyx#0117`. | 60 s |
-| `iodid:lookup:match:<shard>:<gameId>` | Stringa `NOT_FOUND` o `EXCLUDED`. Per un esito positivo si rilegge MongoDB. | 60 s |
+| `registry:lookup:summoner:<shard>:<puuid>` | Voce di registro. `READY` con `result: { puuid }`, oppure `FAILED` con `NOT_FOUND`, `RIOT_UNAVAILABLE` o `PERSISTENCE_FAILED`. | 60 s |
+| `registry:lookup:summoner-name:<shard>:<nome>#<tag>` | Come sopra. Nome e tag sono normalizzati in minuscolo. Per esempio `registry:lookup:summoner-name:EUW1:sunyx#0117`. | 60 s |
+| `registry:lookup:match:<shard>:<gameId>` | Voce di registro. `READY` con `result: { gameId }`, oppure `FAILED` con `NOT_FOUND`, `EXCLUDED`, `RIOT_UNAVAILABLE` o `IMPORT_FAILED`. | 60 s |
 | `iodid:leaderboard:segment:<queue>:<scope>:<division>` | ZSET con score MMR e membro binario deterministico del giocatore. | Il segmento ordinario scade dopo 60 s e quello high elo è persistente. |
 | `iodid:leaderboard:counts:<queue>:<scope>` | Hash con un campo per divisione e il numero di giocatori. Permette di sommare le divisioni superiori alla posizione nel segmento. | Persistente |
 
-`PENDING` su un lookup indica che il publish ha raggiunto un subscriber, senza confermare l'avvio o il completamento del lavoro. Se il publish fallisce o non raggiunge subscriber, BeeGraph può rispondere `UNAVAILABLE`. BeeGraph accorpa le pubblicazioni dello stesso tipo e scope per 5 secondi. Errori Riot transitori lasciano il lookup riprovabile e non diventano marker `NOT_FOUND`.
+`PENDING` su un lookup indica che il publish ha raggiunto un subscriber, senza confermare l'avvio o il completamento del lavoro. Se il publish fallisce o non raggiunge subscriber, BeeGraph può rispondere `UNAVAILABLE`. BeeGraph accorpa le pubblicazioni dello stesso tipo e scope per 5 secondi. Errori Riot transitori finiscono in `RIOT_UNAVAILABLE` e non diventano `NOT_FOUND`.
 
 La query `summonerByRiotId`, la ricerca per prefisso e la query `match` leggono senza avviare i lookup esterni descritti qui. I campi selezionati su un Summoner già trovato possono comunque avviare idratazione, analytics o ranking.
 
@@ -97,10 +141,10 @@ Le mutation GraphQL e `job(id:)` richiedono `Authorization: Bearer <LOL_COMMAND_
 
 | `type` | Trigger GraphQL e input Redis | Cosa esegue Beebot | Esito da leggere |
 | --- | --- | --- | --- |
-| `profile.refresh` | Mutation `refreshProfile(requestId:, puuid:, region:)`. Payload con `puuid` e `shard`. | `SummonerService.refreshProfileFromRedis` verifica il profilo, aggiorna account, identità, rank e mastery, importa le partite recenti, aggiorna analytics e controlla il live. Riusa il cooldown di 2 minuti. | `READY` con `resourceId` pari al PUUID, `nextRefreshAt` in millisecondi Unix e `progress: { inGame, gameId }`. Un profilo sconosciuto produce `FAILED` con `NOT_FOUND`. I dati aggiornati si leggono dal profilo e dalla match history. |
-| `match-history.import` | Mutation `importMatchHistory(requestId:, puuid:, region:)`. Payload con `puuid` e `shard`. | Verifica il Summoner, trova gli ID Riot mancanti e importa le partite rispettando il pacing e la priorità del tracker. `MatchService.importHistoryFromRedis` legge il progresso ogni 2 s. | `RUNNING` con lo snapshot `MatchHistoryStatus`, poi `READY` o `FAILED`. `resourceId` è il PUUID quando lo snapshot è disponibile. `FAILED` può riportare `NOT_FOUND`, `IMPORT_FAILED` o `IMPORT_STATUS_LOST`. |
-| `bravery.generate` | Mutation `generateBravery(requestId:, options:)`. Payload con `championId`, `role`, `chaos`, `seed` e `patch`, tutti facoltativi. | `BraveryService.generateFromRedis` usa il generatore esistente. `chaos` è `STANDARD` di default. Se il seed manca, lo deriva dall'UUID. Se manca la patch, memorizza quella corrente nel job per i retry. | `READY` con `resourceId` pari all'ID pubblico della build. Leggere `braveryBuild(id:)` per il risultato. |
-| `bravery.submit` | Mutation `submitBravery(requestId:, submission:)`. Il payload Redis è direttamente l'oggetto `submission`. | `BraveryTrollService.submitFromRedis` valida e salva la submission, riusa l'UUID come `reviewId` e avvia la notifica Discord di revisione se il canale è configurato. | `READY` con `resourceId` pari al `reviewId`. Leggere `braveryReview(id:)` per `PENDING`, `ACCEPTED` o `REJECTED` e per l'eventuale `buildId`. Un problema di invio persistente termina in `FAILED` con `DISCORD_DELIVERY_FAILED` e conserva il `reviewId`. |
+| `profile.refresh` | Mutation `refreshProfile(requestId:, puuid:, region:)`. Payload con `puuid` e `shard`. | `SummonerService.refreshProfileFromRedis` verifica il profilo, aggiorna account, identità, rank e mastery, importa le partite recenti, aggiorna analytics e controlla il live. Riusa il cooldown di 2 minuti. | `READY` con `result: { puuid, nextRefreshAt }`, `nextRefreshAt` in millisecondi Unix, e `progress: { inGame, gameId }`. Un profilo sconosciuto produce `FAILED` con `NOT_FOUND`. I dati aggiornati si leggono dal profilo e dalla match history. |
+| `match-history.import` | Mutation `importMatchHistory(requestId:, puuid:, region:)`. Payload con `puuid` e `shard`. | Verifica il Summoner, trova gli ID Riot mancanti e importa le partite rispettando il pacing e la priorità del tracker. `MatchService.importHistoryFromRedis` legge il progresso ogni 2 s. | `RUNNING` con lo snapshot `MatchHistoryStatus` in `progress`, poi `READY` con lo snapshot finale in `result`, o `FAILED`. `FAILED` può riportare `NOT_FOUND`, `IMPORT_FAILED` o `IMPORT_STATUS_LOST`. |
+| `bravery.generate` | Mutation `generateBravery(requestId:, options:)`. Payload con `championId`, `role`, `chaos`, `seed` e `patch`, tutti facoltativi. | `BraveryService.generateFromRedis` usa il generatore esistente. `chaos` è `STANDARD` di default. Se il seed manca, lo deriva dall'UUID. Se manca la patch, memorizza quella corrente nel job per i retry. | `READY` con `result: { buildId }`. Leggere `braveryBuild(id:)` per il risultato. |
+| `bravery.submit` | Mutation `submitBravery(requestId:, submission:)`. Il payload Redis è direttamente l'oggetto `submission`. | `BraveryTrollService.submitFromRedis` valida e salva la submission, riusa l'UUID come `reviewId` e avvia la notifica Discord di revisione se il canale è configurato. | `READY` con `result: { reviewId }`. Leggere `braveryReview(id:)` per `PENDING`, `ACCEPTED` o `REJECTED` e per l'eventuale `buildId`. Un problema di invio persistente termina in `FAILED` con `DISCORD_DELIVERY_FAILED` e il `reviewId` nel messaggio. |
 
 `MatchHistoryStatus` contiene `state` (`discovering`, `running`, `completed`, `failed`), `total`, `processed`, `imported`, `skipped`, `failed`, `pausedForTracker`, `intervalMillis` ed `etaSeconds`. Un import `completed` può riportare singoli match falliti nel contatore `failed`.
 
@@ -108,7 +152,7 @@ Le mutation GraphQL e `job(id:)` richiedono `Authorization: Bearer <LOL_COMMAND_
 
 ### Come arriva il risultato
 
-1. BeeGraph aggiunge il comando allo Stream e registra lo stato `QUEUED` in `iodid:job:<requestId>`. La mutation restituisce lo stato disponibile in quel momento, anche se il worker è già passato a `RUNNING` o `READY`.
+1. BeeGraph aggiunge il comando allo Stream e registra lo stato `QUEUED` in `registry:job:<requestId>`. La mutation restituisce lo stato disponibile in quel momento, anche se il worker è già passato a `RUNNING` o `READY`.
 2. Beebot consuma il comando, aggiorna la stessa chiave a `RUNNING` e scrive lo stato terminale `READY` o `FAILED`. Per lo storico aggiorna anche `progress`. Un comando sintatticamente valido ma sconosciuto termina con `UNKNOWN_COMMAND`. Gli altri errori generici includono `INVALID_REQUEST`, `REQUEST_REJECTED` e `WORK_FAILED`.
 3. BeeGraph legge lo stato con `job(id:)`. Dopo la conclusione, Beebot conferma e rimuove la voce dallo Stream. Lo stato terminale e il fingerprint della richiesta restano leggibili per 24 ore.
 4. Riutilizzare lo stesso `requestId` con lo stesso input restituisce il job già registrato. Riutilizzarlo con un input diverso produce un errore. Il worker prende in carico i messaggi pendenti sotto un lease Redis. La conservazione attraverso un riavvio di Redis dipende dalla persistenza e dalla policy di eviction.
