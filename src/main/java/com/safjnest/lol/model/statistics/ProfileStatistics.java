@@ -73,17 +73,7 @@ public class ProfileStatistics {
         participant.cs = match.cs();
         participant.goldEarned = match.gold();
         ProfileLeafStats leaf = leaf(participant.champion, CanonicalQueue.from(queue), lane);
-        leaf.games++;
-        if (participant.win) leaf.wins++;
-        int[] kda = KdaUtils.parse(participant.kda);
-        leaf.kills += kda[0]; leaf.deaths += kda[1]; leaf.assists += kda[2];
-        leaf.damage += participant.damage;
-        leaf.cs += participant.cs;
-        leaf.gold += participant.goldEarned;
-        leaf.vision += participant.visionScore;
-        leaf.playtime += Math.max(0, match.timeEnd() - match.timeStart());
-        leaf.lastPlayedAt = Math.max(leaf.lastPlayedAt, match.timeStart());
-        if (match.teamKills() > 0) leaf.killParticipationSum += ((double)(kda[0]+kda[2])/match.teamKills())*100;
+        leaf.accumulate(participant, match.timeStart(), match.timeEnd(), match.teamKills(), 0, false);
         updateTime(match.timeStart(), match.timeEnd());
         finish();
     }
@@ -172,26 +162,7 @@ public class ProfileStatistics {
 
     private void add(Match match, Participant player, int teamKills, int enemyTeamKills, boolean arena, boolean calculate) {
         ProfileLeafStats leaf = leaf(player.champion, CanonicalQueue.from(match.queue), player.lane);
-        leaf.games++;
-        if (player.win) leaf.wins++;
-        if (player.team == no.stelar7.api.r4j.basic.constants.types.lol.TeamType.BLUE) { leaf.blueGames++; if (player.win) leaf.blueWins++; }
-        else if (player.team == no.stelar7.api.r4j.basic.constants.types.lol.TeamType.RED) { leaf.redGames++; if (player.win) leaf.redWins++; }
-        int[] kda = KdaUtils.parse(player.kda);
-        leaf.kills += kda[0]; leaf.deaths += kda[1]; leaf.assists += kda[2];
-        leaf.damage += player.damage; leaf.damageBuilding += player.damageBuilding;
-        if (player.damageTaken != null) leaf.damageTaken = leaf.damageTaken == null ? (long)player.damageTaken : leaf.damageTaken + player.damageTaken;
-        leaf.healing += player.healing; leaf.vision += player.visionScore; leaf.ward += player.ward; leaf.wardKilled += player.wardKilled;
-        leaf.cs += player.cs; leaf.gold += player.goldEarned;
-        if (player.rankProgress != null && player.rankProgress.gain != null) leaf.lpGain += player.rankProgress.gain;
-        if (player.championLevel != null) leaf.championLevelTotal = leaf.championLevelTotal == null ? (long)player.championLevel : leaf.championLevelTotal + player.championLevel;
-        leaf.doubles += player.doubles; leaf.triples += player.triples; leaf.quadruples += player.quadruples; leaf.pentas += player.pentas;
-        leaf.q += player.q; leaf.w += player.w; leaf.e += player.e; leaf.r += player.r; leaf.d += player.d; leaf.f += player.f;
-        leaf.accumulateSpellCasts(player);
-        if (arena) { if (player.subTeamPlacement==1) leaf.arenaFirst++; else if (player.subTeamPlacement==2) leaf.arenaSecond++; else if (player.subTeamPlacement==3) leaf.arenaThird++; leaf.arenaPlacementSum += player.subTeamPlacement; }
-        leaf.playtime += Math.max(0, match.timeEnd - match.timeStart);
-        leaf.lastPlayedAt = Math.max(leaf.lastPlayedAt, match.timeStart);
-        if (teamKills>0) leaf.killParticipationSum += ((double)(kda[0]+kda[2])/teamKills)*100;
-        if (enemyTeamKills>0) leaf.deathShareSum += ((double)kda[1]/enemyTeamKills)*100;
+        leaf.accumulate(player, match.timeStart, match.timeEnd, teamKills, enemyTeamKills, arena);
         if (player.pings != null) for (Map.Entry<String, Integer> entry : player.pings.entrySet())
             if (entry.getKey() != null && entry.getValue() != null) pings.merge(entry.getKey(), entry.getValue().longValue(), Long::sum);
         if (player.summonerSpell1 != 0) spellOne.merge(player.summonerSpell1, 1L, Long::sum);

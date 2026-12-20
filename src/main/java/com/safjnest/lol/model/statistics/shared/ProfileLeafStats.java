@@ -25,6 +25,8 @@ public class ProfileLeafStats extends LeafStats {
     public long damageBuilding;
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public Long damageTaken;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public Long damageTakenGames;
     public long healing;
     public long vision;
     public long ward;
@@ -35,6 +37,8 @@ public class ProfileLeafStats extends LeafStats {
     public long lpGain;
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public Long championLevelTotal;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public Long championLevelGames;
 
     public long doubles;
     public long triples;
@@ -121,6 +125,8 @@ public class ProfileLeafStats extends LeafStats {
     public void accumulate(Participant participant, long timeStart, long timeEnd, int teamKills, int enemyTeamKills, boolean arena) {
         if (participant == null) return;
         int[] values = KdaUtils.parse(participant.kda);
+        damageTakenGames = addSamples(samples(damageTakenGames, damageTaken, games), participant.damageTaken == null ? 0L : 1L);
+        championLevelGames = addSamples(samples(championLevelGames, championLevelTotal, games), participant.championLevel == null ? 0L : 1L);
         games++;
         if (participant.win) wins++;
         if (participant.team == TeamType.BLUE) {
@@ -184,8 +190,9 @@ public class ProfileLeafStats extends LeafStats {
 
     @Override
     public void merge(LeafStats other) {
-        super.merge(other);
         if (other instanceof ProfileLeafStats o) {
+            damageTakenGames = addSamples(samples(damageTakenGames, damageTaken, games), samples(o.damageTakenGames, o.damageTaken, o.games));
+            championLevelGames = addSamples(samples(championLevelGames, championLevelTotal, games), samples(o.championLevelGames, o.championLevelTotal, o.games));
             blueGames += o.blueGames;
             blueWins += o.blueWins;
             redGames += o.redGames;
@@ -234,6 +241,22 @@ public class ProfileLeafStats extends LeafStats {
             plateDiffAt15Sum += o.plateDiffAt15Sum;
             plateDiffAt15Games += o.plateDiffAt15Games;
         }
+        super.merge(other);
+    }
+
+    // Older publications only stored sums. A non-null sum over several games has unknown coverage.
+    private static Long samples(Long count, Long total, long games) {
+        if (count != null)
+            return count;
+        if (total == null)
+            return 0L;
+        if (games == 1)
+            return 1L;
+        return null;
+    }
+
+    private static Long addSamples(Long a, Long b) {
+        return a == null || b == null ? null : a + b;
     }
 
     private static Long sum(Long a, Long b) {
