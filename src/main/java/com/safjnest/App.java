@@ -49,6 +49,7 @@ public final class App {
     }
 
     private static void start(Settings settings) {
+        boolean testing = settings.runtime().testing();
         var r2 = settings.services().getR2();
 
         R2.configure(r2);
@@ -59,17 +60,22 @@ public final class App {
         springServer = startSpring(settings.api());
 
         TwitchClient.init();
-        if (!settings.runtime().testing())
+        if (!testing) {
             LeagueMetricsStore.refresh();
-        leagueMetricsRefresh = Chronos.scheduleAtFixedRate(LeagueMetricsStore::refresh, 10, 10, TimeUnit.SECONDS);
+            leagueMetricsRefresh = Chronos.scheduleAtFixedRate(LeagueMetricsStore::refresh, 10, 10, TimeUnit.SECONDS);
+        }
+
         QueueHandler.start();
         ComputeScheduler.startChampionRefresh(settings.runtime());
-        LeaderboardService.warmupIndexAsync();
+        if (!testing)
+            LeaderboardService.warmupIndexAsync();
 
         bot = new Bot();
         bot.il_risveglio_della_bestia();
-        lolEvents = new RedisEventHandler();
-        lolEvents.start();
+        if (!testing) {
+            lolEvents = new RedisEventHandler();
+            lolEvents.start();
+        }
     }
 
     private static SpringServer startSpring(Settings.Api api) {

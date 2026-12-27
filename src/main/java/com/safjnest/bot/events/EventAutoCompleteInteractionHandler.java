@@ -35,9 +35,11 @@ import com.safjnest.bot.model.guild.alert.TwitchData;
 import com.safjnest.database.nosql.MongoDB;
 import com.safjnest.database.sql.QueryRecord;
 import com.safjnest.database.sql.database.BotDB;
+import com.safjnest.graphql.generated.types.RiotId;
+import com.safjnest.graphql.generated.types.Summoner;
+import com.safjnest.lol.LeagueGraph;
 import com.safjnest.lol.LeagueHandler;
 import com.safjnest.lol.model.Augment;
-import com.safjnest.lol.service.SummonerService;
 import com.safjnest.lol.service.StaticDataService;
 import com.safjnest.lol.utils.ChampionUtils;
 
@@ -501,7 +503,11 @@ public class EventAutoCompleteInteractionHandler extends ListenerAdapter {
         
         if (!isFocused) return personalSummoner(e);
         
-        choices = new ArrayList<>(SummonerService.autocomplete(value, shard));
+        for (Summoner summoner : LeagueGraph.search(value, shard)) {
+            RiotId riotId = summoner.getRiotId();
+            if (riotId == null) continue;
+            choices.add(new Choice(riotId.getGameName() + "#" + riotId.getTagLine(), summoner.getPuuid()));
+        }
         
         return choices;
 

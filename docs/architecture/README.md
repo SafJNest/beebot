@@ -6,7 +6,7 @@ plan and past audits are in Git at `6d0b1480:docs/architecture/`.
 
 | Area | Decision |
 | --- | --- |
-| LoL models and HTTP | Domain and success models live in `lol.model`. Spring owns routing, parameters, configuration and HTTP errors. Use `LolApiParameters`, `ApiResult` and `LolApiResponses` where applicable. An HTTP-only wrapper must have an explicit justification. |
+| LoL models and HTTP | Domain and success models live in `lol.model`. Discord commands read League data through `LeagueGraph` and the generated types in `com.safjnest.graphql`. BeeBot exposes no League REST routes. |
 | Profiles and matches | One chain from `Summoner` through `SummonerView` to `SummonerLeaderboard`. Match lists and detail share the complete match and participant payload, with timeline only in detail. Profile projections share `{puuid, filterKey}` using the full summoner filter key. Persist canonical statistics leaves and derive presentation and rankings from them. |
 | Persistence and cache | MongoDB owns LoL durable data, including canonical matches and rebuildable facets and aggregates. The historical LoL MariaDB path is retired. Redis holds disposable caches and index data. `RedisKey` owns cache key patterns and TTLs. `RedisEventKeys` owns channels and event state keys. Manual Mongo index management is an operator responsibility. |
 | Async work | Use the global `QueueHandler` and its schedulers for work with lifecycle, deduplication or retry. Keep Riot fetch, compute and synchronization responsibilities distinct. Expose existing partial and pending states where data is incomplete. |

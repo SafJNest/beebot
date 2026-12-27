@@ -22,10 +22,6 @@ runtime:
 api:
   # Port used by embedded Tomcat. Match the port in the reverse proxy.
   port: 8096
-  # Replace this placeholder to enable authenticated requests to /api/lol.
-  lolBearerToken: "replace-with-lol-bearer-token"
-  # Enable only when Cloudflare verifies API access before consulting the cache.
-  lolCloudflareCache: false
   # Include this block when using Discord OAuth. Keep the same key across restarts.
   discord:
     clientId: "123456789012345678"
@@ -81,6 +77,9 @@ services:
     league_test_collection: beebot_test
   riot:
     key: "credential:riot-key"
+
+  graphql:
+    url: "http://127.0.0.1:4000/graph"
 
   twitch:
     clientId: replace-with-twitch-client-id

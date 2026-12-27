@@ -7,6 +7,7 @@ import java.util.Comparator;
 import java.util.stream.Collectors;
 
 import com.safjnest.bot.model.customemoji.CustomEmojiHandler;
+import com.safjnest.graphql.generated.types.Division;
 
 import net.dv8tion.jda.api.interactions.commands.Command.Choice;
 import net.dv8tion.jda.api.interactions.commands.OptionType;
@@ -21,6 +22,12 @@ public class TierDivisionUtils {
 
   public static boolean isHighElo(TierDivisionType division) {
     return Arrays.asList(TierDivisionType.MASTER_I, TierDivisionType.GRANDMASTER_I, TierDivisionType.CHALLENGER_I).contains(division);
+  }
+
+  public static TierDivisionType getDivision(TierType tier, Division division) {
+    if (tier == null || tier == TierType.UNRANKED) return TierDivisionType.UNRANKED;
+
+    return TierDivisionType.valueOf(tier.name() + "_" + (division == null ? Division.I : division).name());
   }
 
   public static List<TierDivisionType> descendingRankedDivisions() {

@@ -22,6 +22,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
+import com.safjnest.App;
 import com.safjnest.bot.Bot;
 import com.safjnest.bot.Chronos;
 import com.safjnest.database.redis.RedisClient;
@@ -205,7 +206,7 @@ public final class Registry {
     }
 
     private synchronized void startSnapshots() {
-        if (snapshotTask == null)
+        if (snapshotTask == null && !App.isTesting())
             snapshotTask = Chronos.scheduleWithFixedDelay(this::publishSnapshot, 0,
                 SNAPSHOT_INTERVAL_SECONDS, TimeUnit.SECONDS);
     }

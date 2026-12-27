@@ -34,7 +34,6 @@ import com.safjnest.lol.service.ProfileService;
 import com.safjnest.lol.service.RankService;
 import com.safjnest.lol.service.SummonerService;
 import com.safjnest.lol.utils.GameQueueTypeUtils;
-import com.safjnest.spring.controller.lol.LolApiParameters;
 import com.safjnest.spring.mcp.McpTool.Arguments;
 import com.safjnest.spring.mcp.McpTool.InvalidArgument;
 
@@ -114,7 +113,7 @@ public final class Players {
         Filter filter = matchFilter(args, player.region());
         int offset = args.integer("offset");
         int limit = args.integer("limit");
-        StoredPage page = MatchService.findPage(player.puuid(), filter, offset, limit, LolApiParameters.matchOrder(args.text("sort")));
+        StoredPage page = MatchService.findPage(player.puuid(), filter, offset, limit, McpParameters.matchOrder(args.text("sort")));
         List<Map<String, Object>> rows = page.matches().stream()
             .map(match -> Matches.playerMatch(match, player.puuid(), args.strings("include"))).toList();
         return fields("player", identity(player), "url", playerUrl(player), "scope", scope(filter), "matches", rows,
@@ -160,7 +159,7 @@ public final class Players {
     }
 
     private Map<String, Object> compare(Arguments args) {
-        LeagueShard region = LolApiParameters.requiredShard(args.text("region"));
+        LeagueShard region = McpParameters.requiredShard(args.text("region"));
         Filter filter = profileFilter(args);
         List<String> inputs = args.strings("players");
         Map<String, Summoner> players = new LinkedHashMap<>();
@@ -278,7 +277,7 @@ public final class Players {
     }
 
     private static Summoner player(Arguments args) {
-        return player(args.text("player"), LolApiParameters.requiredShard(args.text("region")));
+        return player(args.text("player"), McpParameters.requiredShard(args.text("region")));
     }
 
     private ProfileStatistics statistics(Summoner player, Filter filter) {
@@ -340,7 +339,7 @@ public final class Players {
             throw new Missing("reference_rank_required", "Supply referenceRank for a rank benchmark");
         requireSample(sampleGames, args.integer("minGames"));
         Filter scope = Filter.championBuild(filter.champion(), filter.patch(), filter.queue())
-            .setRegion(filter.region()).setLane(filter.lane()).setRank(LolApiParameters.rank(args.text("referenceRank")));
+            .setRegion(filter.region()).setLane(filter.lane()).setRank(McpParameters.rank(args.text("referenceRank")));
         StoredStatistics stored = champions.statistics(scope, Collections.singletonMap(filter.champion(), filter.lane()));
         ChampionStatistics stats = available(stored.champions().get(filter.champion()), "reference_unavailable",
             "No stored rank benchmark for the selected champion and scope");
@@ -391,22 +390,22 @@ public final class Players {
     }
 
     private static Filter profileFilter(Arguments args) {
-        return LolApiParameters.profileFilter(args.text("queue"), args.text("patch"), args.text("season"));
+        return McpParameters.profileFilter(args.text("queue"), args.text("patch"), args.text("season"));
     }
 
     private static Filter activityFilter(Arguments args) {
-        GameQueueType queue = LolApiParameters.activityQueue(args.text("queue"));
+        GameQueueType queue = McpParameters.activityQueue(args.text("queue"));
         int champion = args.has("champion") ? requiredChampion(args.text("champion")).getId() : 0;
-        return LolApiParameters.activityFilter(args.longValue("timeStart"), args.longValue("timeEnd"), queue, champion);
+        return McpParameters.activityFilter(args.longValue("timeStart"), args.longValue("timeEnd"), queue, champion);
     }
 
     private static Filter matchFilter(Arguments args, LeagueShard region) {
-        GameQueueType queue = LolApiParameters.optionalQueue(args.text("queue"));
+        GameQueueType queue = McpParameters.optionalQueue(args.text("queue"));
         int champion = args.has("champion") ? requiredChampion(args.text("champion")).getId() : 0;
-        LaneType role = LolApiParameters.matchLane(args.text("role"), queue);
-        return LolApiParameters.matchesFilter(args.longValue("timeStart"), args.longValue("timeEnd"),
+        LaneType role = McpParameters.matchLane(args.text("role"), queue);
+        return McpParameters.matchesFilter(args.longValue("timeStart"), args.longValue("timeEnd"),
             args.text("season"), args.has("timeStart") || args.has("timeEnd"), queue, champion)
-            .setPatch(LolApiParameters.patch(args.text("patch"))).setLane(role).setRegion(region);
+            .setPatch(McpParameters.patch(args.text("patch"))).setLane(role).setRegion(region);
     }
 
     @SuppressWarnings("unchecked")

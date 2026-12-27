@@ -16,7 +16,7 @@ Beebot is a Discord bot for communities that want music, custom sounds, server m
 - **Sounds and soundboards:** upload and play custom sounds, organize soundboards, set greeting sounds and configure sound overlap. Sounds can be stored locally or through Cloudflare R2.
 - **Server management:** moderation commands, warnings, automated actions, member and server information, and configurable welcome, leave and boost messages.
 - **Community and utilities:** experience and leaderboards, Twitch and Spotify integrations, text-to-speech, weather, calculator and other commands.
-- **League of Legends:** summoner profiles, ranked data, live games, champions, items and tracking. The HTTP API also serves matches, leaderboards, champion statistics and other LoL data.
+- **League of Legends:** summoner profiles, ranked data, live games, champions, items and tracking. Commands read their data from the GraphQL API.
 
 Some features require external services, credentials, Discord permissions or existing data. Check `/help` for the commands available on your instance.
 
@@ -86,7 +86,7 @@ Discord OAuth is optional: remove `api.discord` if it is not being configured. W
 - **Discord:** JDA connects to Discord and routes commands, buttons, autocomplete and other events to the bot's handlers. Guild settings and command permissions determine the behavior available in each server.
 - **Audio:** the player manages playback and queues per server; sound storage and metadata connect the Discord commands and the sound API.
 - **League of Legends:** services read Riot data and maintain LoL models in MongoDB, with Redis used for caching. `QueueHandler` routes asynchronous work to the Riot, compute and synchronization schedulers.
-- **HTTP API:** Spring MVC runs on embedded Tomcat in the same process. It exposes Beebot and LoL endpoints, as well as operational status at `GET /api/status`.
+- **HTTP API:** Spring MVC runs on embedded Tomcat in the same process. It exposes the Beebot endpoints, as well as operational status at `GET /api/status`.
 
 ## Technology and documentation
 

@@ -2,19 +2,20 @@ package com.safjnest.bot.commands.lol;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
+import java.util.Locale;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.jagrosh.jdautilities.command.SlashCommand;
 import com.jagrosh.jdautilities.command.SlashCommandEvent;
-import com.safjnest.lol.model.Build;
-import com.safjnest.lol.model.ChampionStatistics;
-import com.safjnest.lol.model.Filter;
-import com.safjnest.lol.service.ChampionService;
+import com.safjnest.graphql.GraphQLException;
+import com.safjnest.graphql.generated.types.ChampionStatistics;
+import com.safjnest.graphql.generated.types.ChampionStatisticsFilter;
+import com.safjnest.graphql.query.ChampionQueries;
+import com.safjnest.lol.LeagueGraph;
 import com.safjnest.lol.utils.ChampionUtils;
+import com.safjnest.lol.utils.GameQueueTypeUtils;
 import com.safjnest.utils.BotCommand;
 import com.safjnest.utils.CommandsLoader;
 import com.safjnest.utils.SafJNest;
@@ -34,7 +35,6 @@ import no.stelar7.api.r4j.pojo.lol.staticdata.champion.StaticChampion;
 public class Champion extends SlashCommand {
 
     private static final Logger LOG = LoggerFactory.getLogger(Champion.class);
-    private static final ChampionService CHAMPION_SERVICE = new ChampionService();
 
     public Champion() {
         this.name = this.getClass().getSimpleName().replace("Slash", "").toLowerCase();
@@ -76,44 +76,55 @@ public class Champion extends SlashCommand {
             return;
         }
 
-        Filter filter;
+        GameQueueType queue = event.getOption("queue", GameQueueType.TEAM_BUILDER_RANKED_SOLO,
+            option -> GameQueueType.valueOf(option.getAsString()));
+        LaneType role = event.getOption("role", option -> LaneType.valueOf(option.getAsString()));
+
         try {
-            GameQueueType queue = event.getOption("queue", option -> GameQueueType.valueOf(option.getAsString()));
-            LaneType role = queue == GameQueueType.CHERRY ? null
-                : event.getOption("role", option -> LaneType.valueOf(option.getAsString()));
-            filter = CHAMPION_SERVICE.resolveFilter(champion.getId(), null, null, null, queue, role);
+            if (!GameQueueTypeUtils.hasLane(queue))
+                role = null;
+            else if (role == null)
+                role = getPrimaryRole(champion.getId(), queue);
+
+            ChampionStatisticsFilter filter = ChampionStatisticsFilter.newBuilder().queue(queue).lane(role).build();
+            ChampionStatistics statistics = getStatistics(LeagueGraph.get(ChampionQueries.build(champion.getId(), filter)));
+            MessageEmbed embed = ChampionEmbed.render(champion, queue, role, statistics);
+
+            event.getHook().editOriginalEmbeds(embed).queue(null,
+                failure -> replyFailure(event, champion.getId(), queue, "send_embed", failure));
+        } catch (GraphQLException failure) {
+            replyFailure(event, champion.getId(), queue, failure.getType().name().toLowerCase(Locale.ROOT), failure);
         } catch (RuntimeException failure) {
-            replyFailure(event, champion.getId(), null, "resolve_filter", failure);
-            return;
+            replyFailure(event, champion.getId(), queue, "render_embed", failure);
+        }
+    }
+
+    private LaneType getPrimaryRole(int championId, GameQueueType queue) {
+        ChampionStatisticsFilter filter = ChampionStatisticsFilter.newBuilder().queue(queue).build();
+        ChampionStatistics statistics = getStatistics(LeagueGraph.get(ChampionQueries.lanes(championId, filter)));
+        if (statistics == null || statistics.getLanes() == null)
+            return null;
+
+        LaneType primary = null;
+        long mostGames = 0;
+        for (ChampionStatistics lane : statistics.getLanes()) {
+            Long games = lane.getTotal().getGames();
+            if (games == null || games <= mostGames)
+                continue;
+
+            primary = lane.getLane();
+            mostGames = games;
         }
 
-        CompletableFuture.completedFuture(filter)
-            .thenCompose(CHAMPION_SERVICE::getForDiscord)
-            .whenComplete((data, failure) -> {
-                if (failure != null) {
-                    replyFailure(event, champion.getId(), filter, "load_data", failure);
-                    return;
-                }
-                try {
-                    replyBuild(event, champion, filter, data.stats(), data.build());
-                } catch (RuntimeException renderFailure) {
-                    replyFailure(event, champion.getId(), filter, "render_embed", renderFailure);
-                }
-            });
+        return primary;
     }
 
-    private void replyBuild(SlashCommandEvent event, StaticChampion champion, Filter filter,
-            ChampionStatistics stats, Build build) {
-        MessageEmbed embed = ChampionEmbed.render(champion, filter, stats, build);
-        event.getHook().editOriginalEmbeds(embed).queue(null,
-            failure -> replyFailure(event, champion.getId(), filter, "send_embed", failure));
+    private ChampionStatistics getStatistics(com.safjnest.graphql.generated.types.Champion champion) {
+        return champion == null ? null : champion.getStatistics();
     }
 
-    private void replyFailure(SlashCommandEvent event, int champion, Filter filter, String phase, Throwable failure) {
-        Throwable cause = failure instanceof CompletionException && failure.getCause() != null ? failure.getCause() : failure;
-        String code = cause instanceof com.safjnest.exception.Exception error ? error.getCode() : phase;
-        String key = filter == null ? "-" : filter.toKey();
-        LOG.warn("[ChampionDiscord] champion={} filter={} phase={} code={}", champion, key, phase, code, cause);
+    private void replyFailure(SlashCommandEvent event, int champion, GameQueueType queue, String code, Throwable failure) {
+        LOG.warn("[ChampionDiscord] champion={} queue={} code={}", champion, queue, code, failure);
         event.getHook().editOriginal("Champion data could not be loaded (" + code + ").").queue();
     }
 

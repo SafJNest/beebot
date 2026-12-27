@@ -11,6 +11,7 @@ import java.net.URL;
 import java.text.DecimalFormat;
 import java.text.DecimalFormatSymbols;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -22,6 +23,11 @@ import org.json.simple.parser.JSONParser;
 
 import com.jagrosh.jdautilities.command.CommandEvent;
 import com.jagrosh.jdautilities.command.SlashCommandEvent;
+import com.safjnest.graphql.generated.types.Competitive;
+import com.safjnest.graphql.generated.types.LiveGame;
+import com.safjnest.graphql.generated.types.LiveGameParticipant;
+import com.safjnest.graphql.generated.types.Mastery;
+import com.safjnest.graphql.generated.types.Summoner;
 import com.safjnest.bot.cache.managers.GuildCache;
 import com.safjnest.bot.cache.managers.UserCache;
 import com.safjnest.bot.model.UserData;
@@ -31,11 +37,6 @@ import com.safjnest.database.nosql.MongoDB;
 import com.safjnest.lol.model.Augment;
 import com.safjnest.lol.model.rune.PageRunes;
 import com.safjnest.lol.model.rune.Rune;
-import com.safjnest.lol.model.summoner.Mastery;
-import com.safjnest.lol.model.summoner.Rank;
-import com.safjnest.lol.model.summoner.Summoner;
-import com.safjnest.lol.service.MasteryService;
-import com.safjnest.lol.service.RankService;
 import com.safjnest.lol.service.SummonerService;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
@@ -44,20 +45,21 @@ import com.safjnest.lol.utils.ChampionUtils;
 import com.safjnest.lol.utils.GameQueueTypeUtils;
 import com.safjnest.lol.utils.LeagueMessageUtils;
 import com.safjnest.lol.utils.LeagueShardUtils;
+import com.safjnest.lol.utils.TierDivisionUtils;
 import com.safjnest.utils.SafJNest;
 import com.safjnest.config.Settings;
 
 import net.dv8tion.jda.api.EmbedBuilder;
 import net.dv8tion.jda.api.entities.User;
+import net.dv8tion.jda.api.entities.emoji.RichCustomEmoji;
 import no.stelar7.api.r4j.basic.APICredentials;
 import no.stelar7.api.r4j.basic.calling.DataCall;
 import no.stelar7.api.r4j.basic.constants.api.regions.LeagueShard;
 import no.stelar7.api.r4j.basic.constants.types.lol.GameQueueType;
+import no.stelar7.api.r4j.basic.constants.types.lol.TierDivisionType;
+import no.stelar7.api.r4j.basic.constants.types.lol.TierType;
 import no.stelar7.api.r4j.basic.cache.impl.EmptyCacheProvider;
 import no.stelar7.api.r4j.impl.R4J;
-import no.stelar7.api.r4j.pojo.lol.league.LeagueEntry;
-import no.stelar7.api.r4j.pojo.lol.spectator.SpectatorGameInfo;
-import no.stelar7.api.r4j.pojo.lol.spectator.SpectatorParticipant;
 import no.stelar7.api.r4j.pojo.shared.RiotAccount;
 
 
@@ -239,7 +241,7 @@ import no.stelar7.api.r4j.pojo.shared.RiotAccount;
 //                                                                                              ███    ███
 
 
-    public static String getFormattedSummonerName(Summoner s) {
+    public static String getFormattedSummonerName(com.safjnest.lol.model.summoner.Summoner s) {
         if (s.riotId() != null && !s.riotId().isBlank()) return s.riotId();
         String dbName = MongoDB.getSummonerNameById(s.puuid(), s.region());
         if (dbName != null) return dbName;
@@ -256,13 +258,13 @@ import no.stelar7.api.r4j.pojo.shared.RiotAccount;
         return account.getName() + "#" + account.getTag();
     }
 
-    public static Summoner getSummonerFromDB(String userId){
+    public static com.safjnest.lol.model.summoner.Summoner getSummonerFromDB(String userId){
         return getSummonerByUserData(UserCache.getUser(userId));
     }
 
-    public static Summoner getSummonerByUserData(UserData user){
+    public static com.safjnest.lol.model.summoner.Summoner getSummonerByUserData(UserData user){
         try {
-            Map<String, Summoner> accounts = user.getRiotAccounts();
+            Map<String, com.safjnest.lol.model.summoner.Summoner> accounts = user.getRiotAccounts();
             if (accounts == null || accounts.isEmpty()) return null;
 
             return accounts.values().iterator().next();
@@ -280,15 +282,15 @@ import no.stelar7.api.r4j.pojo.shared.RiotAccount;
         GuildData guild = GuildCache.getGuildOrPut(event.getGuild().getId());
 
         if (args.isEmpty()) {
-            return getSummonerFromDB(event.getAuthor().getId());
+            return getLinkedSummoner(event.getAuthor().getId());
         }
 
         if (event.getMessage().getMentions().getMembers().size() != 0) {
-            return getSummonerFromDB(event.getMessage().getMentions().getMembers().get(0).getId());
+            return getLinkedSummoner(event.getMessage().getMentions().getMembers().get(0).getId());
         }
 
         if (SafJNest.longIsParsable(args) && event.getJDA().getUserById(args) != null) {
-            return getSummonerFromDB(args);
+            return getLinkedSummoner(args);
         }
 
         args = args.replaceAll("[\\p{C}]", ""); //when you copy the name from riot chat it adds some weird characters
@@ -303,46 +305,35 @@ import no.stelar7.api.r4j.pojo.shared.RiotAccount;
             tag = args.split("#", 2)[1];
         }
         LeagueShard shard = guild.getLeagueShard(event.getChannel().getId());
-        String puuid = SummonerService.getPuuidByRiotId(name, tag, shard);
-        return puuid == null ? null : SummonerService.get(puuid, shard);
+        return LeagueGraph.findSummoner(name, tag, shard);
     }
 
     public static Summoner getSummonerByArgs(SlashCommandEvent event) {
         GuildData guild = event.isFromGuild() ? GuildCache.getGuildOrPut(event.getGuild().getId()) : null;
 
-
         User user = event.getOption("user") != null ? event.getOption("user").getAsUser() : event.getUser();
 
-        Summoner s = null;
-
-        if (event.getOption("summoner") == null && (s = getSummonerFromDB(user.getId())) != null) {
-            return s;
-        }
-
         if (event.getOption("summoner") == null) {
-            return null;
+            return getLinkedSummoner(user.getId());
         }
 
         LeagueShard guildShard = event.isFromGuild()  ? guild.getLeagueShard(event.getChannel().getId()) : LeagueShard.EUW1;
         LeagueShard shard = event.getOption("region") != null ? LeagueShard.valueOf(event.getOption("region").getAsString()) : guildShard;
 
-        if (event.getOption("summoner") != null) {
-            s = SummonerService.get(event.getOption("summoner").getAsString(), shard);
-        }
-
+        String option = event.getOption("summoner").getAsString();
+        Summoner s = option.contains("#") ? null : LeagueGraph.getSummoner(option, null, shard);
         if (s != null) return s;
 
-        String summoner = event.getOption("summoner").getAsString().replaceAll("[\\p{C}]", ""); //when you copy the name from riot chat it adds some weird characters
+        String summoner = option.replaceAll("[\\p{C}]", ""); //when you copy the name from riot chat it adds some weird characters
         String tag = summoner.contains("#") ? summoner.split("#", 2)[1] : LeagueShardUtils.getRegionCode(shard);
         String name = summoner.contains("#") ? summoner.split("#", 2)[0] : summoner;
 
-        String puuid = SummonerService.getPuuidByRiotId(name, tag, shard);
-        return puuid == null ? null : SummonerService.get(puuid, shard);
+        return LeagueGraph.findSummoner(name, tag, shard);
     }
 
-    public static boolean updateSummonerMongo(Summoner summoner) {
-        if (summoner == null) return false;
-        return MongoDB.upsertSummoner(summoner);
+    private static Summoner getLinkedSummoner(String userId) {
+        com.safjnest.lol.model.summoner.Summoner account = getSummonerFromDB(userId);
+        return account == null ? null : LeagueGraph.getSummoner(account.puuid(), account.riotId(), account.region());
     }
 
 //     ▄███████▄  ▄█   ▄████████
@@ -356,7 +347,7 @@ import no.stelar7.api.r4j.pojo.shared.RiotAccount;
 //
 
     public static String getSummonerProfilePic(Summoner s){
-        return "https://ddragon.leagueoflegends.com/cdn/"+StaticDataService.currentVersion()+"/img/profileicon/"+s.icon()+".png";
+        return getSummonerProfilePic(s.getProfileIconId() == null ? 0 : s.getProfileIconId());
     }
 
     public static String getSummonerProfilePic(int id){
@@ -373,83 +364,49 @@ import no.stelar7.api.r4j.pojo.shared.RiotAccount;
 //    ██████████  ▀█   █▀     ▄████▀     ███    ███  ▀█████▀
 //                                       ███    ███
 
-    private static final String QUEUE_COMMON_SOLO = "5v5 Ranked Solo";
-    private static final String QUEUE_COMMON_FLEX = "5v5 Ranked Flex Queue";
+    public static String getRankStats(Summoner s, GameQueueType queue) {
+        Competitive rank = getRank(s, queue);
+        if (rank == null) return CustomEmojiHandler.getFormattedEmoji("Unranked") + " Unranked";
 
-    public static String getSoloQStats(Summoner s) {
-        Rank rank = RankService.getByQueue(s.puuid(), s.region(), GameQueueType.RANKED_SOLO_5X5);
-        String stats = rank != null ? formatStatsByRank(rank) : "";
-        return stats.isEmpty()
-            ? CustomEmojiHandler.getFormattedEmoji("Unranked") + " Unranked"
-            : stats;
-    }
-
-    public static String getFlexStats(Summoner s) {
-        Rank rank = RankService.getByQueue(s.puuid(), s.region(), GameQueueType.RANKED_FLEX_SR);
-        String stats = rank != null ? formatStatsByRank(rank) : "";
-        return stats.isEmpty()
-            ? CustomEmojiHandler.getFormattedEmoji("Unranked") + " Unranked"
-            : stats;
-    }
-
-    private static String formatStatsByRank(Rank rank) {
-        if (rank.tier() == no.stelar7.api.r4j.basic.constants.types.lol.TierDivisionType.UNRANKED) return "";
-        int wins = rank.wins();
-        int losses = rank.losses();
+        TierDivisionType division = TierDivisionUtils.getDivision(rank.getTier(), rank.getDivision());
+        int wins = rank.getWins() == null ? 0 : rank.getWins();
+        int losses = rank.getLosses() == null ? 0 : rank.getLosses();
         int games = wins + losses;
         long wrPercent = games > 0 ? (long) Math.ceil((wins * 100.0) / games) : 0;
-        return CustomEmojiHandler.getFormattedEmoji(rank.tier().getTier()) + " "
-            + rank.tier().prettyName().toUpperCase() + " " + rank.lp() + " LP\n"
+        return CustomEmojiHandler.getFormattedEmoji(division.getTier()) + " "
+            + division.prettyName().toUpperCase() + " " + rank.getLeaguePoints() + " LP\n"
             + "`(" + wins + "W/" + losses + "L) - " + wrPercent + "% WR`";
     }
 
-    public static LeagueEntry getRankEntry(String puuid, LeagueShard shard) {
-        return RankService.getEntry(puuid, shard, QUEUE_COMMON_SOLO);
-    }
-
-    public static LeagueEntry getRankEntry(Summoner s) {
-        return getRankEntry(s.puuid(), s.region());
-    }
-
-    public static LeagueEntry getFlexEntry(String puuid, LeagueShard shard) {
-        return RankService.getEntry(puuid, shard, QUEUE_COMMON_FLEX);
-    }
-
-    public static LeagueEntry getEntry(GameQueueType type, String puuid, LeagueShard shard) {
-        if (GameQueueTypeUtils.isCherry(type)) {
-            type = GameQueueType.RANKED_SOLO_5X5;
+    public static Competitive getRank(Summoner s, GameQueueType queue) {
+        if (s == null || s.getCompetitive() == null) return null;
+        for (Competitive rank : s.getCompetitive()) {
+            if (rank.getQueue() == queue && rank.getTier() != null && rank.getTier() != TierType.UNRANKED) return rank;
         }
-        LeagueEntry def = null;
-        for (LeagueEntry entry : RankService.getEntries(puuid, shard)) {
-            if (entry.getQueueType().equals(type)) {
-                return entry;
-            }
-            if (entry.getQueueType() == GameQueueType.RANKED_SOLO_5X5) {
-                def = entry;
-            }
-        }
-        return def;
+        return null;
     }
 
-    public static String getRankIcon(LeagueEntry entry) {
+    public static Competitive getGameRank(Summoner s, GameQueueType queue) {
+        Competitive rank = queue == GameQueueType.RANKED_FLEX_SR ? getRank(s, queue) : null;
+        return rank != null ? rank : getRank(s, GameQueueType.RANKED_SOLO_5X5);
+    }
 
-        return entry != null ? CustomEmojiHandler.getFormattedEmoji(entry.getTier()) : CustomEmojiHandler.getFormattedEmoji("unranked");
+    public static String getRankIcon(Competitive rank) {
+        return CustomEmojiHandler.getFormattedEmoji(rank != null ? rank.getTier().name() : "unranked");
     }
 
     public static String getMastery(Summoner s, int nChamp) {
-        List<Mastery> list = MasteryService.get(s.puuid(), s.region());
+        List<Mastery> list = s.getMasteries() == null ? new ArrayList<>() : new ArrayList<>(s.getMasteries());
+        list.sort(Comparator.comparing(Mastery::getPoints).reversed());
         if (nChamp < 1 || nChamp > list.size()) {
             return "";
         }
         Mastery mastery = list.get(nChamp - 1);
         DecimalFormat df = new DecimalFormat("#,##0", new DecimalFormatSymbols(Locale.US));
         try {
-            int level = mastery.level() >= 10 ? 10 : mastery.level();
-            return CustomEmojiHandler.getFormattedEmoji("mastery" + level) + " "
-                + CustomEmojiHandler.getFormattedEmoji(StaticDataService.getChampion(mastery.championId()).getName())
-                + " **[" + mastery.level() + "]** "
-                + StaticDataService.getChampion(mastery.championId()).getName()
-                + " " + df.format(mastery.points())
+            return formatMasteryLine(mastery)
+                + StaticDataService.getChampion(mastery.getChampionId()).getName()
+                + " " + df.format(mastery.getPoints())
                 + " points";
         } catch (Exception e) {
             return "";
@@ -458,79 +415,39 @@ import no.stelar7.api.r4j.pojo.shared.RiotAccount;
 
     public static HashMap<Integer, Mastery> getMastery(Summoner s) {
         HashMap<Integer, Mastery> masteries = new HashMap<>();
-        for (Mastery mastery : MasteryService.get(s.puuid(), s.region())) {
-            masteries.put(mastery.championId(), mastery);
+        if (s.getMasteries() == null) return masteries;
+        for (Mastery mastery : s.getMasteries()) {
+            masteries.put(mastery.getChampionId(), mastery);
         }
         return masteries;
     }
 
     public static String getMasteryByChamp(Summoner s, int champId) {
         if (s == null) return "";
-        for (Mastery mastery : MasteryService.get(s.puuid(), s.region())) {
-            if (mastery.championId() == champId) {
-                try {
-                    return formatMasteryLine(mastery);
-                } catch (Exception e) {
-                    return "";
-                }
-            }
+        Mastery mastery = getMastery(s).get(champId);
+        try {
+            return mastery == null ? "" : formatMasteryLine(mastery);
+        } catch (Exception e) {
+            return "";
         }
-        return "";
-    }
-
-    public static String getMasteryByPuuid(String puuid, LeagueShard shard, int champion) {
-        for (Mastery mastery : MasteryService.get(puuid, shard)) {
-            if (mastery.championId() == champion) {
-                return formatMasteryLine(mastery);
-            }
-        }
-        return "";
     }
 
     private static String formatMasteryLine(Mastery mastery) {
-        int level = mastery.level() >= 10 ? 10 : mastery.level();
-        return CustomEmojiHandler.getFormattedEmoji("mastery" + level) + " "
-            + CustomEmojiHandler.getFormattedEmoji(StaticDataService.getChampion(mastery.championId()).getName())
-            + " **[" + mastery.level() + "]** ";
-    }
-
-    public static String getActivity(Summoner s) {
-        try {
-            SpectatorGameInfo game = SummonerService.getSpectatorGame(s.puuid(), s.region());
-            if (game == null) {
-                return "Not in a game";
-            }
-            for (SpectatorParticipant participant : game.getParticipants()) {
-                if (participant.getPuuid().equals(s.puuid())) {
-                    String gameName = GameQueueTypeUtils.prettyName(game.getGameQueueConfig());
-                    return "Playing a " + gameName + " as "
-                        + CustomEmojiHandler.getFormattedEmoji(StaticDataService.getChampion(participant.getChampionId()).getName()) + " "
-                        + StaticDataService.getChampion(participant.getChampionId()).getName();
-                }
-            }
-        } catch (Exception e) {
-            return "Not in a game";
-        }
-        return "Not in a game";
+        return CustomEmojiHandler.getFormattedEmoji("mastery" + Math.min(10, mastery.getLevel())) + " "
+            + CustomEmojiHandler.getFormattedEmoji(StaticDataService.getChampion(mastery.getChampionId()).getName())
+            + " **[" + mastery.getLevel() + "]** ";
     }
 
     public static EmbedBuilder getActivity(EmbedBuilder eb, Summoner s) {
-        try {
-            SpectatorGameInfo game = SummonerService.getSpectatorGame(s.puuid(), s.region());
-            if (game == null) {
-                return eb.setFooter("Currently not in a game", LeagueHandler.getSummonerProfilePic(s));
+        LiveGame game = s.getLiveGame();
+        if (game != null && game.getParticipants() != null) {
+            for (LiveGameParticipant participant : game.getParticipants()) {
+                if (!s.getPuuid().equals(participant.getPuuid())) continue;
+                RichCustomEmoji icon = CustomEmojiHandler.getRichEmoji(StaticDataService.getChampion(participant.getChampionId()).getName());
+                return eb.setFooter("Playing a " + GameQueueTypeUtils.prettyName(game.getQueue()), icon == null ? null : icon.getImageUrl());
             }
-            for (SpectatorParticipant participant : game.getParticipants()) {
-                if (participant.getPuuid().equals(s.puuid())) {
-                    String gameName = GameQueueTypeUtils.prettyName(game.getGameQueueConfig());
-                    return eb.setFooter("Playing a " + gameName,
-                        CustomEmojiHandler.getRichEmoji(StaticDataService.getChampion(participant.getChampionId()).getName()).getImageUrl());
-                }
-            }
-        } catch (Exception e) {
-            return eb.setFooter("Currently not in a game", LeagueHandler.getSummonerProfilePic(s));
         }
-        return eb.setFooter("Currently not in a game", LeagueHandler.getSummonerProfilePic(s));
+        return eb.setFooter("Currently not in a game", getSummonerProfilePic(s));
     }
 
 //     ▄████████ ███    █▄  ███▄▄▄▄      ▄████████

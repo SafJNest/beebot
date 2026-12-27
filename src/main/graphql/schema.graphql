@@ -1,0 +1,3006 @@
+enum BraveryChaos {
+  STANDARD
+  SPICY
+  EXTREME
+  UNHINGED
+  TROLL
+}
+
+enum BraveryBuildSource {
+  STATISTICAL
+  RANDOM
+  CURATED
+}
+
+enum TrollBuildReviewStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+}
+
+"BeeBot's generator options; every field is optional and BeeBot picks what is missing."
+input BraveryOptions {
+  championId: Int
+  role: Role
+  chaos: BraveryChaos
+  "An integer from 0 to 2^53 - 1."
+  seed: Long
+  "major.minor; BeeBot uses the current patch when omitted."
+  patch: String
+}
+
+input TrollBuildFilter {
+  championId: Int
+  role: Role
+  "Builds credited to this player; requires region."
+  puuid: ID
+  region: Region
+}
+
+input RuneSelectionInput {
+  primaryTree: Int!
+  keystone: Int!
+  primaryRunes: [Int!]!
+  secondaryTree: Int!
+  secondaryRunes: [Int!]!
+  "Offense, flex and defense."
+  statShards: [Int!]!
+}
+
+"BeeBot's limits: name 3-60, strategy 10-300, description 10-1000 and author 2-32 characters."
+input TrollBuildDetailsInput {
+  name: String!
+  strategy: String!
+  description: String!
+  author: String!
+}
+
+input TrollBuildSummonerInput {
+  puuid: ID!
+  region: Region!
+}
+
+"BeeBot's TrollSubmission.Request without the engine version, which BeeGraph adds. BeeBot validates the build on the current patch."
+input TrollBuildSubmissionInput {
+  championId: Int!
+  roles: [Role!]!
+  summonerSpellIds: [Int!]!
+  starterIds: [Int!]!
+  itemIds: [Int!]!
+  supportItemId: Int
+  jungleItemId: Int
+  runes: RuneSelectionInput!
+  skillOrder: [String!]!
+  troll: TrollBuildDetailsInput!
+  email: String!
+  summoner: TrollBuildSummonerInput
+}
+
+type BraveryGeneration {
+  job: LeagueJob!
+  "Present once the job is READY."
+  build: BraveryBuild
+}
+
+type TrollBuildSubmission {
+  job: LeagueJob!
+  "Present once BeeBot has stored the submission."
+  review: TrollBuildReview
+}
+
+type BraveryBuild {
+  id: ID!
+  engineVersion: Int!
+  seed: Long!
+  patch: String!
+  chaos: BraveryChaos!
+  championId: Int!
+  champion: Champion
+  role: Role!
+  itemIds: [Int!]!
+  items: [Item]!
+  runes: RuneConfiguration!
+  summonerSpellIds: [Int!]!
+  summonerSpells: [SummonerSpell]!
+  skillOrder: [String!]!
+  evolutionOrder: [String!]
+  source: BraveryBuildSource!
+  "The troll strategy that shaped the build, when there is one."
+  troll: BraveryTroll
+}
+
+type BraveryTroll {
+  strategy: String!
+  name: String
+}
+
+"An approved troll build. Its patch is the last patch BeeBot validated it on."
+type TrollBuild {
+  id: ID!
+  engineVersion: Int!
+  patch: String!
+  championId: Int!
+  champion: Champion
+  roles: [Role!]!
+  summonerSpellIds: [Int!]!
+  summonerSpells: [SummonerSpell]!
+  starterIds: [Int!]!
+  starter: [Item]!
+  itemIds: [Int!]!
+  items: [Item]!
+  supportItemId: Int
+  supportItem: Item
+  jungleItemId: Int
+  jungleItem: Item
+  runes: RuneConfiguration!
+  skillOrder: [String!]!
+  evolutionOrder: [String!]
+  "Loadouts that replace the base one in a specific role."
+  roleOverrides: [TrollBuildRoleOverride!]!
+  troll: TrollBuildDetails!
+  summoner: TrollBuildSummoner
+  createdAt: DateTime!
+  updatedAt: DateTime!
+}
+
+type TrollBuildRoleOverride {
+  role: Role!
+  starterIds: [Int!]
+  starter: [Item]
+  itemIds: [Int!]
+  items: [Item]
+  runes: RuneConfiguration
+  summonerSpellIds: [Int!]
+  summonerSpells: [SummonerSpell]
+  skillOrder: [String!]
+}
+
+type TrollBuildDetails {
+  name: String!
+  strategy: String
+  description: String
+  author: String
+}
+
+type TrollBuildSummoner {
+  puuid: ID!
+  region: Region!
+}
+
+"Approved troll builds, newest first. An empty page means no build matches."
+type TrollBuildPage {
+  page: Int!
+  pageSize: Int!
+  total: Int!
+  pages: Int!
+  builds: [TrollBuild!]!
+}
+
+type TrollBuildReview {
+  id: ID!
+  status: TrollBuildReviewStatus!
+  submittedAt: DateTime!
+  decidedAt: DateTime
+  "Present only when the submission was rejected."
+  rejectionReason: String
+  "Present once the accepted build is published."
+  buildId: ID
+  published: Boolean!
+  build: TrollBuild
+}
+
+input ChampionStatisticsFilter {
+  patch: String
+  queue: GameQueue
+  region: Region
+  rank: Tier
+  lane: Role
+  rankBehavior: RankBehavior
+  opponent: Int
+  duo: Int
+  timeStart: Float
+  timeEnd: Float
+}
+
+enum RankBehavior {
+  EXACT
+  GREATER_OR_EQUAL
+}
+
+enum ChampionRelationSort {
+  GAMES
+  SCORE
+}
+
+enum BuildBadge {
+  MOST_POPULAR
+  BEST_ADJUSTED_WINRATE
+}
+
+enum BuildSort {
+  DEFAULT
+  GAMES
+  WINS
+  WINRATE
+  PICKRATE
+  ADJUSTED_WINRATE
+}
+
+enum BuildFilterMode {
+  ANY
+  ALL
+}
+
+type ChampionStatistics {
+  championId: Int!
+  patch: String!
+  lane: Role
+  queue: GameQueue!
+  region: Region
+  rank: Tier
+  rankBehavior: RankBehavior!
+  opponent: Int!
+  duo: Int!
+  timeStart: Float!
+  timeEnd: Float!
+  forLane(lane: Role!): ChampionStatistics
+  forChampion(championId: Int!): ChampionStatistics
+  forQueue(queue: GameQueue!): ChampionStatistics
+  lanes: [ChampionStatistics!]
+  total: ChampionStatisticsTotal!
+  laning: StatisticsLaning
+  matchups(
+    limit: Int = 20
+    offset: Int = 0
+    sort: ChampionRelationSort = GAMES
+  ): [ChampionRelation!]
+  synergies(
+    limit: Int = 20
+    offset: Int = 0
+    sort: ChampionRelationSort = GAMES
+  ): [ChampionRelation!]
+  powerCurve: [ChampionPowerCurvePoint!]
+  trend: ChampionTrend
+  arena: ChampionArenaStatistics
+  metadata: ChampionAnalyticsMetadata!
+  builds(
+    id: ID
+    name: String
+    keystoneId: Int
+    itemIds: [Int!]
+    itemMode: BuildFilterMode = ALL
+    badges: [BuildBadge!]
+    badgeMode: BuildFilterMode = ANY
+    minGames: Int = 0
+    sort: BuildSort = DEFAULT
+    direction: MatchOrder = DESC
+    limit: Int = 20
+    offset: Int = 0
+  ): BuildPage!
+}
+
+type ChampionStatisticsTotal {
+  status: ResourceStatus!
+  refreshing: Boolean!
+  retryAfterMs: Int
+  lastUpdate: Float
+  sampleGames: Long
+  games: Long
+  bans: Long
+  wins: Long
+  losses: Long
+  winrate: Float
+  pickrate: Float
+  banrate: Float
+  kda: Float
+  csPerMinute: Float
+  goldPerMinute: Float
+  damageProfile: ChampionDamageProfile
+  averagePlacement: Float
+  placements: [ChampionArenaPlacement!]
+}
+
+type ChampionArenaPlacement {
+  position: Int!
+  games: Long!
+}
+
+type ChampionArenaStatistics {
+  synergies(limit: Int = 20, offset: Int = 0): [ChampionArenaSynergy!]!
+  allySynergies(limit: Int = 20, offset: Int = 0): [ChampionArenaAllySynergy!]!
+  subteams: [ChampionArenaSubteamSize!]!
+  subteamsById: [ChampionArenaSubteam!]!
+}
+
+type ChampionArenaSynergy {
+  allyChampionIds: [Int!]!
+  matches: Long!
+  wins: Long!
+  winrate: Float!
+}
+
+type ChampionArenaAllySynergy {
+  allyChampionId: Int!
+  allyChampion: Champion
+  matches: Long!
+  wins: Long!
+  winrate: Float!
+  pickrate: Float!
+}
+
+type ChampionArenaSubteamSize {
+  size: Int!
+  games: Long!
+  wins: Long!
+  winrate: Float!
+}
+
+type ChampionArenaSubteam {
+  id: Int!
+  games: Long!
+  wins: Long!
+  winrate: Float!
+}
+
+enum ChampionPublicationSection {
+  STATISTICS
+  BUILDS
+}
+
+type ChampionAnalyticsFilter {
+  championId: Int!
+  patch: String!
+  queue: GameQueue!
+  lane: Role
+  region: Region
+  rank: Tier
+  rankBehavior: RankBehavior!
+  opponent: Int!
+  duo: Int!
+  timeStart: Float!
+  timeEnd: Float!
+}
+
+type ChampionAnalyticsMetadata {
+  lastUpdate: Float
+  refresh: Boolean!
+  missing: [ChampionPublicationSection!]!
+  jobIds: [Long!]
+  filter: ChampionAnalyticsFilter!
+  buildLane: Role
+  statisticsStatus: ResourceStatus!
+  buildsStatus: ResourceStatus!
+}
+
+type ChampionRelation {
+  championId: Int!
+  champion: Champion
+  lane: Role
+  deltaWinrate: Float
+  soloKillRate: Float
+  killParticipation: Float
+  opponentBanRate: Float
+  metricGames: Long
+  kda: Float
+  goldPerMinute: Float
+  deathShare: Float
+  weightedDelta: Float
+  matchupScore: Float
+  tier: String
+  reliable: Boolean
+  statistics: BuildStatistics!
+  laning: StatisticsLaning
+}
+
+type ChampionPowerCurvePoint {
+  durationBucket: String!
+  games: Long!
+  wins: Long!
+  winrate: Float!
+}
+
+type ChampionTrend {
+  previousPatch: String
+  games: Long!
+  winrate: Float!
+  deltaWinrate: Float
+}
+
+type ChampionDamageProfile {
+  physical: Float
+  magic: Float
+  trueDamage: Float
+}
+
+type BuildPage {
+  status: ResourceStatus!
+  refreshing: Boolean!
+  retryAfterMs: Int
+  lastUpdate: Float
+  total: Int
+  hasMore: Boolean
+  defaultBuildId: ID
+  bestAdjustedWinrateBuildId: ID
+  defaultBuild: Build
+  bestAdjustedWinrateBuild: Build
+  arena: ArenaBuildSummary
+  nodes: [Build!]
+}
+
+type ArenaBuildSummary {
+  statistics: BuildStatistics!
+  coverage: ArenaBuildCoverage
+  coreItems(
+    minGames: Int = 0
+    sort: BuildSort = DEFAULT
+    direction: MatchOrder = DESC
+    limit: Int = 10
+    offset: Int = 0
+  ): [BuildItemOption!]
+  boots(
+    minGames: Int = 0
+    sort: BuildSort = DEFAULT
+    direction: MatchOrder = DESC
+    limit: Int = 10
+    offset: Int = 0
+  ): [BuildItemOption!]
+  prismatics(
+    minGames: Int = 0
+    sort: BuildSort = DEFAULT
+    direction: MatchOrder = DESC
+    limit: Int = 10
+    offset: Int = 0
+  ): [BuildItemOption!]
+  augments: [BuildAugmentSlot!]
+  skillOrders: [BuildSkillOrder!]
+  skillEvolutions: BuildSkillOrder
+}
+
+type ArenaBuildCoverage {
+  matches: Long
+  coreGames: Long
+  missingCoreGames: Long
+  firstPrismaticFallbackGames: Long
+  buildTimelineGames: Long
+  orderedItemGames: Long
+  coreGamesWithOrderedItems: Long
+  coreGamesWithInventoryOnlyItems: Long
+  coreGamesWithoutItems: Long
+}
+
+type BuildStatistics {
+  games: Long
+  wins: Long
+  losses: Long
+  winrate: Float
+  pickrate: Float
+  adjustedWinrate: Float
+  averagePlacement: Float
+  firstPlaceRate: Float
+}
+
+type Build {
+  id: ID!
+  name: String
+  badges: [BuildBadge!]!
+  nameKeystoneId: Int
+  nameKeystone: Rune
+  statistics: BuildStatistics!
+  core: BuildCore!
+  slots: [BuildItemSlot!]
+  augments: [BuildAugmentSlot!]
+  coreItems(
+    minGames: Int = 0
+    sort: BuildSort = DEFAULT
+    direction: MatchOrder = DESC
+    limit: Int = 10
+    offset: Int = 0
+  ): [BuildItemOption!]
+  starters(
+    minGames: Int = 0
+    sort: BuildSort = DEFAULT
+    direction: MatchOrder = DESC
+    limit: Int = 10
+    offset: Int = 0
+  ): [BuildItemOption!]
+  boots(
+    minGames: Int = 0
+    sort: BuildSort = DEFAULT
+    direction: MatchOrder = DESC
+    limit: Int = 10
+    offset: Int = 0
+  ): [BuildItemOption!]
+  supportItems(
+    minGames: Int = 0
+    sort: BuildSort = DEFAULT
+    direction: MatchOrder = DESC
+    limit: Int = 10
+    offset: Int = 0
+  ): [BuildItemOption!]
+  roleBoundItems(
+    minGames: Int = 0
+    sort: BuildSort = DEFAULT
+    direction: MatchOrder = DESC
+    limit: Int = 10
+    offset: Int = 0
+  ): [BuildItemOption!]
+  prismatics(
+    minGames: Int = 0
+    sort: BuildSort = DEFAULT
+    direction: MatchOrder = DESC
+    limit: Int = 10
+    offset: Int = 0
+  ): [BuildItemOption!]
+  runes(
+    minGames: Int = 0
+    sort: BuildSort = DEFAULT
+    direction: MatchOrder = DESC
+    limit: Int = 10
+    offset: Int = 0
+  ): [BuildRuneOption!]
+  summonerSpells(
+    minGames: Int = 0
+    sort: BuildSort = DEFAULT
+    direction: MatchOrder = DESC
+    limit: Int = 10
+    offset: Int = 0
+  ): [BuildSummonerSpellOption!]
+  skillOrders: [BuildSkillOrder!]
+  skillEvolutions: BuildSkillOrder
+  fullBuilds(limit: Int = 10, offset: Int = 0): [FullBuild!]
+}
+
+type BuildCore {
+  id: ID!
+  itemIds: [Int!]!
+  averageCompletionTimeSeconds: Float
+  timedMatches: Long
+
+  statistics: BuildStatistics!
+  items: [Item]!
+}
+
+type BuildItemOption {
+  id: ID!
+  itemIds: [Int!]!
+  items: [Item]!
+  item: Item
+  statistics: BuildStatistics!
+  averagePurchaseTimeSeconds: Float
+  timedMatches: Long
+}
+
+type BuildAugmentOption {
+  id: ID!
+  augmentId: Int
+  augment: Augment
+  statistics: BuildStatistics!
+  averagePurchaseTimeSeconds: Float
+  timedMatches: Long
+}
+
+type BuildItemSlot {
+  position: Int!
+  options(
+    minGames: Int = 0
+    sort: BuildSort = DEFAULT
+    direction: MatchOrder = DESC
+    limit: Int = 10
+    offset: Int = 0
+  ): [BuildItemOption!]!
+}
+
+type BuildAugmentSlot {
+  position: Int!
+  options(
+    minGames: Int = 0
+    sort: BuildSort = DEFAULT
+    direction: MatchOrder = DESC
+    limit: Int = 10
+    offset: Int = 0
+  ): [BuildAugmentOption!]!
+}
+
+type BuildRuneOption {
+  id: ID!
+  configuration: RuneConfiguration!
+  statistics: BuildStatistics!
+}
+
+type RuneConfiguration {
+  keystoneId: Int
+  primaryTreeId: Int
+  secondaryTreeId: Int
+  primaryRuneIds: [Int!]!
+  secondaryRuneIds: [Int!]!
+  statShardIds: [Int!]!
+  keystone: Rune
+  primaryPath: RunePath
+  secondaryPath: RunePath
+  primaryRunes: [Rune]!
+  secondaryRunes: [Rune]!
+  statShards: [Rune]!
+}
+
+type BuildSummonerSpellOption {
+  id: ID!
+  spellIds: [Int!]!
+  spells: [SummonerSpell]!
+  statistics: BuildStatistics!
+}
+
+type BuildSkillOrder {
+  order: [BuildSkillUpgrade!]!
+  timingMethod: String
+}
+
+type BuildSkillUpgrade {
+  skill: Int!
+  level: Int
+  slot: Int!
+  abilitySlot: Int
+  ability: ChampionAbility
+  averageUpgradeTimeSeconds: Float
+  timedMatches: Long
+}
+
+type FullBuild {
+  itemIds: [Int!]!
+  items: [Item]!
+  statistics: BuildStatistics!
+  inventoryFallback: Boolean
+}
+
+input ChampionMetaFilter {
+  patch: String
+  patches: [String!]
+  queue: GameQueue
+  lane: Role
+  championId: Int
+  rank: Tier
+  region: Region
+}
+
+"Null when the patch has no indexables publication; an empty publication has a total of 0."
+type ChampionIndexablePage {
+  total: Int!
+  totalPages: Int!
+  limit: Int!
+  offset: Int!
+  hasMore: Boolean!
+
+  nodes: [ChampionIndexable!]!
+}
+
+type ChampionIndexable {
+  championId: Int!
+  lane: Role!
+  games: Long!
+  indexable: Boolean!
+  lastUpdate: Float
+  champion: Champion
+}
+
+type ChampionFacets {
+  status: ResourceStatus!
+  missingPatches: [String!]!
+  patches: [ChampionFacetPatch!]
+  facets: ChampionFacetOptions
+}
+
+type ChampionFacetPatch {
+  patch: String!
+  queues: [ChampionFacetQueue!]!
+}
+
+type ChampionFacetQueue {
+  queue: GameQueue!
+  lanes: [ChampionFacetLane!]!
+}
+
+type ChampionFacetLane {
+  lane: Role
+  championIds: [Int!]!
+}
+
+type ChampionFacetOptions {
+  patch: [ChampionStringOption!]!
+  queue: [ChampionQueueOption!]!
+  lane: [ChampionStringOption!]!
+  champion: [ChampionIdOption!]!
+}
+
+type ChampionStringOption {
+  value: String!
+  total: Long!
+  selected: Boolean!
+}
+
+type ChampionQueueOption {
+  value: GameQueue!
+  total: Long!
+  selected: Boolean!
+}
+
+type ChampionIdOption {
+  value: Int!
+  total: Long!
+  selected: Boolean!
+}
+
+type ChampionTierList {
+  patches: [ChampionTierPatch!]!
+  facets: ChampionFacets
+}
+
+type ChampionTierPatch {
+  patch: String!
+  queue: GameQueue!
+  rank: Tier
+  region: Region
+  status: ResourceStatus!
+  refreshing: Boolean!
+  retryAfterMs: Int
+  lastUpdate: Float
+  roles: [ChampionTierRole!]
+}
+
+type ChampionTierRole {
+  lane: Role
+  total: Int!
+  champions(limit: Int = 50, offset: Int = 0): [ChampionTierEntry!]!
+}
+
+type ChampionTierEntry {
+  championId: Int!
+  champion: Champion
+  eligibleForRole: Boolean!
+  tier: String!
+  tierScore: Float!
+  statistics: ChampionTierStatistics!
+  counters: [ChampionTierMatchup!]
+  strongAgainst: [ChampionTierMatchup!]
+}
+
+type ChampionTierStatistics {
+  sampleGames: Long!
+  games: Long!
+  bans: Long!
+  wins: Long!
+  winrate: Float!
+  pickrate: Float!
+  banrate: Float
+}
+
+type ChampionTierMatchup {
+  championId: Int!
+  champion: Champion
+  games: Long!
+  wins: Long!
+  losses: Long!
+  winrate: Float!
+  adjustedWinrate: Float!
+  weightedDelta: Float!
+}
+
+type Champion {
+  id: Int!
+  name: String!
+  dataDragonId: String!
+  title: String
+  image: String!
+  splashArt: String!
+
+  statistics(
+    filter: ChampionStatisticsFilter
+    patch: String
+  ): ChampionStatistics
+  abilities(patch: String): [ChampionAbility!]
+}
+
+type Competitive {
+  queue: RankedQueue!
+
+  tier: Tier!
+  division: Division
+  leaguePoints: Int
+  mmr: Int
+  score: Int
+  lastUpdatedAt: DateTime
+
+  wins: Int
+  losses: Int
+  games: Float
+  winrate: Float
+  globalRanking: Float
+  regionRanking: Float
+
+  primaryRole: Role
+  otpChampionId: Int
+  otpChampion: Champion
+}
+
+enum Division {
+  I
+  II
+  III
+  IV
+  V @deprecated(reason: "This division is only present in legacy records.")
+}
+
+enum GameQueue {
+  CUSTOM
+  NORMAL_3X3_BLIND_PICK_OLD
+  NORMAL_5X5_BLIND_PICK_OLD
+  NORMAL_5X5_DRAFT
+  RANKED_SOLO_5X5
+  RANKED_PREMADE_5X5
+  RANKED_PREMADE_3X3
+  RANKED_TEAM_3X3
+  RANKED_TEAM_5X5
+  ODIN_5X5_BLIND
+  ODIN_5X5_DRAFT
+  BOT_5X5
+  BOT_ODIN_5X5
+  BOT_5X5_INTRO_OLD
+  BOT_5X5_BEGINNER_OLD
+  BOT_5X5_INTERMEDIATE_OLD
+  BOT_3X3_BEGINNER_OLD
+  GROUP_FINDER_5X5
+  ARAM_5X5_OLD
+  ONEFORALL_5X5
+  FIRSTBLOOD_1X1
+  FIRSTBLOOD_2X2
+  HEXAKILL_6X6_SR
+  URF_5X5
+  ONE_FOR_ALL_MIRROR
+  BOT_URF_5X5
+  NIGHTMARE_BOT_5X5_RANK1
+  NIGHTMARE_BOT_5X5_RANK2
+  NIGHTMARE_BOT_5X5_RANK5
+  ASCENSION_5X5
+  HEXAKILL
+  BILGEWATER_ARAM_5X5
+  KING_PORO_5X5
+  COUNTER_PICK
+  BILGEWATER_5X5
+  NEXUS_SIEGE_OLD
+  DEFINITELY_NOT_DOMINION_5X5
+  ALL_RANDOM_URF
+  SNOW_BATTLE_ARURF
+  OVERCHARGE
+  ARAM_5X5
+  TEAM_BUILDER_DRAFT_UNRANKED_5X5
+  TEAM_BUILDER_DRAFT_RANKED_5X5
+  TEAM_BUILDER_RANKED_SOLO
+  NORMAL_5V5_BLIND_PICK
+  RANKED_FLEX_SR
+  ARAM
+  NORMAL_3X3_BLIND_PICK
+  RANKED_FLEX_TT
+  ASSASSINATE_5X5
+  DARKSTAR_3X3
+  CLASH
+  ARURF_CLASH
+  BOT_3X3_INTERMEDIATE
+  BOT_3X3_INTRO
+  BOT_3X3_BEGINNER
+  BOT_5X5_INTRO
+  BOT_5X5_BEGINNER
+  BOT_5X5_INTERMEDIATE
+  NEXUS_SIEGE
+  NIGHTMARE_BOT_5X5_VOTE
+  NIGHTMARE_BOT_5X5
+  INVASION_NORMAL
+  INVASION_ONSLAUGHT
+  NEXUS_BLITZ
+  ODYSSEY_INTRO
+  ODYSSEY_CADET
+  ODYSSEY_CREWMEMBER
+  ODYSSEY_CAPTAIN
+  ODYSSEY_ONSLAUGHT
+  STRAWBERRY
+  TUTORIAL_MODULE_1
+  TUTORIAL_MODULE_2
+  TUTORIAL_MODULE_3
+  TEAMFIGHT_TACTICS
+  TEAMFIGHT_TACTICS_RANKED
+  TEAMFIGHT_TACTICS_TUTORIAL
+  TEAMFIGHT_TACTICS_SIMULATION
+  TEAMFIGHT_TACTICS_HYPER_ROLL
+  TEAMFIGHT_TACTICS_HYPER_ROLL_1V0
+  TEAMFIGHT_TACTICS_DOUBLE_UP_2V0
+  TEAMFIGHT_TACTICS_DOUBLE_UP_4V0
+  TEAMFIGHT_TACTICS_DOUBLE_UP
+  TEAMFIGHT_TACTICS_DOUBLE_UP_1V7_BOTS
+  TEAMFIGHT_TACTICS_DOUBLE_UP_WORKSHOP
+  TEAMFIGHT_TACTICS_FORTUNE_FAVOR
+  TEAMFIGHT_TACTICS_SOUL_BRAWL
+  TEAMFIGHT_TACTICS_CHONCC_TREASURE
+  TEAMFIGHT_TACTICS_TOCKER_S_TRIALS
+  TEAMFIGHT_TACTICS_PENGU_S_PARTY
+  TEAMFIGHT_TACTICS_AO_SHINS_ASCENT
+  TEAMFIGHT_TACTICS_SET3_5_REVIVAL_GALAXIES
+  TEAMFIGHT_TACTICS_REVIVAL_DAWN_OF_HEROES
+  TEAMFIGHT_TACTICS_REVIVAL_FESTIVAL_OF_BEASTS
+  TEAMFIGHT_TACTICS_SET_QUEUE_1
+  TEAMFIGHT_TACTICS_SET_QUEUE_2
+  TEAMFIGHT_TACTICS_SET_QUEUE_3
+  CHERRY
+  BRAWL
+  URF_1V1
+  URF_2V2
+  URF_3V3
+  URF_4V4
+  URF
+  ULTBOOK
+  KIWI
+  ONE_VS_ONE
+  TWO_VS_TWO
+  THREE_VS_THREE
+  FOUR_VS_FOUR
+  TFT_CUSTOM
+  TFT_HYPER_ROLL_CUSTOM
+  ARAM_CLASH
+  ARAM_BOTS
+  QUICKPLAY_NORMAL
+  SWIFTPLAY
+  DOOMBOTS_V2
+  PRACTICE_TOOL
+  CUSTOM_SUMMONERS_RIFT
+  CUSTOM_ARAM
+  JADE
+  JADE_RANKED_SOLO_5X5
+  JADE_BOT
+  CUSTOM_JADE
+  KIWI_JADE
+  CUSTOM_KIWI_JADE
+}
+
+enum RankedQueue {
+  RANKED_SOLO_5X5
+  RANKED_FLEX_SR
+  RANKED_PREMADE_5X5
+}
+
+enum Region {
+  BR1
+  EUN1
+  EUW1
+  JP1
+  KR
+  LA1
+  LA2
+  NA1
+  OC1
+  TR1
+  RU
+  SG2
+  VN2
+  TW2
+  ME1
+  PBE1
+  PH2
+  ID1
+  TH2
+}
+
+enum Role {
+  TOP
+  JUNGLE
+  MID
+  BOT
+  UTILITY
+  UNKNOWN
+}
+
+enum TeamSide {
+  BLUE
+  RED
+  SUBTEAM
+  AI
+}
+
+enum Tier {
+  IRON
+  BRONZE
+  SILVER
+  GOLD
+  PLATINUM
+  EMERALD
+  DIAMOND
+  MASTER
+  GRANDMASTER
+  CHALLENGER
+  UNRANKED
+}
+
+"Full exports for internal consumers such as the sitemap. Request a list with @stream to receive its rows while they are read."
+type Internal {
+  summoners: InternalSummoners!
+  champions: InternalChampions!
+}
+
+type InternalSummoners {
+  "Every profile BeeBot marks as indexable, ordered by region and Riot ID."
+  indexables: [SummonerIndexable!]!
+}
+
+type SummonerIndexable {
+  riotId: String!
+  region: Region!
+}
+
+type InternalChampions {
+  "Every champion and lane of the patch's indexables publication; null when the patch has none."
+  indexables(patch: String): [ChampionIndexable!]
+}
+
+input LeaderboardFilter {
+  queue: RankedQueue
+  region: Region
+  tier: Tier
+  division: Division
+  role: Role
+  otpChampionId: Int
+}
+
+type LeaderboardScope {
+  queue: RankedQueue!
+  region: Region
+  tier: Tier
+  division: Division
+  role: Role
+  otpChampionId: Int
+  otpChampion: Champion
+
+  status: ResourceStatus!
+  total: Long
+
+  rankOne: Summoner
+  top(limit: Int = 10): [LeaderboardEntry!]
+  at(position: Long!): LeaderboardEntry
+  entries(
+    limit: Int = 50
+    offset: Long
+    page: Int
+    after: String
+  ): LeaderboardPage!
+  positionOf(puuid: ID!): LeaderboardEntry
+  around(puuid: ID!, limit: Int = 15): LeaderboardPage!
+  pageForSummoner(puuid: ID!, limit: Int = 50): LeaderboardPage!
+  distribution: LeaderboardDistribution!
+
+  regions(only: [Region!]): [LeaderboardScope!]!
+  tiers(only: [Tier!]): [LeaderboardScope!]!
+  divisions(only: [Division!]): [LeaderboardScope!]!
+  roles(only: [Role!]): [LeaderboardScope!]!
+
+  forRegion(region: Region!): LeaderboardScope!
+  forTier(tier: Tier!): LeaderboardScope!
+  forDivision(division: Division!): LeaderboardScope!
+  forRole(role: Role!): LeaderboardScope!
+  forChampion(championId: Int!): LeaderboardScope!
+  forQueue(queue: RankedQueue!): LeaderboardScope!
+}
+
+type LeaderboardEntry {
+  position: Long!
+  globalPosition: Long
+  regionPosition: Long
+
+  summoner: Summoner
+  competitive: Competitive
+  rankSnapshot: Competitive
+  mostPlayedChampions(limit: Int = 3): [LeaderboardChampion!]
+  otp: LeaderboardChampion
+}
+
+type LeaderboardChampion {
+  champion: Champion
+  games: Long
+  wins: Long
+  losses: Long
+  winrate: Float
+  pickrate: Float
+  kda: Float
+  killParticipation: Float
+  isOtp: Boolean!
+}
+
+type LeaderboardPage {
+  status: ResourceStatus!
+  refreshing: Boolean!
+  retryAfterMs: Int
+  scope: LeaderboardFilters!
+  tier: Tier @deprecated(reason: "Use scope.tier.")
+
+  total: Long
+  totalPages: Long
+  page: Long
+  offset: Long
+  limit: Int!
+
+  nodes: [LeaderboardEntry!]
+  pageInfo: LeaderboardPageInfo!
+}
+
+"The effective filters of a leaderboard page, including a tier selected for the summoner."
+type LeaderboardFilters {
+  queue: RankedQueue!
+  region: Region
+  tier: Tier
+  division: Division
+  role: Role
+  otpChampionId: Int
+}
+
+type LeaderboardPageInfo {
+  startCursor: String
+  endCursor: String
+  hasNextPage: Boolean!
+  hasPreviousPage: Boolean!
+}
+
+type LeaderboardDistribution {
+  total: Long
+  tiers: [LeaderboardTierCount!]
+  divisions: [LeaderboardDivisionCount!]
+  regions: [LeaderboardRegionCount!]
+}
+
+type LeaderboardTierCount {
+  tier: Tier!
+  players: Long!
+  percentage: Float!
+}
+
+type LeaderboardDivisionCount {
+  tier: Tier!
+  division: Division!
+  players: Long!
+  percentage: Float!
+}
+
+type LeaderboardRegionCount {
+  region: Region!
+  players: Long!
+  percentage: Float!
+}
+
+type LiveGame {
+  status: ResourceStatus!
+  refreshing: Boolean!
+  retryAfterMs: Int
+  notInGame: Boolean
+  gameId: ID
+  startedAt: Float
+  gameLength: Float
+  platform: Region
+  queue: GameQueue
+  mode: String
+  type: String
+  map: String
+  bans: [LiveGameBans!]
+  participants: [LiveGameParticipant!]
+}
+
+type LiveGameBans {
+  team: TeamSide!
+  championIds: [Int!]!
+}
+
+type LiveGameParticipant {
+  puuid: ID
+  displayName: String
+  riotId: RiotId
+  championId: Int!
+  icon: Int
+  team: TeamSide
+  summonerSpell1: Int
+  summonerSpell2: Int
+  runes: LiveGameRunes
+  summoner: Summoner
+  champion: Champion
+}
+
+type LiveGameRunes {
+  primaryStyleId: Int
+  keystoneId: Int
+  primarySelections: [Int!]
+  secondaryStyleId: Int
+  secondarySelections: [Int!]
+  shards: [Int!]
+}
+
+type Mastery {
+  championId: Int!
+
+  level: Int!
+  points: Int!
+
+  champion: Champion
+}
+
+type MatchTimeline {
+  participants: [TimelineParticipant!]
+  dragonSoul: TimelineDragonSoul
+  championKills(
+    filter: TimelineWindow
+    killerId: Int
+    victimId: Int
+    assistantId: Int
+    killerTeam: TeamSide
+    killType: String
+  ): [TimelineKill!]
+  monsters(
+    filter: TimelineWindow
+    killerId: Int
+    assistantId: Int
+    killerTeam: TeamSide
+    monster: TimelineMonsterType
+    subtype: TimelineMonsterSubType
+  ): [TimelineMonster!]
+  buildings(
+    filter: TimelineWindow
+    killerId: Int
+    assistantId: Int
+    team: TeamSide
+    lane: MatchLane
+    building: TimelineBuildingType
+    tower: TimelineTowerType
+  ): [TimelineBuilding!]
+  turretPlates(
+    filter: TimelineWindow
+    killerId: Int
+    team: TeamSide
+    lane: MatchLane
+  ): [TimelinePlate!]
+  wards(
+    filter: TimelineWindow
+    kinds: [TimelineWardKind!]
+    participantId: Int
+    creatorId: Int
+    ward: TimelineWardType
+  ): [TimelineWard!]
+  items(
+    filter: TimelineWindow
+    kinds: [MatchItemEventKind!]
+    participantId: Int
+    itemId: Int
+  ): [MatchItemEvent!]
+  skills(
+    filter: TimelineWindow
+    participantId: Int
+    skillSlot: Int
+    levelUpType: TimelineLevelUpType
+  ): [TimelineSkill!]
+  levels(
+    filter: TimelineWindow
+    participantId: Int
+    level: Int
+  ): [TimelineLevel!]
+  objectives(
+    filter: TimelineWindow
+    kinds: [TimelineObjectiveKind!]
+    team: TeamSide
+  ): [TimelineObjective!]
+  game(
+    filter: TimelineWindow
+    kinds: [TimelineGameKind!]
+    team: TeamSide
+    winningTeam: TeamSide
+    participantId: Int
+  ): [TimelineGameEvent!]
+  snapshots(
+    filter: TimelineWindow
+    minute: Int
+    final: Boolean
+  ): [TimelineSnapshot!]
+}
+
+input TimelineWindow {
+  fromMs: Float
+  toMs: Float
+  limit: Int = 50
+  offset: Int = 0
+}
+
+type TimelineParticipant {
+  participantId: Int!
+  puuid: ID!
+}
+
+type TimelineKill {
+  timestampMs: Float!
+  killerId: Int
+  killerTeam: TeamSide
+  victimId: Int
+  assistantIds: [Int!]
+  killType: String
+  bounty: Int
+  shutdownBounty: Int
+}
+
+type TimelineMonster {
+  timestampMs: Float!
+  monster: TimelineMonsterType
+  subtype: TimelineMonsterSubType
+  killerId: Int
+  killerTeam: TeamSide
+  assistantIds: [Int!]
+}
+
+type TimelineBuilding {
+  timestampMs: Float!
+  building: TimelineBuildingType
+  tower: TimelineTowerType
+  lane: MatchLane
+  team: TeamSide
+  killerId: Int
+  assistantIds: [Int!]
+}
+
+type TimelinePlate {
+  timestampMs: Float!
+  killerId: Int
+  team: TeamSide
+  lane: MatchLane
+}
+
+enum TimelineWardKind {
+  WARD_PLACED
+  WARD_KILL
+}
+
+type TimelineWard {
+  timestampMs: Float!
+  kind: TimelineWardKind!
+  participantId: Int
+  creatorId: Int
+  ward: TimelineWardType
+}
+
+type TimelineSkill {
+  timestampMs: Float!
+  participantId: Int
+  skillSlot: Int
+  levelUpType: TimelineLevelUpType
+}
+
+type TimelineLevel {
+  timestampMs: Float!
+  participantId: Int
+  level: Int
+}
+
+enum TimelineObjectiveKind {
+  DRAGON_SOUL_GIVEN
+  OBJECTIVE_BOUNTY_PRESTART
+  OBJECTIVE_BOUNTY_FINISH
+}
+
+type TimelineObjective {
+  timestampMs: Float!
+  kind: TimelineObjectiveKind!
+  team: TeamSide
+}
+
+enum TimelineGameKind {
+  ASCENDED_EVENT
+  CAPTURE_POINT
+  PORO_KING_SUMMON
+  PAUSE_START
+  PAUSE_END
+  GAME_END
+  CHAMPION_TRANSFORM
+  FEAT_UPDATE
+}
+
+type TimelineGameEvent {
+  timestampMs: Float!
+  kind: TimelineGameKind!
+  participantId: Int
+  team: TeamSide
+  winningTeam: TeamSide
+  transformType: TimelineTransformType
+}
+
+type TimelineDragonSoul {
+  timestampMs: Float!
+  subtype: TimelineMonsterSubType
+  team: TeamSide
+  source: String
+}
+
+type TimelineSnapshot {
+  timestampMs: Float!
+  minute: Int
+  final: Boolean
+  participants(participantId: Int): [TimelineParticipantStats!]
+}
+
+type TimelineParticipantStats {
+  participantId: Int!
+  totalGold: Int
+  currentGold: Int
+  cs: Int
+  xp: Int
+  level: Int
+}
+
+enum TimelineMonsterType {
+  ATAKHAN
+  BARON_NASHOR
+  BLUE_GOLEM
+  DRAGON
+  HORDE
+  RED_LIZARD
+  RIFTHERALD
+  VILEMAW
+}
+
+enum TimelineBuildingType {
+  INHIBITOR_BUILDING
+  TOWER_BUILDING
+}
+
+enum TimelineTowerType {
+  BASE_TURRET
+  FOUNTAIN_TURRET
+  INNER_TURRET
+  NEXUS_TURRET
+  OUTER_TURRET
+  UNDEFINED_TURRET
+}
+
+enum TimelineWardType {
+  BLUE_TRINKET
+  CONTROL_WARD
+  SIGHT_WARD
+  TEEMO_MUSHROOM
+  UNDEFINED
+  VISION_WARD
+  YELLOW_TRINKET
+  YELLOW_TRINKET_UPGRADE
+}
+
+enum TimelineTransformType {
+  ASSASSIN
+  SLAYER
+}
+
+enum TimelineMonsterSubType {
+  UNKNOWN
+  EARTH_DRAGON
+  FIRE_DRAGON
+  WATER_DRAGON
+  AIR_DRAGON
+  ELDER_DRAGON
+  CHEMTECH_DRAGON
+  HEXTECH_DRAGON
+}
+
+enum TimelineLevelUpType {
+  EVOLVE
+  NORMAL
+}
+
+enum MatchLane {
+  MID
+  TOP
+  JUNGLE
+  BOT
+  UTILITY
+  AFK
+  INVALID
+  NONE
+}
+
+enum MatchOrder {
+  ASC
+  DESC
+}
+
+enum MatchSeason {
+  CURRENT
+  PREVIOUS
+  ALL
+}
+
+type MatchPage {
+  limit: Int!
+  offset: Int!
+  total: Int!
+  hasMore: Boolean!
+
+  items: [Match!]!
+  facets: MatchFacets!
+  metadata: MatchPageMetadata!
+}
+
+type MatchPageMetadata {
+  """
+  Whether this read requested a refresh.
+  """
+  refresh: Boolean!
+  filter: MatchFilter!
+  pagination: MatchPagination!
+}
+
+type MatchFilter {
+  region: Region
+  queue: GameQueue
+  champion: Int
+  lane: Role
+  patch: String
+  season: MatchSeason
+  timeStart: Float
+  timeEnd: Float
+  sort: MatchOrder!
+}
+
+type MatchPagination {
+  limit: Int!
+  offset: Int!
+  total: Int!
+  hasMore: Boolean!
+}
+
+type MatchFacets {
+  total: Int!
+
+  queue: [MatchQueueOption!]!
+  lane: [MatchLaneOption!]!
+  champion: [MatchChampionOption!]!
+  patch: [MatchPatchOption!]!
+  season: [MatchSeasonOption!]!
+  range: MatchTimeRange!
+}
+
+input MatchFacetsFilter {
+  queues: [GameQueue!]
+  champions: [ID!]
+  lanes: [Role!]
+  patches: [String!]
+  season: MatchSeason
+  timeStart: Float
+  timeEnd: Float
+}
+
+type MatchQueueOption {
+  value: GameQueue!
+  total: Int!
+  selected: Boolean!
+}
+
+type MatchLaneOption {
+  value: Role!
+  total: Int!
+  selected: Boolean!
+}
+
+type MatchChampionOption {
+  value: Int!
+  total: Int!
+  selected: Boolean!
+}
+
+type MatchPatchOption {
+  value: String!
+  total: Int!
+  selected: Boolean!
+}
+
+type MatchSeasonOption {
+  value: MatchSeason!
+  year: Int
+  total: Int!
+  selected: Boolean!
+}
+
+type MatchTimeRange {
+  min: Float
+  max: Float
+}
+
+type Match {
+  gameId: ID!
+  region: Region
+  queue: GameQueue
+  rank: Tier
+  patch: String
+
+  timeStart: Float
+  timeEnd: Float
+  durationMs: Float
+  lastUpdate: Float
+
+  bans: MatchBans!
+  participants: MatchParticipants!
+  participant: MatchParticipant
+  events: JSON
+  timeline: MatchTimeline
+  itemEvents(
+    participantId: Int
+    limit: Int = 50
+    offset: Int = 0
+  ): [MatchItemEvent!]
+  metadata: MatchMetadata!
+}
+
+type MatchBans {
+  blue: [Int!]!
+  red: [Int!]!
+}
+
+type MatchMetadata {
+  lastUpdate: Float
+  """
+  Whether this read requested a refresh.
+  """
+  refresh: Boolean!
+}
+
+type MatchParticipants {
+  nodes: [Participant!]!
+  edges: [ParticipantEdge!]!
+}
+
+type ParticipantEdge {
+  node: Participant!
+}
+
+type MatchParticipant {
+  me: Participant!
+  opponent: Participant
+
+  team: [Participant!]
+  oppositeTeam: [Participant!]
+  duo: [Participant!]
+  trio: [Participant!]
+}
+
+type Participant {
+  """
+  Riot participant number referenced by the timeline events and itemEvents.participantId.
+  """
+  id: Int
+  puuid: ID!
+  riotId: RiotId
+  gameName: String
+  tagLine: String
+
+  championId: Int
+  championLevel: Int
+  lane: Role
+  matchLane: MatchLane
+  team: TeamSide
+  subTeam: Int
+  subTeamPlacement: Int
+  win: Boolean
+
+  kda: String
+  kills: Int
+  deaths: Int
+  assists: Int
+  doubles: Int
+  triples: Int
+  quadruples: Int
+  pentas: Int
+
+  damage: Int
+  damageTaken: Int
+  damageBuilding: Int
+  healing: Int
+  cs: Int
+  goldEarned: Int
+  turretKills: Int
+  ward: Int
+  wardKilled: Int
+  visionScore: Int
+  pings: JSON
+  pingCounts: [NamedCount!]
+
+  item0: Int
+  item1: Int
+  item2: Int
+  item3: Int
+  item4: Int
+  item5: Int
+  item6: Int
+  inventory: [Item]
+  roleQuestId: Int
+  boots: Int
+  supportItem: Int
+  summonerSpell1: Int
+  summonerSpell2: Int
+  spells: [SummonerSpell]
+  runeConfiguration: RuneConfiguration
+  q: Int
+  w: Int
+  e: Int
+  r: Int
+  d: Int
+  f: Int
+
+  starterItems: [Int!]
+  buildPath: [Int!]
+  primaryRunes: [Int!]
+  secondaryRunes: [Int!]
+  statsRunes: [Int!]
+  skillOrder: [Int!]
+  augments: [Int!]
+  arenaAugments: [Augment]
+
+  rankProgress: RankProgress
+  summoner: Summoner
+  champion: Champion
+}
+
+enum MatchItemEventKind {
+  ITEM_PURCHASED
+  ITEM_SOLD
+  ITEM_UNDO
+  ITEM_DESTROYED
+}
+
+type MatchItemEvent {
+  kind: MatchItemEventKind!
+  timestampMs: Float!
+  participantId: Int
+  itemId: Int
+  item: Item
+  beforeItemId: Int
+  beforeItem: Item
+  afterItemId: Int
+  afterItem: Item
+  goldGain: Int
+}
+
+type RankProgress {
+  rank: RankPlacement!
+  lp: Int!
+  gain: Int
+  previousRank: RankPlacement
+  previousLp: Int
+}
+
+type RankPlacement {
+  tier: Tier!
+  division: Division
+}
+
+type Mutation {
+  "Queues a profile refresh in BeeBot. Poll job(id:) with the returned job ID."
+  refreshProfile(puuid: ID!, region: Region!): LeagueJob!
+  "Queues the import of the missing match history in BeeBot. Poll job(id:) for the progress."
+  importMatchHistory(puuid: ID!, region: Region!): LeagueJob!
+  "Sends a troll build to BeeBot for review in its private Discord channel. Poll trollBuildReview(id: job.id) for the decision."
+  submitTrollBuild(
+    submission: TrollBuildSubmissionInput!
+  ): TrollBuildSubmission!
+}
+
+enum LeagueJobStatus {
+  QUEUED
+  RUNNING
+  READY
+  FAILED
+}
+
+enum LeagueJobErrorCode {
+  NOT_FOUND
+  EXCLUDED
+  RIOT_UNAVAILABLE
+  PERSISTENCE_FAILED
+  IMPORT_FAILED
+  IMPORT_STATUS_LOST
+  DISCORD_DELIVERY_FAILED
+  INVALID_REQUEST
+  UNKNOWN_REQUEST
+  UNKNOWN_COMMAND
+  REQUEST_REJECTED
+  WORK_FAILED
+}
+
+type LeagueJobError {
+  code: LeagueJobErrorCode!
+  message: String!
+  traceId: String
+}
+
+"""
+BeeBot's registry entry. result is { puuid, nextRefreshAt } for profile.refresh, { buildId } for bravery.generate,
+{ reviewId } for bravery.submit and the final MatchHistoryStatus for match-history.import.
+owner is the Discord ID of the bot running the job, null while QUEUED.
+"""
+type LeagueJob {
+  id: ID!
+  type: String!
+  status: LeagueJobStatus!
+  owner: ID
+
+  progress: JSON
+  result: JSON
+  error: LeagueJobError
+
+  createdAt: DateTime!
+  updatedAt: DateTime!
+}
+
+input ProfileFilter {
+  queue: GameQueue
+  championId: Int
+  lane: Role
+  patch: String
+  season: MatchSeason
+  year: Int
+  timeStart: Float
+  timeEnd: Float
+}
+
+enum ProfileQueue {
+  RANKED_SOLO_5X5
+  RANKED_FLEX_SR
+  NORMAL_DRAFT
+  NORMAL_BLIND
+  ARAM
+  CHERRY
+  SWIFTPLAY
+  URF
+  ULTBOOK
+  NEXUS_BLITZ
+  STRAWBERRY
+  SPECIAL
+  OTHER
+}
+
+input ProfileDimensions {
+  championId: Int
+  queue: ProfileQueue
+  lane: Role
+}
+
+type SummonerOverview {
+  statistics: Statistics
+  competitive(queue: RankedQueue): [Competitive!]
+  masteries: [Mastery!]
+}
+
+type Statistics {
+  status: ResourceStatus!
+  refreshing: Boolean!
+  retryAfterMs: Int
+  timeStart: Float
+  timeEnd: Float
+  lastUpdate: Float
+  oldestMatchAt: Float
+  newestMatchAt: Float
+  pings: [NamedCount!]
+  spellOne: [SpellCount!]
+  spellTwo: [SpellCount!]
+  metadata: ProfilePublicationMetadata
+
+  total(filter: ProfileDimensions): StatisticsMetrics
+  champions(filter: ProfileDimensions): [StatisticsScope!]
+  lanes(filter: ProfileDimensions): [StatisticsScope!]
+  queues(filter: ProfileDimensions): [StatisticsScope!]
+  forChampion(championId: Int!): StatisticsScope
+  forLane(lane: Role!): StatisticsScope
+  forQueue(queue: ProfileQueue!): StatisticsScope
+  activity(queue: GameQueue): ProfileActivity
+  matchups(minGames: Int = 5): ProfileMatchups
+  records(queue: GameQueue): ProfileRecords
+  laning: StatisticsLaning
+  roles(filter: ProfileDimensions): [StatisticsScope!]
+    @deprecated(reason: "Use lanes.")
+  combinations(filter: ProfileDimensions): [StatisticsScope!]
+    @deprecated(reason: "Navigate champions, lanes and queues.")
+  builds: PersonalBuilds!
+}
+
+type StatisticsScope {
+  championId: Int
+  champion: Champion
+  lane: Role
+  queue: ProfileQueue
+
+  total(filter: ProfileDimensions): StatisticsMetrics!
+  champions(filter: ProfileDimensions): [StatisticsScope!]!
+  lanes(filter: ProfileDimensions): [StatisticsScope!]!
+  queues(filter: ProfileDimensions): [StatisticsScope!]!
+  forChampion(championId: Int!): StatisticsScope
+  forLane(lane: Role!): StatisticsScope
+  forQueue(queue: ProfileQueue!): StatisticsScope
+  activity(queue: GameQueue): ProfileActivity
+  matchups(minGames: Int = 5): ProfileMatchups
+  records(queue: GameQueue): ProfileRecords
+  laning: StatisticsLaning
+  statistics: StatisticsMetrics! @deprecated(reason: "Use total.")
+  builds: PersonalBuilds!
+}
+
+type ProfilePublicationMetadata {
+  lastUpdate: Float!
+  profileQueue: ProfileQueue
+  filter: ProfilePublicationFilter!
+}
+
+type ProfilePublicationFilter {
+  region: Region
+  queue: GameQueue
+  championId: Int
+  lane: Role
+  patch: String
+  timeStart: Float!
+  timeEnd: Float!
+}
+
+type NamedCount {
+  name: String!
+  count: Long!
+}
+
+type SpellCount {
+  spellId: Int!
+  count: Long!
+}
+
+type StatisticsMetrics {
+  games: Long
+  wins: Long
+  losses: Long
+  rankedGames: Long
+  arenaGames: Long
+  blueGames: Long
+  blueWins: Long
+  redGames: Long
+  redWins: Long
+  lpGain: Long
+  kills: Long
+  deaths: Long
+  assists: Long
+  damage: Long
+  damageTaken: Long
+  damageTakenGames: Long
+  damageBuilding: Long
+  healing: Long
+  doubles: Long
+  triples: Long
+  quadruples: Long
+  pentas: Long
+  cs: Long
+  gold: Long
+  vision: Long
+  ward: Long
+  wardKilled: Long
+  q: Long
+  w: Long
+  e: Long
+  r: Long
+  d: Long
+  f: Long
+  arenaFirst: Long
+  arenaSecond: Long
+  arenaThird: Long
+  arenaPlacementSum: Long
+  playtime: Long
+  championLevelTotal: Long
+  championLevelGames: Long
+  goldDiffAt15Games: Long
+  csDiffAt15Games: Long
+  xpDiffAt15Games: Long
+  killDiffAt15Games: Long
+  levelDiffAt15Games: Long
+  plateDiffAt15Games: Long
+  winrate: Float
+  kda: Float
+  killParticipation: Float
+  deathShare: Float
+  goldPerMinute: Float
+  csPerMinute: Float
+  averageKills: Float
+  averageDeaths: Float
+  averageAssists: Float
+  averageDamage: Float
+  averageDamageTaken: Float
+  averageDamageBuilding: Float
+  averageHealing: Float
+  averageCs: Float
+  averageGold: Float
+  averageVision: Float
+  averageWard: Float
+  averageWardKilled: Float
+  averageLpGain: Float
+  averageArenaPlacement: Float
+  averageChampionLevel: Float
+  goldDiffAt15: Float
+  csDiffAt15: Float
+  xpDiffAt15: Float
+  killDiffAt15: Float
+  levelDiffAt15: Float
+  turretPlateDiffAt15: Float
+  goldDiffAt15Sum: Float
+  csDiffAt15Sum: Float
+  xpDiffAt15Sum: Float
+  killDiffAt15Sum: Float
+  levelDiffAt15Sum: Float
+  plateDiffAt15Sum: Float
+  killParticipationSum: Float
+  deathShareSum: Float
+  adjustedWinrate: Float
+  weightedDelta: Float
+  matchupScore: Float
+  lastPlayedAt: Float
+  isOtp: Boolean
+  reliable: Boolean
+  tier: String
+  spellDCasts: [SpellCount!]!
+  spellFCasts: [SpellCount!]!
+  combat: StatisticsCombat!
+  economy: StatisticsEconomy!
+  visionStats: StatisticsVision!
+  laning: StatisticsLaning!
+  multikills: StatisticsMultikills!
+  competitive: StatisticsCompetitive
+  arena: StatisticsArena
+  averages: StatisticsAverages!
+  perMinute: StatisticsPerMinute!
+}
+
+type StatisticsCombat {
+  kills: Long
+  deaths: Long
+  assists: Long
+  damage: Long
+  damageTaken: Long
+  damageBuilding: Long
+  healing: Long
+  kda: Float
+  killParticipation: Float
+  deathShare: Float
+}
+
+type StatisticsEconomy {
+  gold: Long
+  cs: Long
+}
+
+type StatisticsVision {
+  vision: Long
+  ward: Long
+  wardKilled: Long
+}
+
+type StatisticsLaning {
+  goldDiffAt15: Float
+  csDiffAt15: Float
+  xpDiffAt15: Float
+  killDiffAt15: Float
+  levelDiffAt15: Float
+  turretPlateDiffAt15: Float
+  goldDiffAt15Games: Long
+  csDiffAt15Games: Long
+  xpDiffAt15Games: Long
+  killDiffAt15Games: Long
+  levelDiffAt15Games: Long
+  plateDiffAt15Games: Long
+}
+
+type StatisticsMultikills {
+  doubles: Long
+  triples: Long
+  quadruples: Long
+  pentas: Long
+}
+
+type StatisticsCompetitive {
+  rankedGames: Long
+  lpGain: Long
+  averageLpGain: Float
+}
+
+type StatisticsArena {
+  arenaGames: Long
+  arenaFirst: Long
+  arenaSecond: Long
+  arenaThird: Long
+  arenaPlacementSum: Long
+  averageArenaPlacement: Float
+}
+
+type StatisticsAverages {
+  averageKills: Float
+  averageDeaths: Float
+  averageAssists: Float
+  averageDamage: Float
+  averageDamageTaken: Float
+  averageDamageBuilding: Float
+  averageHealing: Float
+  averageCs: Float
+  averageGold: Float
+  averageVision: Float
+  averageWard: Float
+  averageWardKilled: Float
+  averageChampionLevel: Float
+}
+
+type StatisticsPerMinute {
+  goldPerMinute: Float
+  csPerMinute: Float
+}
+
+type ProfileMatchups {
+  status: ResourceStatus!
+  refreshing: Boolean!
+  retryAfterMs: Int
+  timeStart: Float
+  timeEnd: Float
+  lastUpdate: Float
+  metadata: ProfilePublicationMetadata
+  combinations: [ProfileMatchupSet!]
+}
+
+type ProfileMatchupSet {
+  championId: Int!
+  queue: ProfileQueue!
+  lane: Role!
+  champion: Champion
+  statistics: StatisticsMetrics!
+  matchups: [ProfileMatchup!]!
+  synergies: [ProfileMatchup!]!
+}
+
+type ProfileMatchup {
+  championId: Int
+  other: Boolean!
+  champion: Champion
+  statistics: StatisticsMetrics!
+}
+
+type ProfileActivity {
+  status: ResourceStatus!
+  refreshing: Boolean!
+  retryAfterMs: Int
+  coverage: ActivityCoverage
+  summary: ActivitySummary
+  heatmap: ActivityHeatmap
+  bestTimeWindows: [ActivityTimeWindow!]
+  dailyActivity: [ActivityDay!]
+  hourlyTrend: [ActivityHour!]
+  queueActivity: [ActivityQueue!]
+  recentSessions: [ActivitySession!]
+  insights: [ActivityInsight!]
+  zone: String
+  lastUpdate: Float
+  metadata: ProfilePublicationMetadata
+}
+
+type ActivityCoverage {
+  games: Long!
+  oldestMatchAt: Float!
+  newestMatchAt: Float!
+  calculatedAt: Float!
+}
+
+type ActivitySummary {
+  games: Long!
+  wins: Long!
+  losses: Long!
+  winrate: Float
+  gamesPerDay: Float!
+  mostActiveDay: ActivityDay
+  bestWinrateSlot: ActivityTimeWindow
+  favoriteQueue: ActivityQueue
+  sessionCount: Long!
+  averageSessionDurationMs: Long!
+  sessionDurationStdDevMs: Long!
+}
+
+type ActivityHeatmap {
+  days: [String!]!
+  hours: [Int!]!
+  cells: [ActivityHeatmapCell!]!
+}
+
+type ActivityHeatmapCell {
+  day: Int!
+  hour: Int!
+  games: Long!
+  wins: Long!
+  losses: Long!
+  winrate: Float
+}
+
+type ActivityTimeWindow {
+  rank: Int!
+  day: Int!
+  startHour: Int!
+  endHour: Int!
+  games: Long!
+  wins: Long!
+  losses: Long!
+  winrate: Float
+}
+
+type ActivityDay {
+  day: Int!
+  games: Long!
+  wins: Long!
+  losses: Long!
+  share: Float!
+  winrate: Float
+}
+
+type ActivityHour {
+  hour: Int!
+  games: Long!
+  wins: Long!
+  losses: Long!
+  share: Float!
+  winrate: Float
+}
+
+type ActivityQueue {
+  queue: GameQueue
+  games: Long!
+  wins: Long!
+  losses: Long!
+  share: Float!
+  winrate: Float
+}
+
+type ActivitySession {
+  start: Float!
+  end: Float!
+  durationMs: Long!
+  games: Long!
+  wins: Long!
+  losses: Long!
+  winrate: Float
+  queues: [GameQueue!]
+  championIds: [Int!]
+}
+
+type ActivityInsight {
+  code: String!
+  values: JSON
+}
+
+type ProfileRecords {
+  status: ResourceStatus!
+  refreshing: Boolean!
+  retryAfterMs: Int
+  lastUpdate: Float
+  metadata: ProfilePublicationMetadata
+
+  items: [ProfileRecord!]
+    @deprecated(reason: "Use entries, which share the global record types.")
+  entries: [Record!]
+}
+
+"Deprecated: the stored record fields, kept for clients that still read ProfileRecords.items."
+type ProfileRecord {
+  metric: RecordMetric!
+  value: Long!
+  matchId: ID
+  championId: Int
+  occurredAt: Float
+  region: Region
+  mmr: Int
+  team: TeamSide
+  actorPuuid: ID
+  gameShared: Boolean
+  lastUpdate: Float
+  masteryLevel: Int
+
+  champion: Champion
+  match: Match
+  participant: Participant
+}
+
+enum PersonalBuildSort {
+  GAMES
+  WINS
+  WINRATE
+  PICKRATE
+}
+
+"The item sequences the summoner played in the statistics scope, grouped exactly as BeeBot stored them."
+type PersonalBuilds {
+  status: ResourceStatus!
+  refreshing: Boolean!
+  retryAfterMs: Int
+  games: Long
+  "Participant buildPath: the purchase order BeeBot persisted."
+  buildPaths(
+    minGames: Int = 0
+    sort: PersonalBuildSort = GAMES
+    direction: MatchOrder = DESC
+    limit: Int = 20
+    offset: Int = 0
+  ): PersonalItemSequencePage
+  "Participant item0 to item6: the final inventory, one entry per slot and 0 for an empty slot."
+  inventories(
+    minGames: Int = 0
+    sort: PersonalBuildSort = GAMES
+    direction: MatchOrder = DESC
+    limit: Int = 20
+    offset: Int = 0
+  ): PersonalItemSequencePage
+}
+
+type PersonalItemSequencePage {
+  total: Int!
+  hasMore: Boolean!
+  nodes: [PersonalItemSequence!]!
+}
+
+type PersonalItemSequence {
+  items: [Int!]!
+  statistics: PersonalBuildStatistics!
+}
+
+type PersonalBuildStatistics {
+  games: Long!
+  wins: Long!
+  losses: Long!
+  winrate: Float!
+  pickrate: Float!
+}
+
+type Query {
+  health: Boolean!
+  item(id: Int!, patch: String): Item
+  items(patch: String, limit: Int = 50, offset: Int = 0): [Item!]
+  rune(id: Int!, patch: String): Rune
+  runes(patch: String, limit: Int = 50, offset: Int = 0): [Rune!]
+  runePath(id: Int!, patch: String): RunePath
+  runePaths(patch: String, limit: Int = 50, offset: Int = 0): [RunePath!]
+  summonerSpell(id: Int!, patch: String): SummonerSpell
+  summonerSpells(
+    patch: String
+    limit: Int = 50
+    offset: Int = 0
+  ): [SummonerSpell!]
+  augment(id: Int!, patch: String): Augment
+  augments(patch: String, limit: Int = 50, offset: Int = 0): [Augment!]
+  summoner(puuid: ID!): Summoner
+  summonerByRiotId(riotId: RiotIdInput!, region: Region!): Summoner
+  summonerLookup(riotId: RiotIdInput!, region: Region!): SummonerLookup!
+  searchSummoners(query: String!, region: Region, limit: Int = 25): [Summoner!]!
+  champion(id: ID!): Champion
+  championIndexables(
+    patch: String
+    limit: Int = 100
+    offset: Int = 0
+  ): ChampionIndexablePage
+  championFacets(filter: ChampionMetaFilter): ChampionFacets!
+  tierList(filter: TierListFilter, selection: TierListSelection): TierList!
+  championTierList(filter: ChampionMetaFilter): ChampionTierList!
+  leaderboard(filter: LeaderboardFilter): LeaderboardScope!
+  records(filter: RecordFilter): RecordBoard!
+  match(gameId: ID!, puuid: ID): Match
+  matchLookup(gameId: ID!, puuid: ID): MatchLookup!
+  job(id: ID!): LeagueJob
+  status: Status!
+  "Reuses completed seeded builds when cached. On a miss, asks BeeBot and returns the job and any build ready within a few seconds."
+  generateBravery(options: BraveryOptions): BraveryGeneration!
+  braveryBuild(id: ID!): BraveryBuild
+  trollBuild(id: ID!): TrollBuild
+  trollBuilds(
+    filter: TrollBuildFilter
+    page: Int = 1
+    limit: Int = 20
+  ): TrollBuildPage!
+  trollBuildReview(id: ID!): TrollBuildReview
+  internal: Internal!
+}
+
+type SummonerLookup {
+  status: ResourceStatus!
+  refreshing: Boolean!
+  retryAfterMs: Int
+
+  summoner: Summoner
+}
+
+type MatchLookup {
+  status: ResourceStatus!
+  refreshing: Boolean!
+  retryAfterMs: Int
+  match: Match
+}
+
+enum RankHistoryView {
+  PROFILE
+}
+
+type RankHistory {
+  total: Int!
+
+  metadata: RankHistoryMetadata!
+
+  items: [RankHistoryEntry!]!
+}
+
+type RankHistoryMetadata {
+  view: RankHistoryView
+  year: Int
+  patch: String
+  timeStart: Float
+  timeEnd: Float
+  queue: RankedQueue
+  sort: MatchOrder!
+  filter: RankHistoryPeriod!
+}
+
+type RankHistoryPeriod {
+  timeStart: Float!
+  timeEnd: Float!
+}
+
+type RankHistoryEntry {
+  gameId: ID!
+  queue: GameQueue
+  patch: String
+  timeStart: Float!
+  timeEnd: Float!
+  win: Boolean!
+  lane: Role
+  player: RankHistoryPlayer!
+  enemy: RankHistoryPlayer
+  duo: RankHistoryPlayer
+  duoEnemy: RankHistoryPlayer
+  rankProgress: RankProgress
+  match: Match
+  participant: Participant
+  summoner: Summoner
+  champion: Champion
+}
+
+type RankHistoryPlayer {
+  puuid: ID
+  championId: Int
+  summoner: Summoner
+  champion: Champion
+}
+
+input RecordFilter {
+  region: Region
+}
+
+"BeeBot's global records for the current season, across every region or for one."
+type RecordBoard {
+  region: Region
+
+  overview: [RecordRanking!]!
+  metric(metric: RecordMetric!): RecordRanking!
+  mastery(championId: Int!): RecordRanking!
+
+  forRegion(region: Region!): RecordBoard!
+}
+
+type RecordRanking {
+  metric: RecordMetric!
+  owner: RecordOwner!
+  order: RecordOrder!
+
+  region: Region
+  champion: Champion
+
+  total: Long
+  top(limit: Int = 5): [Record!]!
+  entries(limit: Int = 20, offset: Int = 0): RecordPage!
+
+  forRegion(region: Region!): RecordRanking!
+}
+
+type RecordPage {
+  limit: Int!
+  offset: Int!
+  total: Long
+  hasMore: Boolean!
+
+  items: [Record!]!
+}
+
+"A record value. The owner decides the concrete type; position is set only in global rankings."
+interface Record {
+  metric: RecordMetric!
+  owner: RecordOwner!
+  order: RecordOrder!
+  value: Long!
+
+  occurredAt: Float
+  lastUpdate: Float
+  region: Region
+  mmr: Int
+  position: Long
+
+  summoner: Summoner!
+  match: Match
+  participant: Participant
+  champion: Champion
+}
+
+type ParticipantRecord implements Record {
+  metric: RecordMetric!
+  owner: RecordOwner!
+  order: RecordOrder!
+  value: Long!
+
+  occurredAt: Float
+  lastUpdate: Float
+  region: Region
+  mmr: Int
+  position: Long
+
+  summoner: Summoner!
+  match: Match
+  participant: Participant
+  champion: Champion
+}
+
+type TeamRecord implements Record {
+  metric: RecordMetric!
+  owner: RecordOwner!
+  order: RecordOrder!
+  value: Long!
+
+  occurredAt: Float
+  lastUpdate: Float
+  region: Region
+  mmr: Int
+  position: Long
+
+  team: TeamSide
+
+  summoner: Summoner!
+  match: Match
+  participant: Participant
+  champion: Champion
+  actor: Participant
+}
+
+type MatchRecord implements Record {
+  metric: RecordMetric!
+  owner: RecordOwner!
+  order: RecordOrder!
+  value: Long!
+
+  occurredAt: Float
+  lastUpdate: Float
+  region: Region
+  mmr: Int
+  position: Long
+
+  summoner: Summoner!
+  match: Match
+  participant: Participant
+  champion: Champion
+}
+
+type MasteryRecord implements Record {
+  metric: RecordMetric!
+  owner: RecordOwner!
+  order: RecordOrder!
+  value: Long!
+
+  occurredAt: Float
+  lastUpdate: Float
+  region: Region
+  mmr: Int
+  position: Long
+
+  summoner: Summoner!
+  match: Match
+  participant: Participant
+  champion: Champion
+  mastery: Mastery!
+}
+
+enum RecordOwner {
+  SUMMONER
+  PARTICIPANT
+  TEAM
+  MATCH
+}
+
+enum RecordOrder {
+  HIGHEST
+  LOWEST
+}
+
+enum RecordMetric {
+  KILLS
+  DEATHS
+  ASSISTS
+  FIRST_KILL_TIME
+  FIRST_BLOOD_TIME
+  PENTAKILLS
+  CS
+  DAMAGE_DEALT
+  DAMAGE_TAKEN
+  BARON_KILLS
+  ELDER_KILLS
+  FIRST_DRAKE_TIME
+  FIRST_BARON_TIME
+  FIRST_ELDER_TIME
+  BARONS_TAKEN
+  ELDERS_TAKEN
+  LONGEST_GAME
+  HIGHEST_MASTERY
+}
+
+enum ResourceStatus {
+  READY
+  REQUESTED
+  PENDING
+  NOT_FOUND
+  UNAVAILABLE
+  FAILED
+  NOT_IN_GAME
+}
+
+type RiotId {
+  gameName: String!
+  tagLine: String!
+}
+
+input RiotIdInput {
+  gameName: String!
+  tagLine: String!
+}
+
+scalar DateTime
+
+scalar JSON
+
+scalar Long
+
+type Item {
+  id: Int!
+  name: String!
+  description: String
+  image: String
+  gold: ItemGold
+  stats: JSON
+  tags: [String!]!
+  maps: [Int!]!
+  purchasable: Boolean
+  buildsFrom: [Item]!
+  buildsInto: [Item]!
+}
+
+type ItemGold {
+  total: Int
+  base: Int
+  sell: Int
+}
+
+type Rune {
+  id: Int!
+  name: String!
+  description: String
+  image: String
+  path: RunePath
+}
+
+type RunePath {
+  id: Int!
+  name: String!
+  image: String
+  runes: [Rune]!
+}
+
+type SummonerSpell {
+  id: Int!
+  name: String!
+  description: String
+  image: String
+  cooldown: [Float!]
+}
+
+type ChampionAbility {
+  slot: Int!
+  name: String!
+  description: String
+  image: String
+  variant: String
+}
+
+type Augment {
+  id: Int!
+  name: String!
+  description: String
+  image: String
+  rarity: String
+}
+
+"BeeBot's published totals and the latest jobs its bots took. A total is null until BeeBot publishes it, jobs is null without Redis."
+type Status {
+  matches: Long
+  summoners: Long
+  trackedSummoners: Long
+  masteries: Long
+
+  jobs: [LeagueJob!]
+}
+
+type Summoner {
+  puuid: ID!
+  riotId: RiotId
+
+  region: Region
+
+  profileIconId: Int
+  level: Int
+
+  tracking: Boolean!
+  nextRefreshAt: Float
+
+  competitive(queue: RankedQueue): [Competitive!]
+  masteries: [Mastery!]
+  statistics(filter: ProfileFilter): Statistics
+  overview(filter: ProfileFilter): SummonerOverview!
+  rankHistory(
+    queue: RankedQueue = RANKED_SOLO_5X5
+    year: Int
+    patch: String
+    timeStart: Float
+    timeEnd: Float
+    sort: MatchOrder = DESC
+    view: RankHistoryView
+  ): RankHistory
+  activity(filter: ProfileFilter): ProfileActivity
+  matchups(filter: ProfileFilter, minGames: Int = 5): ProfileMatchups
+  records(filter: ProfileFilter): ProfileRecords
+  isInGame: Boolean
+  liveGame: LiveGame
+  matchFacets(filter: MatchFacetsFilter): MatchFacets
+  matches(
+    queue: GameQueue
+    limit: Int = 20
+    offset: Int = 0
+    timeStart: Float
+    timeEnd: Float
+    season: MatchSeason
+    sort: MatchOrder = DESC
+    champion: ID
+    lane: Role
+    patch: String
+  ): MatchPage
+}
+
+input TierListFilter {
+  patch: String
+  patches: [String!]
+  queue: GameQueue
+  rank: Tier
+  region: Region
+}
+
+input TierListSelection {
+  lane: Role
+  champion: String
+  championId: Int
+  championIds: [Int!]
+  tier: ChampionTier
+  minGames: Int
+  minWinrate: Float
+  minPickrate: Float
+  search: String
+}
+
+enum ChampionTier {
+  S_PLUS
+  S
+  A
+  B
+  C
+  D
+}
+
+enum TierListSort {
+  TIER
+  POSITION
+  SCORE
+  WINRATE
+  PICKRATE
+  BANRATE
+  GAMES
+  WINS
+  LOSSES
+  KDA
+  CHAMPION_NAME
+}
+
+type TierList {
+  status: ResourceStatus!
+  refresh: Boolean!
+  refreshing: Boolean!
+  retryAfterMs: Int
+
+  queue: GameQueue!
+  rank: Tier
+  rankBehavior: RankBehavior!
+  region: Region
+  lane: Role
+  sampleGames: Long
+  lastUpdate: DateTime
+  totalChampions: Int!
+  totalEntries: Int!
+
+  patches: [TierListPatch!]!
+  champions(
+    filter: TierListSelection
+    sort: TierListSort
+    direction: MatchOrder
+    page: Int
+    limit: Int
+    offset: Int
+  ): TierListChampions!
+  distribution: [TierListTierCount!]!
+  facets: TierListFacets!
+}
+
+type TierListPatch {
+  patch: String!
+
+  status: ResourceStatus!
+  refresh: Boolean!
+  refreshing: Boolean!
+  retryAfterMs: Int
+
+  sampleGames: Long
+  lastUpdate: DateTime
+  totalChampions: Int!
+  totalEntries: Int!
+
+  champions(
+    filter: TierListSelection
+    sort: TierListSort
+    direction: MatchOrder
+    page: Int
+    limit: Int
+    offset: Int
+  ): TierListChampions!
+  distribution: [TierListTierCount!]!
+}
+
+type TierListChampions {
+  entries: [TierListEntry!]!
+
+  total: Int!
+  totalChampions: Int!
+  page: Int!
+  limit: Int!
+  offset: Int!
+  totalPages: Int!
+  hasMore: Boolean!
+  hasNextPage: Boolean!
+  hasPreviousPage: Boolean!
+
+  tiers: TierListGroups!
+}
+
+type TierListGroups {
+  sPlus(
+    filter: TierListSelection
+    sort: TierListSort
+    direction: MatchOrder
+    page: Int
+    limit: Int
+    offset: Int
+  ): TierListPage!
+  s(
+    filter: TierListSelection
+    sort: TierListSort
+    direction: MatchOrder
+    page: Int
+    limit: Int
+    offset: Int
+  ): TierListPage!
+  a(
+    filter: TierListSelection
+    sort: TierListSort
+    direction: MatchOrder
+    page: Int
+    limit: Int
+    offset: Int
+  ): TierListPage!
+  b(
+    filter: TierListSelection
+    sort: TierListSort
+    direction: MatchOrder
+    page: Int
+    limit: Int
+    offset: Int
+  ): TierListPage!
+  c(
+    filter: TierListSelection
+    sort: TierListSort
+    direction: MatchOrder
+    page: Int
+    limit: Int
+    offset: Int
+  ): TierListPage!
+  d(
+    filter: TierListSelection
+    sort: TierListSort
+    direction: MatchOrder
+    page: Int
+    limit: Int
+    offset: Int
+  ): TierListPage!
+}
+
+type TierListPage {
+  entries: [TierListEntry!]!
+
+  total: Int!
+  totalChampions: Int!
+  page: Int!
+  limit: Int!
+  offset: Int!
+  totalPages: Int!
+  hasMore: Boolean!
+  hasNextPage: Boolean!
+  hasPreviousPage: Boolean!
+}
+
+type TierListEntry {
+  championId: Int!
+  patch: String!
+  lane: Role
+
+  tier: ChampionTier!
+  score: Float!
+  position: Int!
+  eligibleForRole: Boolean!
+
+  games: Long!
+  wins: Long!
+  losses: Long!
+  bans: Long!
+  sampleGames: Long!
+  winrate: Float!
+  pickrate: Float!
+  banrate: Float
+  kda: Float
+
+  champion: Champion
+  matchups: TierListMatchups
+  counters: [ChampionTierMatchup!]
+  strongAgainst: [ChampionTierMatchup!]
+}
+
+type TierListMatchups {
+  worst(limit: Int = 3): [ChampionTierMatchup!]!
+  best(limit: Int = 3): [ChampionTierMatchup!]!
+}
+
+type TierListTierCount {
+  tier: ChampionTier!
+  total: Int!
+  totalChampions: Int!
+}
+
+type TierListFacets {
+  patch: [ChampionStringOption!]!
+  queue: [ChampionQueueOption!]!
+  lane: [ChampionStringOption!]!
+  champion: [ChampionIdOption!]!
+  tier: [TierListTierOption!]!
+
+  availability: ChampionFacets!
+}
+
+type TierListTierOption {
+  value: ChampionTier!
+  total: Long!
+  selected: Boolean!
+}
+

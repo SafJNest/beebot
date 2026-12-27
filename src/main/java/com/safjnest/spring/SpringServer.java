@@ -1,7 +1,6 @@
 package com.safjnest.spring;
 
 import java.io.File;
-import java.util.List;
 import java.util.Set;
 
 import jakarta.servlet.DispatcherType;
@@ -16,9 +15,6 @@ import org.apache.catalina.Wrapper;
 import org.springframework.http.server.ServletServerHttpRequest;
 import org.apache.catalina.startup.Tomcat;
 import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
-import org.springframework.web.cors.CorsConfiguration;
-import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
-import org.springframework.web.filter.CorsFilter;
 import org.springframework.web.servlet.DispatcherServlet;
 import org.springframework.web.servlet.NoHandlerFoundException;
 
@@ -27,9 +23,8 @@ import com.safjnest.config.Settings;
 import com.safjnest.discord.auth.DiscordAuthService;
 import com.safjnest.observability.Observability;
 import com.safjnest.observability.metrics.HttpObservationFilter;
+import com.safjnest.spring.config.ApiConfig;
 import com.safjnest.spring.config.AuthFilter;
-import com.safjnest.spring.config.LolApiConfig;
-import com.safjnest.spring.config.LolBearerAuthFilter;
 import com.safjnest.spring.mcp.McpServlet;
 
 import org.apache.tomcat.util.descriptor.web.FilterDef;
@@ -43,7 +38,6 @@ public class SpringServer {
     private static final String CONTEXT_PATH = "";
     private static final String SERVLET_NAME = "dispatcher";
     private static final String SERVLET_MAPPING = "/";
-    private static final String LOL_API_MAPPING = "/api/lol/*";
     private static final int LOAD_ON_STARTUP = 1;
     private static final long MAX_UPLOAD_BYTES = 25L * 1024 * 1024;
     private static final long MULTIPART_OVERHEAD_BYTES = 64L * 1024;
@@ -68,8 +62,6 @@ public class SpringServer {
         MeterRegistry registry = Observability.enabled() ? Observability.registry() : null;
         registerObservation(context, registry, tomcat.getConnector());
         registerFilter(context, "beebotAuth", "/*", new AuthFilter(auth::authenticate));
-        registerFilter(context, "lolCors", LOL_API_MAPPING, lolCors());
-        registerFilter(context, "lolBearerAuth", LOL_API_MAPPING, new LolBearerAuthFilter(api.lolBearerToken()));
         registerDispatcher(context, auth, api);
         Wrapper mcp = Tomcat.addServlet(context, "iodidMcp", new McpServlet(registry));
         mcp.setLoadOnStartup(LOAD_ON_STARTUP);
@@ -108,27 +100,13 @@ public class SpringServer {
         context.addFilterMap(mapping);
     }
 
-    static CorsFilter lolCors() {
-        CorsConfiguration cors = new CorsConfiguration();
-        cors.setAllowedOrigins(List.of("*"));
-        cors.setAllowedMethods(List.of("GET", "POST", "OPTIONS"));
-        cors.setAllowedHeaders(List.of("*"));
-        cors.setExposedHeaders(List.of("Retry-After"));
-        cors.setMaxAge(1800L);
-
-        UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
-        source.registerCorsConfiguration("/**", cors);
-
-        return new CorsFilter(source);
-    }
-
     private static void registerDispatcher(Context context, DiscordAuthService auth, Settings.Api api) {
         AnnotationConfigWebApplicationContext applicationContext = new AnnotationConfigWebApplicationContext();
         applicationContext.addBeanFactoryPostProcessor(factory -> {
             factory.registerSingleton("discordAuthService", auth);
             factory.registerSingleton("apiSettings", api);
         });
-        applicationContext.register(LolApiConfig.class);
+        applicationContext.register(ApiConfig.class);
 
         DispatcherServlet dispatcherServlet = new ApiDispatcherServlet(applicationContext);
         Wrapper servlet = Tomcat.addServlet(context, SERVLET_NAME, dispatcherServlet);

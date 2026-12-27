@@ -7,7 +7,7 @@ import com.jagrosh.jdautilities.command.SlashCommand;
 import com.jagrosh.jdautilities.command.SlashCommandEvent;
 import com.safjnest.bot.cache.managers.UserCache;
 import com.safjnest.lol.LeagueHandler;
-import com.safjnest.lol.model.summoner.Summoner;
+import com.safjnest.graphql.generated.types.Summoner;
 import com.safjnest.lol.message.LeagueMessage;
 import com.safjnest.lol.message.LeagueMessageParameter;
 import com.safjnest.lol.message.LeagueMessageType;
@@ -50,15 +50,25 @@ public class SummonerChampion extends SlashCommand {
 	protected void execute(SlashCommandEvent event) {
     event.deferReply().queue();
     Summoner summoner = LeagueHandler.getSummonerByArgs(event);
-    String userId = UserCache.getUser(event.getUser().getId()).getRiotAccounts().get(summoner.puuid()) != null ? event.getUser().getId() : null;
-    LeagueMessage.send(event.getHook(), userId, summoner, summoner.puuid(), new LeagueMessageParameter(LeagueMessageType.OVERVIEW_CHAMPIONS));
+    if (summoner == null) {
+      event.getHook().editOriginal("Couldn't find the specified summoner. Remember to specify the tag or link an account using `/summoner link`").queue();
+      return;
+    }
+
+    String userId = UserCache.getUser(event.getUser().getId()).getRiotAccounts().get(summoner.getPuuid()) != null ? event.getUser().getId() : null;
+    LeagueMessage.send(event.getHook(), userId, summoner, summoner.getPuuid(), new LeagueMessageParameter(LeagueMessageType.OVERVIEW_CHAMPIONS));
 	}
 
   @Override
 	protected void execute(CommandEvent event) {
     Summoner summoner = LeagueHandler.getSummonerByArgs(event);
-    String userId = UserCache.getUser(event.getAuthor().getId()).getRiotAccounts().get(summoner.puuid()) != null ? event.getAuthor().getId() : null;
-    LeagueMessage.send(event, userId, summoner, summoner.puuid(), new LeagueMessageParameter(LeagueMessageType.OVERVIEW_CHAMPIONS));
+    if (summoner == null) {
+      event.reply("Couldn't find the specified summoner. Remember to specify the tag or link an account using `/summoner link`");
+      return;
+    }
+
+    String userId = UserCache.getUser(event.getAuthor().getId()).getRiotAccounts().get(summoner.getPuuid()) != null ? event.getAuthor().getId() : null;
+    LeagueMessage.send(event, userId, summoner, summoner.getPuuid(), new LeagueMessageParameter(LeagueMessageType.OVERVIEW_CHAMPIONS));
 	}
 
 }

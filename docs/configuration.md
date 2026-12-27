@@ -41,7 +41,7 @@ runtime:
 ```
 
 All `/ops/` requests require `Authorization: Bearer <operator token>`. The token
-is distinct from the LoL API token. With the operator credential absent, these
+is separate from the other API credentials. With the operator credential absent, these
 routes deny access and the Prometheus scrape remains available on loopback.
 Remove the operator credential and restart BeeBot to disable access. Keep the
 listener within the existing private management path.
@@ -238,18 +238,20 @@ effective Discord client ID, secret, encryption key and redirect URLs into
 Each file sets the MariaDB host and credentials in `services.database`.
 `runtime.bot` selects both the bot profile and the exact MariaDB catalog used
 by BotDB, including in test mode. `runtime.testing` controls the application's
-test behavior. `api.port` configures the embedded Tomcat server
+test behavior. In test mode the Redis event bridge, the job snapshots, the League
+metrics refresh, the leaderboard warmup, Twitch and the tracker stay off, so
+Beebot starts without Redis. `api.port` configures the embedded Tomcat server
 and defaults to `8080`. HTTP requests and responses keep the existing JSON
 contract.
 
-## League of Legends API authentication
+## League of Legends GraphQL API
 
-Set `api.lolBearerToken` in the active YAML and restart Beebot. Clients send
-`Authorization: Bearer <token>` on all `/api/lol` requests. Missing or invalid
-tokens return `401 Unauthorized` with `WWW-Authenticate: Bearer`. The API
-rejects every token when the setting is missing, blank or still set to
-`replace-with-lol-bearer-token`. Browser CORS preflight requests are handled
-before authentication and return only CORS metadata.
+Discord commands read League data from the GraphQL server at
+`services.graphql.url`. The value is the complete address: the public URL on a
+development machine, `http://127.0.0.1:4000/graph` where the server runs on the
+same host. League commands fail when it is missing. After a schema change,
+refresh `src/main/graphql/schema.graphql` with the command in
+[package-info.java](../src/main/java/com/safjnest/graphql/package-info.java).
 
 ## Supply secrets as files
 
@@ -281,8 +283,7 @@ logical databases. Cache keys and channels use `iodid:…`; Riot client caches u
 Enable persistence and use an eviction policy that preserves pending command
 and job keys. Start with a clean cache when changing key names. MongoDB aggregate
 IDs keep their existing format. On BeeGraph set `LOL_COMMAND_TOKEN` for trusted
-mutation, job status and training export callers. Keep the REST routes available
-while the frontend, canary data and Redis reconnect paths are being verified.
+mutation, job status and training export callers.
 
 ## Discord OAuth and R2
 
@@ -398,21 +399,6 @@ entries. If an immediate Cloudflare refresh is needed, purge `tier-list-16.23`
 for the affected patch and `champion-facets` for the historical facet catalog.
 Bulk tier lists carry tags for each requested patch.
 
-`GET /api/lol/champions/tier-list?patches=16.21,16.22,16.23,16.24` returns the
-tier list by patch, with disjunctive facets and compact champion rows. `queue`,
-`rank` and `region` apply to all patches. `lane` and `champion` are optional
-selections. The existing `patch` request returns the full tier list. Pass
-`includeFacets=true` to append facets to that response.
-
-`GET /api/lol/champions/facets?patches=16.23,16.24&patch=16.24` returns
-coverage grouped by patch, queue and lane, plus disjunctive options. Omit
-`patches` to search all published patches in the requested scope. The grouped
-coverage applies every selection and drops empty groups. Each facet ignores
-its own selection among `patch`, `queue`, `lane` and `champion`. `rank` and `region` restrict
-the underlying statistics scope. Option totals count patch/queue/lane/champion
-combinations. ARAM and Arena use `ALL` in the coverage map. Both endpoints
-accept up to four comma-separated patches and use the standard LoL Bearer.
-
 ### Validate a deployment
 
 - Apply the champion journal index with the separate index alignment script on the
@@ -430,7 +416,7 @@ accept up to four comma-separated patches and use the standard LoL Bearer.
 
 ### API behavior
 
-The champion API and Discord `/champion` default to Ranked Solo/Duo on the
+Discord `/champion` defaults to Ranked Solo/Duo on the
 current patch, across all ranks and regions. `rank` and `region` are `null` in
 the resolved filter for those defaults. In queues with positions, an omitted
 role uses the champion's most played role from the current patch's global
@@ -442,11 +428,6 @@ choices are Ranked Solo/Duo, Ranked Flex, Draft Pick, ARAM and Arena.
 Recommendations exclude regular Boots and Slightly Magical Footwear. Discord
 shows up to three starters, three completed boots and four alternatives for
 each displayed slot after the core.
-
-For `GET /api/lol/champion/{champion}`, `202` includes `metadata.filter`,
-`metadata.missing` (`stats`, `build`, or both) and `metadata.jobIds`. Follow those
-PIDs on `/api/status` and in the `ChampionJob` and `ChampionInput` logs. Invalid
-stored data returns `502`. A failed lookup or recent job failure returns `503`.
 
 Standard queues return `builds` at the top level with `defaultBuildId` and
 `bestAdjustedWinrateBuildId` when available. Each ID matches the ID of the single
@@ -572,19 +553,6 @@ champion worker spent waiting for prepared results.
 - The bot retains complete local audio copies. Removing a catalog entry keeps
   its storage objects. Review retention before configuring lifecycle rules or
   a local cleanup job.
-- LoL API responses use `Cache-Control: no-store` for browsers. By default
-  edge caching is disabled at the origin. Bypass `/api/lol` at Cloudflare
-  while the Bearer token is validated only by Spring.
-- Once the edge validates access before its cache lookup, set
-  `api.lolCloudflareCache: true` and make the API GETs eligible for cache
-  using the origin headers for Edge TTL and Browser TTL. Remove forced
-  status-code TTLs for these paths and purge old objects. Confirm that an
-  unauthorized request receives `401` even after an authorized cache HIT.
-  Beebot sends `Cloudflare-CDN-Cache-Control` and `Cache-Tag` on complete,
-  eligible GET responses. The refresh POST remains `no-store`.
-  Match history is eligible for the first page with `limit=20` and
-  `offset=0`, including when the client omits those defaults. Keep
-  result-changing query parameters in the cache key.
 
 ## Local graph setup
 

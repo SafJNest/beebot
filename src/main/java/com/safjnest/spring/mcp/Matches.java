@@ -16,7 +16,6 @@ import org.springframework.ai.mcp.annotation.McpTool;
 import com.safjnest.lol.model.match.Match;
 import com.safjnest.lol.model.match.Participant;
 import com.safjnest.lol.service.MatchService;
-import com.safjnest.spring.controller.lol.LolApiParameters;
 import com.safjnest.spring.mcp.McpTool.Arguments;
 
 import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
@@ -36,7 +35,7 @@ public final class Matches {
             String id = matchId.strip().toUpperCase(Locale.ROOT);
             if (!id.matches("[A-Z][A-Z0-9]{1,7}_[1-9][0-9]{0,18}"))
                 throw invalid("matchId", "must be a full game ID such as EUW1_123456789");
-            return new Reference(id, LolApiParameters.requiredShard(id.substring(0, id.indexOf('_'))));
+            return new Reference(id, McpParameters.requiredShard(id.substring(0, id.indexOf('_'))));
         }
     }
 

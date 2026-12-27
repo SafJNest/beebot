@@ -157,6 +157,11 @@
       <version>${jackson.version}</version>
     </dependency>
     <dependency>
+      <groupId>com.netflix.graphql.dgs.codegen</groupId>
+      <artifactId>graphql-dgs-codegen-shared-core</artifactId>
+      <version>8.8.0</version>
+    </dependency>
+    <dependency>
       <groupId>com.h2database</groupId>
       <artifactId>h2</artifactId>
       <version>2.2.224</version>
@@ -434,6 +439,39 @@
             <includeOnlyProperty>^git.dirty$</includeOnlyProperty>
           </includeOnlyProperties>
           <commitIdGenerationMode>full</commitIdGenerationMode>
+        </configuration>
+      </plugin>
+      <plugin>
+        <groupId>io.github.deweyjose</groupId>
+        <artifactId>graphqlcodegen-maven-plugin</artifactId>
+        <version>3.11.0</version>
+        <executions>
+          <execution>
+            <id>graphql-client</id>
+            <goals><goal>generate</goal></goals>
+          </execution>
+        </executions>
+        <configuration>
+          <schemaPaths>
+            <param>src/main/graphql</param>
+          </schemaPaths>
+          <outputDir>${project.build.directory}/generated-sources/graphql</outputDir>
+          <packageName>com.safjnest.graphql.generated</packageName>
+          <generateClientApi>true</generateClientApi>
+          <generateClientApiv2>true</generateClientApiv2>
+          <generateBoxedTypes>true</generateBoxedTypes>
+          <typeMapping>
+            <Role>no.stelar7.api.r4j.basic.constants.types.lol.LaneType</Role>
+            <MatchLane>no.stelar7.api.r4j.basic.constants.types.lol.LaneType</MatchLane>
+            <GameQueue>no.stelar7.api.r4j.basic.constants.types.lol.GameQueueType</GameQueue>
+            <RankedQueue>no.stelar7.api.r4j.basic.constants.types.lol.GameQueueType</RankedQueue>
+            <Region>no.stelar7.api.r4j.basic.constants.api.regions.LeagueShard</Region>
+            <Tier>no.stelar7.api.r4j.basic.constants.types.lol.TierType</Tier>
+            <TeamSide>no.stelar7.api.r4j.basic.constants.types.lol.TeamType</TeamSide>
+            <Long>java.lang.Long</Long>
+            <DateTime>java.time.Instant</DateTime>
+            <JSON>com.fasterxml.jackson.databind.JsonNode</JSON>
+          </typeMapping>
         </configuration>
       </plugin>
       <plugin>

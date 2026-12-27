@@ -3,12 +3,9 @@ package com.safjnest.lol.message;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
 
-import com.safjnest.lol.service.MatchService;
+import com.safjnest.lol.LeagueGraph;
 import com.safjnest.lol.service.SummonerService;
-import com.safjnest.lol.model.Filter;
-import com.safjnest.lol.queue.scheduler.ComputeScheduler;
 import com.safjnest.lol.utils.ChampionUtils;
 import com.safjnest.lol.utils.GameQueueTypeUtils;
 import com.safjnest.lol.utils.LeagueConstants;
@@ -39,9 +36,16 @@ import com.safjnest.lol.model.summoner.Summoner;
 
 public class LeagueEventHandler extends EventButtonHandler {
 
-    private record LeagueContext(String puuid, String region, String user_id, LeagueMessageParameter parameter, boolean userIdFallback) {
-        LeagueContext with(String puuid, String region) {
-            return new LeagueContext(puuid, region, user_id, parameter, userIdFallback);
+    private static final String NO_SUMMONER = "1";
+
+    private record LeagueContext(String puuid, String region, String riotId, String user_id, LeagueMessageParameter parameter,
+            boolean userIdFallback, boolean refresh) {
+        LeagueContext with(String puuid, String region, String riotId) {
+            return new LeagueContext(puuid, region, riotId, user_id, parameter, userIdFallback, refresh);
+        }
+
+        LeagueContext withRefresh() {
+            return new LeagueContext(puuid, region, riotId, user_id, parameter, userIdFallback, true);
         }
     }
 
@@ -92,9 +96,9 @@ public class LeagueEventHandler extends EventButtonHandler {
             .filter(b -> b.getCustomId().startsWith(LeagueMessage.BUTTON_ID_PREFIX + "-center-"))
             .findFirst()
             .map(b -> getButtonData(b, 3))
-            .orElse(new ButtonData("#", "1#EUW1", false));
+            .orElse(new ButtonData("#", NO_SUMMONER + "#EUW1", false));
 
-        if (lolCenterData.value2().isEmpty()) lolCenterData = new ButtonData("#", "1#EUW1", false);
+        if (lolCenterData.value2().isEmpty()) lolCenterData = new ButtonData("#", NO_SUMMONER + "#EUW1", false);
 
         String puuid = lolCenterData.value2().trim().split("#")[0];
         String region = lolCenterData.value2().trim().split("#")[1];
@@ -102,24 +106,25 @@ public class LeagueEventHandler extends EventButtonHandler {
         String user_id = SummonerService.getUserId(puuid, LeagueShard.valueOf(region));
         if (user_id == null || user_id.isEmpty()) user_id = fallbackUserId;
 
-        return new LeagueContext(puuid, region, user_id, parameter, lolCenterData.active());
+        return new LeagueContext(puuid, region, null, user_id, parameter, lolCenterData.active(), false);
     }
 
     private void dispatch(InteractionHook hook, List<Button> buttons, LeagueContext context) {
         boolean hasLeft = buttons.stream().anyMatch(b -> (LeagueMessage.BUTTON_ID_PREFIX + "-left").equals(b.getCustomId()));
         String user_id = (hasLeft || context.userIdFallback()) ? context.user_id() : "";
-        Summoner s = SummonerService.get(context.puuid(), LeagueShard.valueOf(context.region()));
-        LeagueMessage.send(hook, user_id, s, s == null ? null : s.puuid(), context.parameter());
-    }
-
-    private void refreshProfile(LeagueContext context) {
         LeagueShard shard = LeagueShard.valueOf(context.region());
-        Filter filter = context.parameter().toFilter();
-        LeagueMessageType type = context.parameter().getMessageType();
-        CompletableFuture.runAsync(() -> SummonerService.refreshProfileAsync(context.puuid(), shard).thenAcceptAsync(ready -> {
-            if (ready && type != LeagueMessageType.LIVEGAME && !Filter.canonical().toSummonerKey().equals(filter.toSummonerKey()))
-                ComputeScheduler.startProfileStatistics(SummonerService.find(context.puuid(), shard), filter);
-        }));
+
+        if (context.refresh())
+            LeagueGraph.refresh(context.puuid(), shard);
+
+        com.safjnest.graphql.generated.types.Summoner summoner = NO_SUMMONER.equals(context.puuid())
+            ? null : LeagueGraph.getSummoner(context.puuid(), context.riotId(), shard);
+        if (summoner == null && !NO_SUMMONER.equals(context.puuid())) {
+            hook.editOriginal("Couldn't find the specified summoner.").queue();
+            return;
+        }
+
+        LeagueMessage.send(hook, user_id, summoner, summoner == null ? null : summoner.getPuuid(), context.parameter());
     }
 
     // ---- handlers ----
@@ -131,6 +136,7 @@ public class LeagueEventHandler extends EventButtonHandler {
         boolean active = data.active();
         String puuid = context.puuid();
         String region = context.region();
+        String riotId = null;
         LeagueMessageParameter parameter = context.parameter();
 
         Map<String, Summoner> accounts = UserCache.getUser(context.user_id()).getRiotAccounts();
@@ -145,11 +151,13 @@ public class LeagueEventHandler extends EventButtonHandler {
                 index = (index + 1) == accounts.size() ? 0 : index + 1;
                 puuid = (String) accounts.keySet().toArray()[index];
                 region = accounts.get(puuid).region().name();
+                riotId = accounts.get(puuid).riotId();
             }
             case "left" -> {
                 index = index == 0 ? accounts.size() - 1 : index - 1;
                 puuid = (String) accounts.keySet().toArray()[index];
                 region = accounts.get(puuid).region().name();
+                riotId = accounts.get(puuid).riotId();
             }
             case "queue" -> {
                 parameter.setQueueType(!active ? GameQueueType.valueOf(content) : null);
@@ -193,20 +201,10 @@ public class LeagueEventHandler extends EventButtonHandler {
             }
             case "leftpage" -> parameter.setOffset(Math.max(0, parameter.getOffset() - parameter.getMessageType().getPageItem()));
             case "rightpage" -> parameter.setOffset(parameter.getOffset() + parameter.getMessageType().getPageItem());
-            case "refresh" -> {
-                if (parameter.getMessageType() == LeagueMessageType.OPGG) {
-                    MatchService.invalidateMatchlist(
-                        SummonerService.getRiotSummoner(puuid, LeagueShard.valueOf(region)),
-                        parameter.getQueueType(),
-                        parameter.getOffset()
-                    );
-                } else {
-                    refreshProfile(context);
-                }
-            }
+            case "refresh" -> context = context.withRefresh();
         }
 
-        return context.with(puuid, region);
+        return context.with(puuid, region, riotId);
     }
 
     private LeagueContext stringSelect(StringSelectInteractionEvent event, List<Button> buttons, LeagueContext context) {
@@ -225,7 +223,7 @@ public class LeagueEventHandler extends EventButtonHandler {
             }
             case "opggselect" -> parameter.setSelectedMatchId(value == null ? null : value.split("#", 2)[0]);
             case "rankselect" -> {
-                context = context.with(value.split("#")[0], value.split("#")[1]);
+                context = context.with(value.split("#")[0], value.split("#")[1], event.getSelectedOptions().getFirst().getLabel());
                 context.parameter().setMessageType(LeagueMessageType.PROFILE);
             }
         }

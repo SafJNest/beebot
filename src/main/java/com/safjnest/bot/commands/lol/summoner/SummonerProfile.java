@@ -5,7 +5,7 @@ import java.util.Arrays;
 import com.jagrosh.jdautilities.command.SlashCommand;
 import com.jagrosh.jdautilities.command.SlashCommandEvent;
 import com.safjnest.lol.LeagueHandler;
-import com.safjnest.lol.model.summoner.Summoner;
+import com.safjnest.graphql.generated.types.Summoner;
 import com.safjnest.lol.message.LeagueMessage;
 import com.safjnest.lol.message.LeagueMessageParameter;
 import com.safjnest.lol.message.LeagueMessageType;
@@ -60,7 +60,7 @@ public class SummonerProfile extends SlashCommand {
         }
 
 
-        LeagueMessage.send(event.getHook(), theGuy != null ? theGuy.getId() : null, s, s.puuid(), new LeagueMessageParameter(LeagueMessageType.PROFILE));
+        LeagueMessage.send(event.getHook(), theGuy != null ? theGuy.getId() : null, s, s.getPuuid(), new LeagueMessageParameter(LeagueMessageType.PROFILE));
 	}
 
 }

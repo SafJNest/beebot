@@ -9,6 +9,7 @@ import lombok.Setter;
 public class ServiceSettings {
     private AWSSettings amazonAWS;
     private R2Settings r2;
+    private GraphQLSettings graphql;
     private DatabaseSettings postgreSQL;
     private DatabaseSettings mariaDB;
     private DatabaseSettings localHost;

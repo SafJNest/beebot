@@ -25,7 +25,6 @@ import com.safjnest.lol.service.MatchupRankingAnalyzer;
 import com.safjnest.lol.utils.ChampionUtils;
 import com.safjnest.lol.utils.GameQueueTypeUtils;
 import com.safjnest.lol.utils.PatchUtils;
-import com.safjnest.spring.controller.lol.LolApiParameters;
 import com.safjnest.spring.mcp.McpTool.Arguments;
 
 import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
@@ -49,8 +48,8 @@ public final class Champions {
             String patch = args.text("patch");
             if (patch == null)
                 patch = args.has("patches") ? args.strings("patches").getFirst() : PatchUtils.patchMajor(PatchUtils.getPatch());
-            return new Scope(patch, LolApiParameters.queue(args.text("queue")), LolApiParameters.rank(args.text("rank")),
-                LolApiParameters.region(args.text("region")), LolApiParameters.role(args.text("role")));
+            return new Scope(patch, McpParameters.queue(args.text("queue")), McpParameters.rank(args.text("rank")),
+                McpParameters.region(args.text("region")), McpParameters.role(args.text("role")));
         }
 
         Filter filter() {

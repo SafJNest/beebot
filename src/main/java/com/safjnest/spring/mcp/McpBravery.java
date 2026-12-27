@@ -11,7 +11,6 @@ import com.safjnest.exception.Exception;
 import com.safjnest.lol.model.BraveryBuild;
 import com.safjnest.lol.model.ChaosLevel;
 import com.safjnest.lol.service.BraveryService;
-import com.safjnest.spring.controller.lol.LolApiParameters;
 import com.safjnest.spring.mcp.McpTool.Arguments;
 import com.safjnest.utils.JsonCodec;
 
@@ -34,7 +33,7 @@ public final class McpBravery {
 
     private Map<String, Object> generate(Arguments args) {
         Integer champion = args.has("champion") ? Champions.requiredChampion(args.text("champion")).getId() : null;
-        LaneType role = LolApiParameters.role(args.text("role"));
+        LaneType role = McpParameters.role(args.text("role"));
         ChaosLevel chaos = args.has("chaos") ? ChaosLevel.valueOf(args.text("chaos")) : ChaosLevel.STANDARD;
         Long seed = args.has("seed") ? args.longValue("seed") : null;
 

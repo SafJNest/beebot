@@ -34,7 +34,6 @@ import com.safjnest.lol.utils.LaneTypeUtils;
 import com.safjnest.lol.utils.LeagueShardUtils;
 import com.safjnest.lol.utils.PatchUtils;
 import com.safjnest.lol.utils.SeasonUtils;
-import com.safjnest.spring.controller.lol.LolApiParameters;
 import com.safjnest.spring.mcp.Matches.Reference;
 import com.safjnest.spring.mcp.McpTool.Arguments;
 import com.safjnest.utils.JsonCodec;
@@ -138,7 +137,7 @@ public final class Catalog {
             case "player" -> {
                 if (parts.length != 3 || !parts[2].matches("[A-Za-z0-9_-]{1,128}"))
                     throw invalid("id", "must use player:REGION:PUUID");
-                Summoner player = Players.player(parts[2], LolApiParameters.requiredShard(parts[1]));
+                Summoner player = Players.player(parts[2], McpParameters.requiredShard(parts[1]));
                 yield document(id, player.riotId(), playerUrl(player), JsonCodec.toJson(players.profile(player)));
             }
             case "match" -> {
@@ -197,14 +196,14 @@ public final class Catalog {
     }
 
     private Map<String, Object> leaderboard(Arguments args) {
-        GameQueueType queue = GameQueueTypeUtils.canonicalQueue(LolApiParameters.queue(args.text("queue")));
-        LeagueShard region = LolApiParameters.region(args.text("region"));
-        LaneType role = LolApiParameters.role(args.text("role"));
-        LolApiParameters.validateRole(queue, role);
+        GameQueueType queue = GameQueueTypeUtils.canonicalQueue(McpParameters.queue(args.text("queue")));
+        LeagueShard region = McpParameters.region(args.text("region"));
+        LaneType role = McpParameters.role(args.text("role"));
+        McpParameters.validateRole(queue, role);
         int page = args.integer("page");
         int limit = args.integer("limit");
         Integer otp = args.has("champion") ? requiredChampion(args.text("champion")).getId() : null;
-        LeaderboardService.StoredPage stored = leaderboard.findPage(LolApiParameters.rank(args.text("rank")), queue, region,
+        LeaderboardService.StoredPage stored = leaderboard.findPage(McpParameters.rank(args.text("rank")), queue, region,
             role, otp, page, limit);
         List<Map<String, Object>> rows = new ArrayList<>();
         for (int index = 0; index < stored.summoners().size(); index++) {
@@ -225,7 +224,7 @@ public final class Catalog {
 
     private Map<String, Object> records(Arguments args) {
         Filter filter = Filter.canonical();
-        LeagueShard region = LolApiParameters.region(args.text("region"));
+        LeagueShard region = McpParameters.region(args.text("region"));
         if (!args.has("metric")) {
             if (args.has("champion") || args.integer("offset") != 0 || args.has("limit"))
                 throw invalid("metric", "is required with champion or pagination");

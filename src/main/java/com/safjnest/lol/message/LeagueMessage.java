@@ -1,37 +1,54 @@
 package com.safjnest.lol.message;
 
-import java.time.Instant;
-import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CompletionException;
 import java.util.stream.Collectors;
 
 import com.jagrosh.jdautilities.command.CommandEvent;
+import com.safjnest.graphql.GraphQLException;
+import com.safjnest.graphql.generated.types.Champion;
+import com.safjnest.graphql.generated.types.ChampionRelation;
+import com.safjnest.graphql.generated.types.ChampionStatisticsFilter;
+import com.safjnest.graphql.generated.types.Competitive;
+import com.safjnest.graphql.generated.types.LiveGame;
+import com.safjnest.graphql.generated.types.LiveGameBans;
+import com.safjnest.graphql.generated.types.LiveGameParticipant;
+import com.safjnest.graphql.generated.types.Mastery;
+import com.safjnest.graphql.generated.types.Match;
+import com.safjnest.graphql.generated.types.MatchLookup;
+import com.safjnest.graphql.generated.types.MatchPage;
+import com.safjnest.graphql.generated.types.MatchSeason;
+import com.safjnest.graphql.generated.types.NamedCount;
+import com.safjnest.graphql.generated.types.Participant;
+import com.safjnest.graphql.generated.types.ProfileFilter;
+import com.safjnest.graphql.generated.types.ProfileMatchup;
+import com.safjnest.graphql.generated.types.ProfileMatchupSet;
+import com.safjnest.graphql.generated.types.ProfileMatchups;
+import com.safjnest.graphql.generated.types.ProfileQueue;
+import com.safjnest.graphql.generated.types.ResourceStatus;
+import com.safjnest.graphql.generated.types.RiotId;
+import com.safjnest.graphql.generated.types.SpellCount;
+import com.safjnest.graphql.generated.types.Statistics;
+import com.safjnest.graphql.generated.types.StatisticsMetrics;
+import com.safjnest.graphql.generated.types.StatisticsScope;
+import com.safjnest.graphql.generated.types.Summoner;
+import com.safjnest.graphql.generated.types.TierList;
+import com.safjnest.graphql.generated.types.TierListEntry;
+import com.safjnest.graphql.generated.types.TierListFilter;
+import com.safjnest.graphql.generated.types.TierListSelection;
+import com.safjnest.graphql.query.ChampionQueries;
+import com.safjnest.graphql.query.MatchQueries;
+import com.safjnest.graphql.query.SummonerQueries;
 import com.safjnest.bot.Bot;
 import com.safjnest.bot.model.customemoji.CustomEmojiHandler;
-import com.safjnest.database.nosql.MongoDB;
-import com.safjnest.database.sql.QueryRecord;
+import com.safjnest.lol.LeagueGraph;
 import com.safjnest.lol.LeagueHandler;
-import com.safjnest.lol.model.ChampionStatistics;
 import com.safjnest.lol.model.Filter;
-import com.safjnest.lol.model.ChampionStatistics.LaneStat;
-import com.safjnest.lol.model.ChampionStatistics.Matchup;
-import com.safjnest.lol.model.match.LiveGame;
-import com.safjnest.lol.model.match.Match;
-import com.safjnest.lol.model.match.MatchFacetQuery;
-import com.safjnest.lol.model.match.Participant;
-import com.safjnest.lol.model.statistics.CanonicalQueue;
-import com.safjnest.lol.model.statistics.ProfileStatistics;
-import com.safjnest.lol.model.statistics.ProfileMatchups;
-import com.safjnest.lol.model.statistics.shared.LeafStats;
-import com.safjnest.lol.model.statistics.shared.ProfileLeafStats;
-import com.safjnest.lol.model.summoner.Mastery;
 import com.safjnest.lol.utils.ChampionUtils;
 import com.safjnest.lol.utils.GameQueueTypeUtils;
 import com.safjnest.lol.utils.KdaUtils;
@@ -39,19 +56,10 @@ import com.safjnest.lol.utils.LaneTypeUtils;
 import com.safjnest.lol.utils.LeagueConstants;
 import com.safjnest.lol.utils.LeagueMessageUtils;
 import com.safjnest.lol.utils.LeagueShardUtils;
-import com.safjnest.lol.utils.PatchUtils;
 import com.safjnest.lol.utils.RankProgressUtils;
 import com.safjnest.lol.utils.SeasonUtils;
 import com.safjnest.lol.utils.TierDivisionUtils;
 import com.safjnest.status.log.BotLogger;
-import com.safjnest.lol.service.ChampionService;
-import com.safjnest.lol.service.FacetsService;
-import com.safjnest.lol.service.MatchService;
-import com.safjnest.lol.service.SummonerService;
-import com.safjnest.lol.service.ProfileService;
-import com.safjnest.lol.queue.job.JobPriority;
-import com.safjnest.lol.queue.scheduler.ComputeScheduler;
-import com.safjnest.utils.DateHandler;
 import com.safjnest.utils.SafJNest;
 
 import net.dv8tion.jda.api.EmbedBuilder;
@@ -61,7 +69,6 @@ import net.dv8tion.jda.api.components.buttons.Button;
 import net.dv8tion.jda.api.components.buttons.ButtonStyle;
 import net.dv8tion.jda.api.components.selections.SelectOption;
 import net.dv8tion.jda.api.components.selections.StringSelectMenu;
-import net.dv8tion.jda.api.entities.Message;
 import net.dv8tion.jda.api.entities.MessageEmbed;
 import net.dv8tion.jda.api.entities.emoji.Emoji;
 import net.dv8tion.jda.api.entities.emoji.RichCustomEmoji;
@@ -70,35 +77,38 @@ import no.stelar7.api.r4j.basic.constants.api.regions.LeagueShard;
 import no.stelar7.api.r4j.basic.constants.types.lol.GameQueueType;
 import no.stelar7.api.r4j.basic.constants.types.lol.LaneType;
 import no.stelar7.api.r4j.basic.constants.types.lol.TeamType;
-import no.stelar7.api.r4j.basic.constants.types.lol.TierDivisionType;
 import no.stelar7.api.r4j.basic.constants.types.lol.TierType;
-import no.stelar7.api.r4j.pojo.lol.league.LeagueEntry;
 import no.stelar7.api.r4j.pojo.lol.staticdata.champion.StaticChampion;
 import com.safjnest.lol.model.match.RankProgress;
-import com.safjnest.lol.model.summoner.Summoner;
 
 public class LeagueMessage {
 
     public static final String BUTTON_ID_PREFIX = "lol";
-    private static final ProfileService PROFILE_SERVICE = new ProfileService();
-    private static final ChampionService CHAMPION_SERVICE = new ChampionService();
+    private static final String UNAVAILABLE = "League data is not available right now. Try again in a few minutes.";
+    private static final String PREPARING = "Statistics are being prepared for this filter.";
+    private static final int TIER_LIST_PAGE = 100;
+    private static final int MATCHUP_PAGE = 100;
+
+    private record ChampionRow(int championId, long games, long wins, double pickrate, Double banrate) {
+        private double winrate() {
+            return games == 0 ? 0 : wins * 100.0 / games;
+        }
+    }
 
     private static Object[] build(String userId, Summoner summoner, String puuid, LeagueMessageParameter parameter) {
         MessageEmbed embed = null;
         List<MessageTopLevelComponent> components = new ArrayList<>();
-        if (summoner != null
-                && parameter.getMessageType() != LeagueMessageType.LIVEGAME
-                && parameter.getMessageType() != LeagueMessageType.OPGG)
-            LeagueHandler.updateSummonerMongo(summoner);
         switch (parameter.getMessageType()) {
             case PROFILE:
-                embed = getSummonerEmbed(summoner, parameter).build();
-                components = getSummonerButtons(summoner, userId, parameter);
+                Summoner profile = getProfile(summoner, parameter);
+                embed = getSummonerEmbed(profile, parameter).build();
+                components = getSummonerButtons(profile, userId, parameter);
                 break;
             case LIVEGAME:
-                LiveGame liveGame = SummonerService.getLiveGame(summoner.puuid(), summoner.region());
-                if (liveGame == null) liveGame = LiveGame.empty();
-                List<LiveGame.Participant> users = liveGame.participants();
+                Summoner player = LeagueGraph.get(SummonerQueries.liveGame(summoner.getPuuid()));
+                LiveGame liveGame = player == null ? null : player.getLiveGame();
+                List<LiveGameParticipant> users = liveGame == null || liveGame.getParticipants() == null
+                    ? List.of() : liveGame.getParticipants();
                 StringSelectMenu menu = LeagueMessage.getLivegameMenu(summoner, users);
 
                 embed = LeagueMessage.getLivegameEmbed(summoner, liveGame, users).build();
@@ -109,14 +119,12 @@ public class LeagueMessage {
                 break;
             case OPGG:
                 List<Match> matches = getOpggMatches(summoner, parameter);
-                Match selectedMatch = getSelectedOpggMatch(summoner, parameter);
-                if (selectedMatch != null) {
-                    embed = getCanonicalOpggEmbedMatch(summoner, selectedMatch).build();
-                    components = getCanonicalOpggButtons(summoner, userId, parameter, matches, selectedMatch);
-                } else {
-                    embed = getCanonicalOpggEmbed(summoner, parameter, matches).build();
-                    components = getCanonicalOpggButtons(summoner, userId, parameter, matches, null);
-                }
+                Match selectedMatch = getSelectedOpggMatch(parameter);
+                if (selectedMatch != null)
+                    embed = getOpggEmbedMatch(summoner, selectedMatch).build();
+                else
+                    embed = getOpggEmbed(summoner, matches).build();
+                components = getOpggButtons(summoner, userId, parameter, matches, selectedMatch);
                 break;
             case OVERVIEW:
             case MATCHUP:
@@ -128,8 +136,7 @@ public class LeagueMessage {
             case CHAMPIONS_BY_WINRATE:
             case CHAMPIONS_BY_PICKRATE:
             case CHAMPIONS_BY_BANRATE:
-                List<ChampionStatistics> champions = CHAMPION_SERVICE.getStatisticsAll(parameter.toFilter()).values().stream().toList();
-                embed = buildEmbedChampions(parameter, champions);
+                embed = buildEmbedChampions(parameter);
                 components = getChampionsButtons(parameter);
                 break;
             default:
@@ -195,7 +202,7 @@ public class LeagueMessage {
         return rows;
     }
 
-    private static MessageEmbed buildEmbedChampions(LeagueMessageParameter parameter, List<ChampionStatistics> champions) {
+    private static MessageEmbed buildEmbedChampions(LeagueMessageParameter parameter) {
         EmbedBuilder  eb   = new EmbedBuilder();
         StringBuilder desc = new StringBuilder();
     
@@ -216,15 +223,16 @@ public class LeagueMessage {
     
         desc.append("\n");
     
-        Comparator<ChampionStatistics> comparator = switch (parameter.getMessageType()) {
-            case CHAMPIONS_BY_WINRATE -> Comparator.comparingDouble(s -> getChampionWinrate(s, lane, opponent));
-            case CHAMPIONS_BY_PICKRATE -> Comparator.comparingDouble(s -> getChampionPickrate(s, lane, opponent));
-            case CHAMPIONS_BY_BANRATE -> Comparator.comparingDouble(s -> s.banrate());
-            default -> Comparator.comparingDouble(s -> getChampionWinrate(s, lane, opponent));
+        TierList tierList = getTierList(parameter);
+        List<ChampionRow> champions = opponent != 0 ? getOpponentRows(parameter, tierList) : getChampionRows(tierList);
+        Comparator<ChampionRow> comparator = switch (parameter.getMessageType()) {
+            case CHAMPIONS_BY_PICKRATE -> Comparator.comparingDouble(row -> opponent != 0 ? row.games() : row.pickrate());
+            case CHAMPIONS_BY_BANRATE -> Comparator.comparingDouble(row -> row.banrate() == null ? 0 : row.banrate());
+            default -> Comparator.comparingDouble(ChampionRow::winrate);
         };
-    
-        List<ChampionStatistics> filtered = champions.stream()
-            .filter(s -> canShowChampion(s, lane, opponent))
+
+        List<ChampionRow> filtered = champions.stream()
+            .filter(row -> row.games() > 0)
             .sorted(comparator.reversed())
             .toList();
 
@@ -236,45 +244,29 @@ public class LeagueMessage {
         filtered.stream()
             .skip(offset)
             .limit(pageSize)
-            .forEach(s -> {
-                StaticChampion champion = ChampionUtils.getChampion(s.filter().champion());
+            .forEach(row -> {
+                StaticChampion champion = ChampionUtils.getChampion(row.championId());
         
                 if (champion == null) {
-                    desc.append(s.filter().champion()).append("\n");
+                    desc.append(row.championId()).append("\n");
                     return;
                 }
 
-                Matchup matchup = opponent != 0 ? getOpponentMatchup(s, opponent) : null;
-                LaneStat ls = lane != null ? s.getLaneStat(lane) : null;
-        
                 desc.append(CustomEmojiHandler.getFormattedEmoji(champion.getName()))
-                    .append(" **").append(champion.getName()).append("**: ");
+                    .append(" **").append(champion.getName()).append("**: ")
+                    .append(row.games()).append(" games\n")
+                    .append("`Winrate ").append(String.format("%.2f%%", row.winrate()));
 
-                if (matchup != null) {
-                    desc.append(matchup.prettyMatches()).append(" games\n")
-                        .append("`Winrate ").append(matchup.prettyWinrate())
-                        .append(" | Banrate ").append(s.prettyBanrate())
-                        .append("`\n");
-                }
-                else if (ls != null) {
-                    desc.append(ls.prettyGames()).append(" games\n")
-                        .append("`Winrate ").append(ls.prettyWinrate())
-                        .append(" | Pickrate ").append(ls.prettyPickrate(s.games()))
-                        .append(" | Banrate ").append(s.prettyBanrate())
-                        .append("`\n");
-                }
-                else {
-                    desc.append(s.picks()).append(" games\n")
-                        .append("`Winrate ").append(s.prettyWinrate())
-                        .append(" | Pickrate ").append(s.prettyPickrate())
-                        .append(" | Banrate ").append(s.prettyBanrate())
-                        .append("`\n");
-                }
+                if (opponent == 0)
+                    desc.append(" | Pickrate ").append(String.format("%.2f%%", row.pickrate()));
+
+                desc.append(" | Banrate ").append(row.banrate() == null ? "—" : String.format("%.2f%%", row.banrate()))
+                    .append("`\n");
             }
         );
 
         if (filtered.isEmpty())
-            desc.append("Not enough data for this filter.");
+            desc.append(tierList != null && tierList.getStatus() != ResourceStatus.READY ? PREPARING : "Not enough data for this filter.");
         
         int total   = filtered.size();
         int pages   = Math.max(1, (int) Math.ceil((double) total / pageSize));
@@ -288,84 +280,153 @@ public class LeagueMessage {
         return eb.build();
     }
 
-    private static boolean canShowChampion(ChampionStatistics stats, LaneType lane, int opponent) {
-        if (opponent != 0)
-            return getOpponentMatchup(stats, opponent) != null;
-        if (lane != null)
-            return stats.getLaneStat(lane) != null;
-        return stats.picks() > 0;
+    private static TierList getTierList(LeagueMessageParameter parameter) {
+        TierListFilter filter = TierListFilter.newBuilder()
+            .queue(parameter.getQueueType())
+            .patch(parameter.getPatch())
+            .rank(parameter.getRank())
+            .region(parameter.getRegion())
+            .build();
+        TierListSelection selection = TierListSelection.newBuilder().lane(parameter.getLaneType()).build();
+
+        TierList list = LeagueGraph.get(ChampionQueries.tierList(filter, selection, 1, TIER_LIST_PAGE));
+        if (list == null || list.getChampions() == null) return list;
+
+        List<TierListEntry> entries = new ArrayList<>(list.getChampions().getEntries());
+        for (int page = 2; page <= list.getChampions().getTotalPages(); page++) {
+            TierList next = LeagueGraph.get(ChampionQueries.tierList(filter, selection, page, TIER_LIST_PAGE));
+            if (next == null || next.getChampions() == null) break;
+            entries.addAll(next.getChampions().getEntries());
+        }
+        list.getChampions().setEntries(entries);
+
+        return list;
     }
 
-    private static double getChampionWinrate(ChampionStatistics stats, LaneType lane, int opponent) {
-        Matchup matchup = opponent != 0 ? getOpponentMatchup(stats, opponent) : null;
-        if (matchup != null) return matchup.winrate();
-        LaneStat laneStat = lane != null ? stats.getLaneStat(lane) : null;
-        return laneStat != null ? laneStat.winrate() : stats.winrate();
+    private static List<ChampionRow> getChampionRows(TierList list) {
+        Map<Integer, ChampionRow> rows = new LinkedHashMap<>();
+        if (list == null || list.getChampions() == null) return List.of();
+
+        for (TierListEntry entry : list.getChampions().getEntries()) {
+            ChampionRow row = new ChampionRow(entry.getChampionId(), entry.getGames(), entry.getWins(),
+                number(entry.getPickrate()), entry.getBanrate());
+            rows.merge(row.championId(), row, (left, right) -> new ChampionRow(left.championId(), left.games() + right.games(),
+                left.wins() + right.wins(), left.pickrate() + right.pickrate(), left.banrate()));
+        }
+
+        return List.copyOf(rows.values());
     }
 
-    private static double getChampionPickrate(ChampionStatistics stats, LaneType lane, int opponent) {
-        Matchup matchup = opponent != 0 ? getOpponentMatchup(stats, opponent) : null;
-        if (matchup != null) return matchup.matches();
-        LaneStat laneStat = lane != null ? stats.getLaneStat(lane) : null;
-        return laneStat != null ? laneStat.getPickrate(stats.games()) : stats.pickrate();
-    }
+    private static List<ChampionRow> getOpponentRows(LeagueMessageParameter parameter, TierList list) {
+        ChampionStatisticsFilter filter = ChampionStatisticsFilter.newBuilder()
+            .queue(parameter.getQueueType())
+            .patch(parameter.getPatch())
+            .rank(parameter.getRank())
+            .region(parameter.getRegion())
+            .lane(parameter.getLaneType())
+            .build();
 
-    private static Matchup getOpponentMatchup(ChampionStatistics stats, int opponent) {
-        return opponent == 0 ? null : stats.getOpponentMatchup(opponent);
+        Map<Integer, Double> banrates = new HashMap<>();
+        for (ChampionRow row : getChampionRows(list))
+            banrates.put(row.championId(), row.banrate());
+
+        Map<Integer, ChampionRow> rows = new LinkedHashMap<>();
+        List<ChampionRelation> matchups;
+        int offset = 0;
+        do {
+            Champion champion = LeagueGraph.get(ChampionQueries.matchups(parameter.getOpponent(), filter, offset));
+            matchups = champion == null || champion.getStatistics() == null || champion.getStatistics().getMatchups() == null
+                ? List.of() : champion.getStatistics().getMatchups();
+
+            for (ChampionRelation matchup : matchups) {
+                long games = matchup.getStatistics().getGames();
+                long wins = games - matchup.getStatistics().getWins();
+                ChampionRow row = new ChampionRow(matchup.getChampionId(), games, wins, 0, banrates.get(matchup.getChampionId()));
+                rows.merge(row.championId(), row, (left, right) -> new ChampionRow(left.championId(), left.games() + right.games(),
+                    left.wins() + right.wins(), 0, left.banrate()));
+            }
+            offset += MATCHUP_PAGE;
+        } while (matchups.size() == MATCHUP_PAGE);
+
+        return List.copyOf(rows.values());
     }
 
     private static List<Match> getOpggMatches(Summoner summoner, LeagueMessageParameter parameter) {
-        List<Match> matches = new ArrayList<>();
-        boolean recovered = false;
-        int limit = parameter.getMessageType().getPageItem();
-        List<String> gameIds = getMatchIds(summoner, parameter.getQueueType(), parameter.getOffset());
-        for (int position = 0; position < gameIds.size(); position++) {
-            if (matches.size() >= limit) break;
-            String id = gameIds.get(position);
-            Match match = MatchService.find(id, summoner.region());
-            if (match == null) {
-                try {
-                    match = MatchService.queue(summoner.region(), id, JobPriority.IMMEDIATE).join();
-                    recovered |= match != null;
-                } catch (CompletionException ignored) {
-                    continue;
-                }
-            }
-            if (match != null) matches.add(match);
-        }
-        MatchService.upsertRankProgress(matches, summoner.region());
-        if (recovered)
-            ComputeScheduler.refreshProfile(summoner, summoner.region());
-        return matches;
+        boolean refreshed = summoner.getNextRefreshAt() != null && summoner.getNextRefreshAt() > System.currentTimeMillis();
+        if (parameter.getOffset() == 0 && parameter.getSelectedMatchId() == null && !refreshed)
+            LeagueGraph.refresh(summoner.getPuuid(), summoner.getRegion());
+
+        ProfileFilter filter = ProfileFilter.newBuilder().queue(parameter.getQueueType()).season(MatchSeason.ALL).build();
+        MatchPage page = getMatches(summoner.getPuuid(), filter, parameter);
+
+        return page == null || page.getItems() == null ? List.of() : page.getItems();
     }
 
-    private static Match getSelectedOpggMatch(Summoner summoner, LeagueMessageParameter parameter) {
-        String selectedMatchId = parameter.getSelectedMatchId();
-        return selectedMatchId == null ? null : MatchService.get(selectedMatchId, summoner.region());
+    private static MatchPage getMatches(String puuid, ProfileFilter filter, LeagueMessageParameter parameter) {
+        int limit = parameter.getMessageType().getPageItem();
+        Summoner summoner = LeagueGraph.get(MatchQueries.history(puuid, filter, parameter.getOffset(), limit));
+
+        return summoner == null ? null : summoner.getMatches();
     }
-    
+
+    private static Match getSelectedOpggMatch(LeagueMessageParameter parameter) {
+        if (parameter.getSelectedMatchId() == null) return null;
+        MatchLookup lookup = LeagueGraph.get(MatchQueries.match(parameter.getSelectedMatchId()));
+
+        return lookup == null ? null : lookup.getMatch();
+    }
+
+    private static Summoner getProfile(Summoner summoner, LeagueMessageParameter parameter) {
+        Summoner profile = LeagueGraph.get(SummonerQueries.profile(summoner.getPuuid(), profileFilter(parameter)));
+
+        return profile == null ? summoner : profile;
+    }
+
+    private static ProfileFilter profileFilter(LeagueMessageParameter parameter) {
+        Filter filter = parameter.toFilter();
+        ProfileFilter.Builder profile = ProfileFilter.newBuilder()
+            .queue(filter.queue())
+            .lane(filter.lane())
+            .patch(filter.patch())
+            .championId(filter.champion() == 0 ? null : filter.champion());
+
+        if (filter.timeStart() == 0 && filter.timeEnd() == 0)
+            return profile.season(MatchSeason.ALL).build();
+
+        return profile
+            .timeStart(filter.timeStart() == 0 ? null : (double) filter.timeStart())
+            .timeEnd(filter.timeEnd() == 0 ? null : (double) filter.timeEnd())
+            .build();
+    }
+
     @SuppressWarnings("unchecked")
     public static void send(InteractionHook hook, String userId, Summoner summoner, String puuid, LeagueMessageParameter parameter) {
-        Object[] built = build(userId, summoner, puuid, parameter);
+        Object[] built;
+        try {
+            built = build(userId, summoner, puuid, parameter);
+        } catch (GraphQLException failure) {
+            BotLogger.error("GraphQL failed for " + parameter.getMessageType() + ": " + failure.getMessage());
+            hook.editOriginal(UNAVAILABLE).queue();
+            return;
+        }
         MessageEmbed embed = (MessageEmbed) built[0];
         List<MessageTopLevelComponent> components = (List<MessageTopLevelComponent>) built[1];
-        hook.editOriginalEmbeds(embed).setComponents(components).queue();
+        hook.editOriginalEmbeds(embed).setContent(null).setComponents(components).queue();
     }
 
     @SuppressWarnings("unchecked")
     public static void send(CommandEvent event, String userId, Summoner summoner, String puuid, LeagueMessageParameter parameter) {
-        Object[] built = build(userId, summoner, puuid, parameter);
+        Object[] built;
+        try {
+            built = build(userId, summoner, puuid, parameter);
+        } catch (GraphQLException failure) {
+            BotLogger.error("GraphQL failed for " + parameter.getMessageType() + ": " + failure.getMessage());
+            event.reply(UNAVAILABLE);
+            return;
+        }
         MessageEmbed embed = (MessageEmbed) built[0];
         List<MessageTopLevelComponent> components = (List<MessageTopLevelComponent>) built[1];
         event.getChannel().sendMessageEmbeds(embed).setComponents(components).queue();
-    }
-
-    @SuppressWarnings("unchecked")
-    public static void edit(Message message, String userId, Summoner summoner, String puuid, LeagueMessageParameter parameter) {
-        Object[] built = build(userId, summoner, puuid, parameter);
-        MessageEmbed embed = (MessageEmbed) built[0];
-        List<MessageTopLevelComponent> components = (List<MessageTopLevelComponent>) built[1];
-        message.editMessageEmbeds(embed).setComponents(components).queue();   
     }
 
     public static List<MessageTopLevelComponent> composeButtons(Summoner s, String user_id, LeagueMessageParameter parameter) {
@@ -393,11 +454,9 @@ public class LeagueMessage {
         }
 
         String centerName = parameter.getMessageType() == LeagueMessageType.OPGG
-            ? getStoredRiotId(s)
-            : (s.name().isBlank()
-                ? SummonerService.getRiotAccount(s.puuid(), s.region()).getName()
-                : s.name());
-        Button center = Button.primary(BUTTON_ID_PREFIX + "-center-" + s.puuid() + "#" + s.region().name(), centerName);
+            ? getRiotId(s)
+            : getGameName(s);
+        Button center = Button.primary(BUTTON_ID_PREFIX + "-center-" + s.getPuuid() + "#" + s.getRegion().name(), centerName);
         center = center.asDisabled();
 
         if (user_id != null && LeagueHandler.getNumberOfProfile(user_id) > 1) 
@@ -416,28 +475,27 @@ public class LeagueMessage {
 //                                                                                              ███    ███
 
     public static EmbedBuilder getSummonerEmbed(Summoner s, LeagueMessageParameter parameter) {
-        String riotId = getStoredRiotId(s);
-        String authorName = riotId.contains("#") ? riotId : riotId;
+        String authorName = getRiotId(s);
 
         EmbedBuilder builder = new EmbedBuilder();
         builder.setAuthor(authorName, null, LeagueHandler.getSummonerProfilePic(s));
         builder.setColor(Bot.getColor());
         builder.setThumbnail(LeagueHandler.getSummonerProfilePic(s));
 
-        String description = "Summoner is level **" + s.level() + "** on " + LeagueShardUtils.getRegionFlag(s.region()) + s.region().getRealmValue() + " server.";
+        String description = "Summoner is level **" + s.getLevel() + "** on " + LeagueShardUtils.getRegionFlag(s.getRegion()) + s.getRegion().getRealmValue() + " server.";
         builder.setDescription(description);
 
-        builder.addField("Solo/duo", LeagueHandler.getSoloQStats(s), true);
-        builder.addField("Flex", LeagueHandler.getFlexStats(s), true);
+        builder.addField("Solo/duo", LeagueHandler.getRankStats(s, GameQueueType.RANKED_SOLO_5X5), true);
+        builder.addField("Flex", LeagueHandler.getRankStats(s, GameQueueType.RANKED_FLEX_SR), true);
 
         String masteryString = "";
         for(int i = 1; i < 4; i++)
             masteryString += LeagueHandler.getMastery(s, i) + "\n";
 
         builder.addField("Highest Masteries", masteryString, false);
-        ProfileStatistics statistics = profileStatistics(s, parameter);
+        Statistics statistics = getStatistics(s);
         
-        if (statistics == null)  builder.addField("Statistics", "Statistics are being prepared for this filter.", false);
+        if (statistics == null)  builder.addField("Statistics", PREPARING, false);
         else builder = addLegacyProfileStats(builder, statistics, s, parameter);
         
         builder = LeagueHandler.getActivity(builder, s);
@@ -514,31 +572,24 @@ public class LeagueMessage {
 //   ▀██████▀   ▄████▀        ████████▀    ████████▀
 //
 
-    public static StringSelectMenu getOpggMenu(Summoner summoner, LeagueMessageParameter parameter) {
-        return getCanonicalOpggMenu(summoner, getOpggMatches(summoner, parameter), parameter);
-    }
-
-    private static StringSelectMenu getCanonicalOpggMenu(Summoner summoner, List<Match> matches, LeagueMessageParameter parameter) {
+    private static StringSelectMenu getOpggMenu(Summoner summoner, List<Match> matches, LeagueMessageParameter parameter) {
         ArrayList<SelectOption> options = new ArrayList<>();
         for (Match match : matches) {
             try {
-                Participant me = match.participants.stream()
-                        .filter(participant -> summoner.puuid().equals(participant.puuid))
-                        .findFirst()
-                        .orElse(null);
+                Participant me = getParticipant(match, summoner);
                 if (me == null) continue;
 
-                Emoji icon = ChampionUtils.getEmojiByChampion(me.champion);
-                String queueName = GameQueueTypeUtils.prettyName(match.queue);
-                String label = Math.max(0L, match.getDuration() / 60000L) + " minutes " + queueName;
-                StaticChampion champion = ChampionUtils.getChampion(me.champion);
-                String championName = champion == null ? String.valueOf(me.champion) : champion.getName();
+                Emoji icon = ChampionUtils.getEmojiByChampion(me.getChampionId());
+                String queueName = GameQueueTypeUtils.prettyName(match.getQueue());
+                String label = Math.max(0L, match.getDurationMs().longValue() / 60000L) + " minutes " + queueName;
+                StaticChampion champion = ChampionUtils.getChampion(me.getChampionId());
+                String championName = champion == null ? String.valueOf(me.getChampionId()) : champion.getName();
                 String description = "As " + championName
-                        + " (" + me.kda + " " + me.cs + " CS)";
-                String fullGameId = match.gameId;
+                        + " (" + me.getKda() + " " + me.getCs() + " CS)";
+                String fullGameId = match.getGameId();
                 boolean isDefault = parameter.getSelectedMatchId() != null
                         && parameter.getSelectedMatchId().equals(fullGameId);
-                SelectOption option = SelectOption.of(label, fullGameId + "#" + summoner.puuid())
+                SelectOption option = SelectOption.of(label, fullGameId + "#" + summoner.getPuuid())
                         .withDescription(description)
                         .withDefault(isDefault);
                 options.add(icon == null ? option : option.withEmoji(icon));
@@ -554,106 +605,75 @@ public class LeagueMessage {
                 .build();
     }
 
-    public static List<String> getMatchIds(Summoner s, GameQueueType queue, int index) {
-        List<String> gameIds = new ArrayList<>();
-        no.stelar7.api.r4j.pojo.lol.summoner.Summoner riotSummoner = SummonerService.getRiotSummoner(s.puuid(), s.region());
-        List<String> allIds = riotSummoner == null ? List.of() : MatchService.getRecentIds(riotSummoner, queue, index);
-
-        for (String gameId : allIds) {
-            if (gameId.split("_")[0].equalsIgnoreCase(s.region().toString()))
-                gameIds.add(gameId);
+    private static Participant getParticipant(Match match, Summoner summoner) {
+        for (Participant participant : getParticipants(match)) {
+            if (summoner.getPuuid().equals(participant.getPuuid())) return participant;
         }
+        return null;
+    }
 
-        if (gameIds.size() > 5) return gameIds;
-
-        for (String gameId : allIds)
-            if (!gameIds.contains(gameId)) gameIds.add(gameId);
-
-        return gameIds;
+    private static List<Participant> getParticipants(Match match) {
+        return match.getParticipants() == null || match.getParticipants().getNodes() == null
+            ? List.of() : match.getParticipants().getNodes();
     }
 
     private static EmbedBuilder getOpggEmbedMatch(
             EmbedBuilder eb,
             Match match,
-            Summoner summoner,
-            List<QueryRecord> queryResult) {
-        Participant me = null;
-        for(Participant mp : match.participants){
-            if(mp.puuid.equals(summoner.puuid())){
-                me = mp;
-                break;
-            }
-        }
+            Summoner summoner) {
+        Participant me = getParticipant(match, summoner);
+        if (me == null) return eb;
 
-        ArrayList<String> blue = new ArrayList<>();
-        ArrayList<String> red = new ArrayList<>();
-        for(Participant searchMe : match.participants) {
-            StaticChampion champion = ChampionUtils.getChampion(searchMe.champion);
-            String participantString = CustomEmojiHandler.getFormattedEmoji(champion == null ? String.valueOf(searchMe.champion) : champion.getName())
-                                        + " "
-                                        + searchMe.kda;
-
-            if(searchMe.team == TeamType.BLUE)
-                blue.add(participantString);
-            else
-                red.add(participantString);
-        }
-
-
-        String kda = me.kda;
+        String kda = me.getKda();
         String content = "";
-        Instant instant = Instant.ofEpochMilli(match.timeStart + match.getDuration() + 3600000*2);
-        ZoneOffset offset = ZoneOffset.UTC;
-        OffsetDateTime offsetDateTime = instant.atOffset(offset);
-        String date = DateHandler.formatDate(offsetDateTime);
-        date = "<t:" + ((match.timeStart/1000) + (match.getDuration()/1000)) + ":R>";
+        String date = "<t:" + ((match.getTimeStart().longValue()/1000) + (match.getDurationMs().longValue()/1000)) + ":R>";
         HashMap<Participant, HashMap<String, String>> totalStats = new HashMap<>();
         HashMap<TeamType, HashMap<String, String>> teamStats = new HashMap<>();
         teamStats.put(TeamType.BLUE, new HashMap<>());
         teamStats.put(TeamType.RED, new HashMap<>());
-        switch (match.queue){
+        switch (match.getQueue()){
             case STRAWBERRY:
-                content = CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.champion)) + " Level: " + 
-                        (me.championLevel != null && me.championLevel > 0 ? me.championLevel : 1) +
-                        " | " + CustomEmojiHandler.getFormattedEmoji("golds") + me.goldEarned + "\n"
-                        + date + " | ** " + LeagueMessageUtils.getFormattedDuration(match.getDuration()) + "**\n"
-                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.item0)) + " " 
-                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.item1)) + " " 
-                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.item2)) + " " 
-                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.item3)) + " " 
-                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.item4)) + " " 
-                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.item5)) + " " 
-                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.item6));
+                content = CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.getChampionId())) + " Level: " + 
+                        (me.getChampionLevel() != null && me.getChampionLevel() > 0 ? me.getChampionLevel() : 1) +
+                        " | " + CustomEmojiHandler.getFormattedEmoji("golds") + me.getGoldEarned() + "\n"
+                        + date + " | ** " + LeagueMessageUtils.getFormattedDuration(match.getDurationMs().longValue()) + "**\n"
+                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.getItem0())) + " " 
+                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.getItem1())) + " " 
+                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.getItem2())) + " " 
+                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.getItem3())) + " " 
+                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.getItem4())) + " " 
+                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.getItem5())) + " " 
+                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.getItem6()));
                 
-                eb.addField("Swarm" + ": " + (me.win ? "WIN" : "LOSE"), content, true);
+                eb.addField("Swarm" + ": " + (me.getWin() ? "WIN" : "LOSE"), content, true);
 
                 String swarmTeam = "";
-                for(Participant mt : match.participants)
-                    swarmTeam += CustomEmojiHandler.getFormattedEmoji(String.valueOf(mt.champion)) + " Level: " +  
-                            (mt.championLevel != null && mt.championLevel > 0 ? mt.championLevel : 1) +
-                            " | " + CustomEmojiHandler.getFormattedEmoji("golds") + mt.goldEarned + "\n";
+                for(Participant mt : getParticipants(match))
+                    swarmTeam += CustomEmojiHandler.getFormattedEmoji(String.valueOf(mt.getChampionId())) + " Level: " +  
+                            (mt.getChampionLevel() != null && mt.getChampionLevel() > 0 ? mt.getChampionLevel() : 1) +
+                            " | " + CustomEmojiHandler.getFormattedEmoji("golds") + mt.getGoldEarned() + "\n";
 
                 eb.addField("Swarm Team", swarmTeam, true);
                 eb.addBlankField(true);
                 break;
 
             case CHERRY:
-                content = CustomEmojiHandler.getFormattedEmoji(ChampionUtils.getChampion(me.champion).getName()) + kda + "\n"
-                        + date + " | **" + LeagueMessageUtils.getFormattedDuration(match.getDuration()) + "**\n"
-                        + CustomEmojiHandler.getFormattedEmoji(me.summonerSpell1 + "_")
-                        + CustomEmojiHandler.getFormattedEmoji("a" + (me.augments.size() > 0 ? me.augments.get(0) : "0")) + " " 
-                        + CustomEmojiHandler.getFormattedEmoji("a" + (me.augments.size() > 1 ? me.augments.get(1) : "0")) + "\n"
-                        + CustomEmojiHandler.getFormattedEmoji(me.summonerSpell2 + "_")
-                        + CustomEmojiHandler.getFormattedEmoji("a" + (me.augments.size() > 2 ? me.augments.get(2) : "0")) + " " 
-                        + CustomEmojiHandler.getFormattedEmoji("a" + (me.augments.size() > 3 ? me.augments.get(3) : "0")) + "\n"
-                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.item0)) + " " 
-                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.item1)) + " " 
-                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.item2)) + " " 
-                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.item3)) + " " 
-                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.item4)) + " " 
-                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.item5));
+                content = CustomEmojiHandler.getFormattedEmoji(ChampionUtils.getChampion(me.getChampionId()).getName()) + kda + "\n"
+                        + date + " | **" + LeagueMessageUtils.getFormattedDuration(match.getDurationMs().longValue()) + "**\n"
+                        + CustomEmojiHandler.getFormattedEmoji(me.getSummonerSpell1() + "_")
+                        + CustomEmojiHandler.getFormattedEmoji("a" + (me.getAugments().size() > 0 ? me.getAugments().get(0) : "0")) + " " 
+                        + CustomEmojiHandler.getFormattedEmoji("a" + (me.getAugments().size() > 1 ? me.getAugments().get(1) : "0")) + "\n"
+                        + CustomEmojiHandler.getFormattedEmoji(me.getSummonerSpell2() + "_")
+                        + CustomEmojiHandler.getFormattedEmoji("a" + (me.getAugments().size() > 2 ? me.getAugments().get(2) : "0")) + " " 
+                        + CustomEmojiHandler.getFormattedEmoji("a" + (me.getAugments().size() > 3 ? me.getAugments().get(3) : "0")) + "\n"
+                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.getItem0())) + " " 
+                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.getItem1())) + " " 
+                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.getItem2())) + " " 
+                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.getItem3())) + " " 
+                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.getItem4())) + " " 
+                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.getItem5()));
 
-                eb.addField("ARENA: " + (me.win ? "WIN" : "LOSE"), content, true);
+                eb.addField("ARENA: " + (me.getWin() ? "WIN" : "LOSE"), content, true);
 
                 HashMap<String, ArrayList<String>> prova = new HashMap<>();
                 prova.put("teamscuttles", new ArrayList<>());
@@ -667,15 +687,13 @@ public class LeagueMessage {
 
                 HashMap<Integer, String> positions = new HashMap<>();
 
-                for(Participant mt : match.participants){
-                    StaticChampion champion = ChampionUtils.getChampion(mt.champion);
-                    String championName = champion == null ? String.valueOf(mt.champion) : champion.getName();
-                    String name = mt.riotId == null || mt.riotId.isBlank()
-                            ? " **" + (mt.puuid == null ? "Unknown" : mt.puuid) + "**"
-                            : " **" + mt.riotId + (mt.riotTag == null || mt.riotTag.isBlank() ? "" : "#" + mt.riotTag) + "**";
-                    name += getOpggRankIcon(mt, match);
+                for(Participant mt : getParticipants(match)){
+                    StaticChampion champion = ChampionUtils.getChampion(mt.getChampionId());
+                    String championName = champion == null ? String.valueOf(mt.getChampionId()) : champion.getName();
+                    String name = " **" + getName(mt) + "**";
+                    name += getOpggRankIcon(mt);
                     String team = "";
-                    switch (mt.subTeam) {
+                    switch (mt.getSubTeam()) {
                         case 1:
                             team = "teamporos";
                         break;
@@ -702,19 +720,19 @@ public class LeagueMessage {
                         break;
                     }
                     if (prova.containsKey(team)) prova.get(team).add(CustomEmojiHandler.getFormattedEmoji(championName) + name);
-                    positions.put(mt.subTeamPlacement, team);
+                    positions.put(mt.getSubTeamPlacement(), team);
 
                     HashMap<String, String> stats = new HashMap<>();
-                    stats.put("damageDealt", String.valueOf(mt.damage));
-                    if (mt.damageTaken != null) stats.put("damageTaken", String.valueOf(mt.damageTaken));
+                    stats.put("damageDealt", String.valueOf(mt.getDamage()));
+                    if (mt.getDamageTaken() != null) stats.put("damageTaken", String.valueOf(mt.getDamageTaken()));
                     totalStats.put(mt, stats);
 
-                    TeamType currentTeam = me.subTeam == mt.subTeam ? TeamType.BLUE : TeamType.RED;
+                    TeamType currentTeam = me.getSubTeam().equals(mt.getSubTeam()) ? TeamType.BLUE : TeamType.RED;
                     HashMap<String, String> currentStats = teamStats.get(currentTeam);
-                    currentStats.put("kills", String.valueOf(KdaUtils.value(mt.kda, 0) + getTeamValue(currentStats, "kills")));
-                    currentStats.put("damageDealt", String.valueOf(mt.damage + getTeamValue(currentStats, "damageDealt")));
-                    if (mt.damageTaken != null)
-                        currentStats.put("damageTaken", String.valueOf(mt.damageTaken + getTeamValue(currentStats, "damageTaken")));
+                    currentStats.put("kills", String.valueOf(KdaUtils.value(mt.getKda(), 0) + getTeamValue(currentStats, "kills")));
+                    currentStats.put("damageDealt", String.valueOf(mt.getDamage() + getTeamValue(currentStats, "damageDealt")));
+                    if (mt.getDamageTaken() != null)
+                        currentStats.put("damageTaken", String.valueOf(mt.getDamageTaken() + getTeamValue(currentStats, "damageTaken")));
                 }
                 
                 String blueTeam = "";
@@ -731,8 +749,8 @@ public class LeagueMessage {
                 }
                 HashMap<String, String> arenaPersonalStats = totalStats.get(me);
                 int arenaTeamKills = Math.max(1, getTeamValue(teamStats.get(TeamType.BLUE), "kills"));
-                String arenaKillParticipation = String.format("%.1f", (double) (KdaUtils.value(me.kda, 0) + KdaUtils.value(me.kda, 2)) / arenaTeamKills * 100);
-                String arenaPersonalStatsText = "**KDA**: " + me.kda + " (" + arenaKillParticipation + "% kill participation)\n"
+                String arenaKillParticipation = String.format("%.1f", (double) (KdaUtils.value(me.getKda(), 0) + KdaUtils.value(me.getKda(), 2)) / arenaTeamKills * 100);
+                String arenaPersonalStatsText = "**KDA**: " + me.getKda() + " (" + arenaKillParticipation + "% kill participation)\n"
                         + "**Damage Dealt to champion**: " + LeagueMessageUtils.formatNumber(arenaPersonalStats.get("damageDealt")) + " (" + LeagueMessageUtils.getPosition(totalStats, arenaPersonalStats, "damageDealt") + "th in the game)\n"
                         + "**Damage Taken**: " + (arenaPersonalStats.containsKey("damageTaken")
                             ? LeagueMessageUtils.formatNumber(arenaPersonalStats.get("damageTaken")) + " (" + LeagueMessageUtils.getPosition(totalStats, arenaPersonalStats, "damageTaken") + "th in the game)"
@@ -745,44 +763,37 @@ public class LeagueMessage {
                 break;
 
             default:
-                if (match.bans != null) for (Map.Entry<TeamType, List<Integer>> entry : match.bans.entrySet()) {
-                    if (!teamStats.containsKey(entry.getKey())) continue;
-                    String banText = "**Bans**\n";
-                    if (entry.getValue() != null) for (Integer championId : entry.getValue()) {
-                        if (championId == null || championId < 0) banText += CustomEmojiHandler.getFormattedEmoji("0") + " ";
-                        else banText += ChampionUtils.getFormattedEmojiByChampion(championId) + " ";
-                    }
-                    teamStats.get(entry.getKey()).put("bans", banText);
+                if (match.getBans() != null) {
+                    teamStats.get(TeamType.BLUE).put("bans", getBans(match.getBans().getBlue()));
+                    teamStats.get(TeamType.RED).put("bans", getBans(match.getBans().getRed()));
                 }
                 for (TeamType team : List.of(TeamType.BLUE, TeamType.RED)) {
                     teamStats.get(team).putIfAbsent("bans", "**Bans**\n");
                     teamStats.get(team).putIfAbsent("champions", "**Picks**\n");
                 }
 
-                for (Participant participant : match.participants) {
-                    if (!teamStats.containsKey(participant.team)) continue;
+                for (Participant participant : getParticipants(match)) {
+                    if (!teamStats.containsKey(participant.getTeam())) continue;
 
-                    HashMap<String, String> currentStats = teamStats.get(participant.team);
-                    currentStats.put("kills", String.valueOf(KdaUtils.value(participant.kda, 0) + getTeamValue(currentStats, "kills")));
-                    currentStats.put("towers", String.valueOf(participant.turretKills + getTeamValue(currentStats, "towers")));
-                    currentStats.put("gold", String.valueOf(participant.goldEarned + getTeamValue(currentStats, "gold")));
+                    HashMap<String, String> currentStats = teamStats.get(participant.getTeam());
+                    currentStats.put("kills", String.valueOf(KdaUtils.value(participant.getKda(), 0) + getTeamValue(currentStats, "kills")));
+                    currentStats.put("towers", String.valueOf(participant.getTurretKills() + getTeamValue(currentStats, "towers")));
+                    currentStats.put("gold", String.valueOf(participant.getGoldEarned() + getTeamValue(currentStats, "gold")));
 
-                    StaticChampion champion = ChampionUtils.getChampion(participant.champion);
-                    String championName = champion == null ? String.valueOf(participant.champion) : champion.getName();
-                    String participantName = participant.riotId == null || participant.riotId.isBlank()
-                            ? (participant.puuid == null ? "Unknown" : participant.puuid)
-                            : participant.riotId + (participant.riotTag == null || participant.riotTag.isBlank() ? "" : "#" + participant.riotTag);
-                    String participantKda = participant.kda + " (" + participant.cs + " CS)";
+                    StaticChampion champion = ChampionUtils.getChampion(participant.getChampionId());
+                    String championName = champion == null ? String.valueOf(participant.getChampionId()) : champion.getName();
+                    String participantName = getName(participant);
+                    String participantKda = participant.getKda() + " (" + participant.getCs() + " CS)";
                     String championText = currentStats.get("champions")
                             + CustomEmojiHandler.getFormattedEmoji(championName) + " **" + participantName + "** "
-                            + getOpggRankIcon(participant, match) + "\n" + participantKda + "\n";
+                            + getOpggRankIcon(participant) + "\n" + participantKda + "\n";
                     currentStats.put("champions", championText);
 
                     HashMap<String, String> stats = new HashMap<>();
-                    stats.put("damageDealt", String.valueOf(participant.damage));
-                    if (participant.damageTaken != null) stats.put("damageTaken", String.valueOf(participant.damageTaken));
-                    stats.put("heal", String.valueOf(participant.healing));
-                    stats.put("vision", String.valueOf(participant.visionScore));
+                    stats.put("damageDealt", String.valueOf(participant.getDamage()));
+                    if (participant.getDamageTaken() != null) stats.put("damageTaken", String.valueOf(participant.getDamageTaken()));
+                    stats.put("heal", String.valueOf(participant.getHealing()));
+                    stats.put("vision", String.valueOf(participant.getVisionScore()));
                     totalStats.put(participant, stats);
                 }
 
@@ -799,102 +810,96 @@ public class LeagueMessage {
                         + teamStats.get(TeamType.RED).get("bans") + "\n\n"
                         + teamStats.get(TeamType.RED).get("champions");
 
-                eb.setDescription((me.win ? "Win" : "Lose") + " as " + CustomEmojiHandler.getFormattedEmoji(getChampionName(me.champion))
-                        + " " + getChampionName(me.champion) + " in " + (match.getDuration() / 60000) + " minutes\n"
-                        + getOpggMatchTitle(match, me, queryResult));
+                eb.setDescription((me.getWin() ? "Win" : "Lose") + " as " + CustomEmojiHandler.getFormattedEmoji(getChampionName(me.getChampionId()))
+                        + " " + getChampionName(me.getChampionId()) + " in " + (match.getDurationMs().longValue() / 60000) + " minutes\n"
+                        + getOpggMatchTitle(match, me));
                 eb.addField("Blue Side", blueSide, true);
                 eb.addField("Red Side", redSide, true);
 
                 HashMap<String, String> personalStats = totalStats.get(me);
                 if (personalStats == null) {
                     personalStats = new HashMap<>();
-                    personalStats.put("damageDealt", String.valueOf(me.damage));
+                    personalStats.put("damageDealt", String.valueOf(me.getDamage()));
                 }
-                int totalCreeps = me.cs;
-                int defaultTeamKills = Math.max(1, getTeamValue(teamStats.get(me.team), "kills"));
-                String killParticipation = String.format("%.1f", (double) (KdaUtils.value(me.kda, 0) + KdaUtils.value(me.kda, 2)) / defaultTeamKills * 100);
-                String personalStatsText = "**KDA**: " + me.kda + " (" + killParticipation + "% kill participation)\n"
-                        + "**CS**: " + totalCreeps + " (" + String.format("%.1f", totalCreeps / Math.max(1.0, match.getDuration() / 60000.0)) + " CS/min)\n"
-                        + "**Vision Score**: " + me.visionScore + " (" + me.ward + " wards placed)\n"
+                int totalCreeps = me.getCs();
+                int defaultTeamKills = Math.max(1, getTeamValue(teamStats.get(me.getTeam()), "kills"));
+                String killParticipation = String.format("%.1f", (double) (KdaUtils.value(me.getKda(), 0) + KdaUtils.value(me.getKda(), 2)) / defaultTeamKills * 100);
+                String personalStatsText = "**KDA**: " + me.getKda() + " (" + killParticipation + "% kill participation)\n"
+                        + "**CS**: " + totalCreeps + " (" + String.format("%.1f", totalCreeps / Math.max(1.0, match.getDurationMs().longValue() / 60000.0)) + " CS/min)\n"
+                        + "**Vision Score**: " + me.getVisionScore() + " (" + me.getWard() + " wards placed)\n"
                         + "**Damage Dealt to champion**: " + LeagueMessageUtils.formatNumber(personalStats.get("damageDealt"))
                         + " (" + LeagueMessageUtils.getPosition(totalStats, personalStats, "damageDealt") + "th in the game)\n";
                 eb.addField("Personal Stats", personalStatsText, false);
 
-                content = CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.summonerSpell1) + "_") + getFormattedPrimaryRunes(me) + "\n"
-                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.summonerSpell2) + "_") + getFormattedSecondaryRunes(me) + "\n"
-                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.roleQuestId)) + " "
-                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.item6)) + " | "
-                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.item0)) + " "
-                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.item1)) + " "
-                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.item2)) + " "
-                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.item3)) + " "
-                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.item4)) + " "
-                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.item5));
+                content = CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.getSummonerSpell1()) + "_") + getFormattedPrimaryRunes(me) + "\n"
+                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.getSummonerSpell2()) + "_") + getFormattedSecondaryRunes(me) + "\n"
+                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.getRoleQuestId())) + " "
+                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.getItem6())) + " | "
+                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.getItem0())) + " "
+                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.getItem1())) + " "
+                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.getItem2())) + " "
+                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.getItem3())) + " "
+                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.getItem4())) + " "
+                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.getItem5()));
                 eb.addField("Build", content, false);
                 break;
         }
         return eb;
     }
 
-    private static EmbedBuilder getOpggEmbedMatchPreview(EmbedBuilder eb,  Match match, Summoner summoner, List<QueryRecord> queryResult) {
-        Participant me = null;
-        for (Participant participant : match.participants) {
-            if (summoner.puuid().equals(participant.puuid)) {
-                me = participant;
-                break;
-            }
-        }
+    private static EmbedBuilder getOpggEmbedMatchPreview(EmbedBuilder eb, Match match, Summoner summoner) {
+        Participant me = getParticipant(match, summoner);
         if (me == null) return eb;
 
         List<String> blue = new ArrayList<>();
         List<String> red = new ArrayList<>();
-        for (Participant participant : match.participants) {
-            String participantString = CustomEmojiHandler.getFormattedEmoji(getChampionName(participant.champion))
-                    + " " + participant.kda;
-            if (participant.team == TeamType.BLUE) blue.add(participantString);
-            else if (participant.team == TeamType.RED) red.add(participantString);
+        for (Participant participant : getParticipants(match)) {
+            String participantString = CustomEmojiHandler.getFormattedEmoji(getChampionName(participant.getChampionId()))
+                    + " " + participant.getKda();
+            if (participant.getTeam() == TeamType.BLUE) blue.add(participantString);
+            else if (participant.getTeam() == TeamType.RED) red.add(participantString);
         }
 
-        String kda = me.kda;
-        String date = "<t:" + ((match.timeStart / 1000) + (match.getDuration() / 1000)) + ":R>";
-        switch (match.queue) {
+        String kda = me.getKda();
+        String date = "<t:" + ((match.getTimeStart().longValue() / 1000) + (match.getDurationMs().longValue() / 1000)) + ":R>";
+        switch (match.getQueue()) {
             case STRAWBERRY:
-                String swarmContent = CustomEmojiHandler.getFormattedEmoji(getChampionName(me.champion))
-                        + " Level: " + (me.championLevel != null && me.championLevel > 0 ? me.championLevel : 1)
-                        + " | " + CustomEmojiHandler.getFormattedEmoji("golds") + me.goldEarned + "\n"
-                        + date + " | ** " + LeagueMessageUtils.getFormattedDuration(match.getDuration()) + "**\n"
+                String swarmContent = CustomEmojiHandler.getFormattedEmoji(getChampionName(me.getChampionId()))
+                        + " Level: " + (me.getChampionLevel() != null && me.getChampionLevel() > 0 ? me.getChampionLevel() : 1)
+                        + " | " + CustomEmojiHandler.getFormattedEmoji("golds") + me.getGoldEarned() + "\n"
+                        + date + " | ** " + LeagueMessageUtils.getFormattedDuration(match.getDurationMs().longValue()) + "**\n"
                         + getSwarmItemsLine(me);
-                eb.addField("Swarm: " + (me.win ? "WIN" : "LOSE"), swarmContent, true);
+                eb.addField("Swarm: " + (me.getWin() ? "WIN" : "LOSE"), swarmContent, true);
 
                 StringBuilder swarmTeam = new StringBuilder();
-                for (Participant participant : match.participants) {
-                    swarmTeam.append(CustomEmojiHandler.getFormattedEmoji(getChampionName(participant.champion)))
-                            .append(" Level: ").append(participant.championLevel != null && participant.championLevel > 0 ? participant.championLevel : 1)
+                for (Participant participant : getParticipants(match)) {
+                    swarmTeam.append(CustomEmojiHandler.getFormattedEmoji(getChampionName(participant.getChampionId())))
+                            .append(" Level: ").append(participant.getChampionLevel() != null && participant.getChampionLevel() > 0 ? participant.getChampionLevel() : 1)
                             .append(" | ").append(CustomEmojiHandler.getFormattedEmoji("golds"))
-                            .append(participant.goldEarned).append("\n");
+                            .append(participant.getGoldEarned()).append("\n");
                 }
                 eb.addField("Swarm Team", swarmTeam.toString(), true);
                 eb.addBlankField(true);
                 break;
             case CHERRY:
-                String arenaContent = CustomEmojiHandler.getFormattedEmoji(getChampionName(me.champion)) + kda + "\n"
-                        + date + " | **" + LeagueMessageUtils.getFormattedDuration(match.getDuration()) + "**\n"
-                        + CustomEmojiHandler.getFormattedEmoji(me.summonerSpell1 + "_")
+                String arenaContent = CustomEmojiHandler.getFormattedEmoji(getChampionName(me.getChampionId())) + kda + "\n"
+                        + date + " | **" + LeagueMessageUtils.getFormattedDuration(match.getDurationMs().longValue()) + "**\n"
+                        + CustomEmojiHandler.getFormattedEmoji(me.getSummonerSpell1() + "_")
                         + CustomEmojiHandler.getFormattedEmoji("a" + getAugment(me, 0)) + " "
                         + CustomEmojiHandler.getFormattedEmoji("a" + getAugment(me, 1)) + "\n"
-                        + CustomEmojiHandler.getFormattedEmoji(me.summonerSpell2 + "_")
+                        + CustomEmojiHandler.getFormattedEmoji(me.getSummonerSpell2() + "_")
                         + CustomEmojiHandler.getFormattedEmoji("a" + getAugment(me, 2)) + " "
                         + CustomEmojiHandler.getFormattedEmoji("a" + getAugment(me, 3)) + "\n"
                         + getItemsLine(me);
 
                 Map<String, List<String>> teams = new HashMap<>();
                 Map<Integer, String> positions = new HashMap<>();
-                for (Participant participant : match.participants) {
-                    String team = getArenaTeam(participant.subTeam);
+                for (Participant participant : getParticipants(match)) {
+                    String team = getArenaTeam(participant.getSubTeam());
                     if (team.isEmpty()) continue;
                     teams.computeIfAbsent(team, ignored -> new ArrayList<>())
-                            .add(CustomEmojiHandler.getFormattedEmoji(getChampionName(participant.champion)));
-                    positions.put(participant.subTeamPlacement, team);
+                            .add(CustomEmojiHandler.getFormattedEmoji(getChampionName(participant.getChampionId())));
+                    positions.put(participant.getSubTeamPlacement(), team);
                 }
 
                 boolean is3v3 = teams.getOrDefault("teamporos", List.of()).size() == 3;
@@ -913,19 +918,19 @@ public class LeagueMessage {
                 }
 
                 String cherryTitle = is3v3 ? "ARENA 3v3" : "ARENA";
-                eb.addField(cherryTitle + ": " + (me.win ? "WIN" : "LOSE"), arenaContent, true);
+                eb.addField(cherryTitle + ": " + (me.getWin() ? "WIN" : "LOSE"), arenaContent, true);
                 eb.addField(is3v3 ? "Top 3" : "Top 4", blueTeam.toString(), true);
                 eb.addField("Others", redTeam.toString(), true);
                 break;
             default:
-                String matchTitle = getOpggMatchTitle(match, me, queryResult);
-                String normalContent = CustomEmojiHandler.getFormattedEmoji(getChampionName(me.champion)) + kda
-                        + " | **Vision: **" + me.visionScore + "\n"
-                        + date + " | ** " + LeagueMessageUtils.getFormattedDuration(match.getDuration()) + "**\n"
-                        + CustomEmojiHandler.getFormattedEmoji(me.summonerSpell1 + "_") + getFormattedPrimaryRunes(me) + "\n"
-                        + CustomEmojiHandler.getFormattedEmoji(me.summonerSpell2 + "_") + getFormattedSecondaryRunes(me) + "\n"
-                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.roleQuestId)) + " "
-                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.item6)) + " | "
+                String matchTitle = getOpggMatchTitle(match, me);
+                String normalContent = CustomEmojiHandler.getFormattedEmoji(getChampionName(me.getChampionId())) + kda
+                        + " | **Vision: **" + me.getVisionScore() + "\n"
+                        + date + " | ** " + LeagueMessageUtils.getFormattedDuration(match.getDurationMs().longValue()) + "**\n"
+                        + CustomEmojiHandler.getFormattedEmoji(me.getSummonerSpell1() + "_") + getFormattedPrimaryRunes(me) + "\n"
+                        + CustomEmojiHandler.getFormattedEmoji(me.getSummonerSpell2() + "_") + getFormattedSecondaryRunes(me) + "\n"
+                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.getRoleQuestId())) + " "
+                        + CustomEmojiHandler.getFormattedEmoji(String.valueOf(me.getItem6())) + " | "
                         + getItemsLine(me);
                 eb.addField(matchTitle, normalContent, true);
                 eb.addField("Blue Side", String.join("\n", blue), true);
@@ -936,21 +941,21 @@ public class LeagueMessage {
     }
 
     private static String getItemsLine(Participant participant) {
-        return CustomEmojiHandler.getFormattedEmoji(String.valueOf(participant.item0)) + " "
-                + CustomEmojiHandler.getFormattedEmoji(String.valueOf(participant.item1)) + " "
-                + CustomEmojiHandler.getFormattedEmoji(String.valueOf(participant.item2)) + " "
-                + CustomEmojiHandler.getFormattedEmoji(String.valueOf(participant.item3)) + " "
-                + CustomEmojiHandler.getFormattedEmoji(String.valueOf(participant.item4)) + " "
-                + CustomEmojiHandler.getFormattedEmoji(String.valueOf(participant.item5));
+        return CustomEmojiHandler.getFormattedEmoji(String.valueOf(participant.getItem0())) + " "
+                + CustomEmojiHandler.getFormattedEmoji(String.valueOf(participant.getItem1())) + " "
+                + CustomEmojiHandler.getFormattedEmoji(String.valueOf(participant.getItem2())) + " "
+                + CustomEmojiHandler.getFormattedEmoji(String.valueOf(participant.getItem3())) + " "
+                + CustomEmojiHandler.getFormattedEmoji(String.valueOf(participant.getItem4())) + " "
+                + CustomEmojiHandler.getFormattedEmoji(String.valueOf(participant.getItem5()));
     }
 
     private static String getSwarmItemsLine(Participant participant) {
         return getItemsLine(participant) + " "
-                + CustomEmojiHandler.getFormattedEmoji(String.valueOf(participant.item6));
+                + CustomEmojiHandler.getFormattedEmoji(String.valueOf(participant.getItem6()));
     }
 
     private static int getAugment(Participant participant, int index) {
-        return participant.augments != null && index < participant.augments.size() ? participant.augments.get(index) : 0;
+        return participant.getAugments() != null && index < participant.getAugments().size() ? participant.getAugments().get(index) : 0;
     }
 
     private static String getArenaTeam(int subTeam) {
@@ -972,11 +977,25 @@ public class LeagueMessage {
         return champion == null ? String.valueOf(championId) : champion.getName();
     }
 
-    private static String getOpggRankIcon(Participant participant, Match match) {
-        if (participant.rankProgress != null && participant.rankProgress.rank != null)
-            return TierDivisionUtils.getFormattedRank(participant.rankProgress.rank, true);
-        if (participant.puuid == null || match.leagueShard == null) return CustomEmojiHandler.getFormattedEmoji("unranked");
-        return LeagueHandler.getRankIcon(LeagueHandler.getRankEntry(participant.puuid, match.leagueShard));
+    private static String getBans(List<Integer> champions) {
+        String banText = "**Bans**\n";
+        if (champions != null) for (Integer championId : champions) {
+            if (championId == null || championId < 0) banText += CustomEmojiHandler.getFormattedEmoji("0") + " ";
+            else banText += ChampionUtils.getFormattedEmojiByChampion(championId) + " ";
+        }
+        return banText;
+    }
+
+    private static String getName(Participant participant) {
+        String riotId = getRiotId(participant.getRiotId());
+        if (riotId != null) return riotId;
+        return participant.getPuuid() == null ? "Unknown" : participant.getPuuid();
+    }
+
+    private static String getOpggRankIcon(Participant participant) {
+        RankProgress progress = RankProgressUtils.of(participant.getRankProgress());
+        if (progress != null && progress.rank != null) return TierDivisionUtils.getFormattedRank(progress.rank, true);
+        return LeagueHandler.getRankIcon(LeagueHandler.getRank(participant.getSummoner(), GameQueueType.RANKED_SOLO_5X5));
     }
 
     private static int getTeamValue(Map<String, String> values, String key) {
@@ -992,91 +1011,52 @@ public class LeagueMessage {
         return (gain > 0 ? "+" : "") + gain + " LP";
     }
 
-    private static boolean hasRankSnapshot(QueryRecord row) {
-        return RankProgressUtils.hasCurrentSnapshot(getRankProgress(row));
-    }
-
-    private static RankProgress getRankProgress(QueryRecord row) {
-        QueryRecord value = row == null ? null : row.getAsRecord("rankProgress");
-        TierDivisionType rank = value == null ? null : value.getAsTier("rank");
-        if (rank == null || value == null || !value.containsKey("lp")) return null;
-        Integer gain = value.containsKey("gain") && value.getValue("gain") != null ? value.getAsInt("gain") : null;
-        TierDivisionType previousRank = value.getAsTier("previousRank");
-        Integer previousLp = value.containsKey("previousLp") && value.getValue("previousLp") != null ? value.getAsInt("previousLp") : null;
-        return new RankProgress(rank, value.getAsInt("lp"), gain, previousRank, previousLp);
-    }
-
     private static boolean isRankedSolo(Match match) {
-        return match != null && GameQueueTypeUtils.isRankedSolo(match.queue);
+        return match != null && GameQueueTypeUtils.isRankedSolo(match.getQueue());
     }
 
-    private static String getOpggMatchTitle(Match match, Participant participant, List<QueryRecord> result) {
-        String title = GameQueueTypeUtils.prettyName(match.queue) + ": " + (participant.win ? "WIN" : "LOSE");
-        for (int index = 0; index < result.size(); index++) {
-            QueryRecord row = result.get(index);
-            if (!match.gameId.equals(row.getAsString("game_id"))) continue;
+    private static String getOpggMatchTitle(Match match, Participant participant) {
+        String result = participant.getWin() ? "WIN" : "LOSE";
+        String title = GameQueueTypeUtils.prettyName(match.getQueue()) + ": " + result;
+        RankProgress progress = RankProgressUtils.of(participant.getRankProgress());
+        boolean rankedSolo = isRankedSolo(match);
 
-            if (!hasRankSnapshot(row)) return title + " ? LP";
-            RankProgress progress = getRankProgress(row);
-            if (progress == null) return title + " ? LP";
-            TierDivisionType rank = progress.rank;
-            Integer gainValue = progress.gain;
-
-            if (RankProgressUtils.isPlacement(progress)) {
-                title = "Placement: " + (participant.win ? "WIN" : "LOSE");
-            } else if (RankProgressUtils.isPromotion(progress)) {
-                title = "Promoted to " + TierDivisionUtils.getFormattedRank(rank, true) + " " + progress.lp + "LP";
-            } else if (RankProgressUtils.isDemotion(progress)) {
-                title = "Demoted to " + TierDivisionUtils.getFormattedRank(rank, true) + " " + progress.lp + "LP";
-            } else if (gainValue == null || gainValue == 0 && !RankProgressUtils.hasPreviousSnapshot(progress)) {
-                return title + " ? LP";
-            } else if (!row.getAsBoolean("win") && gainValue == 0) {
-                title += " -0 LP";
-            } else {
-                title += " " + getFormattedLpGain(gainValue);
-            }
-            return title;
-        }
-
-        if (isRankedSolo(match)) return title + " ? LP";
-        RankProgress progress = participant.rankProgress;
-        if (!RankProgressUtils.hasCurrentSnapshot(progress) || progress.gain == null) return title;
-        if (RankProgressUtils.isPlacement(progress)) return "Placement: " + (participant.win ? "WIN" : "LOSE");
-        if (progress.gain == 0 && !RankProgressUtils.hasPreviousSnapshot(progress)) return title + " ? LP";
-        if (!participant.win && progress.gain == 0) return title + " -0 LP";
-        title += " " + getFormattedLpGain(progress.gain);
-        return title;
+        if (!RankProgressUtils.hasCurrentSnapshot(progress)) return rankedSolo ? title + " ? LP" : title;
+        if (!rankedSolo && progress.gain == null) return title;
+        if (RankProgressUtils.isPlacement(progress)) return "Placement: " + result;
+        if (rankedSolo && RankProgressUtils.isPromotion(progress))
+            return "Promoted to " + TierDivisionUtils.getFormattedRank(progress.rank, true) + " " + progress.lp + "LP";
+        if (rankedSolo && RankProgressUtils.isDemotion(progress))
+            return "Demoted to " + TierDivisionUtils.getFormattedRank(progress.rank, true) + " " + progress.lp + "LP";
+        if (progress.gain == null || progress.gain == 0 && !RankProgressUtils.hasPreviousSnapshot(progress)) return title + " ? LP";
+        if (!participant.getWin() && progress.gain == 0) return title + " -0 LP";
+        return title + " " + getFormattedLpGain(progress.gain);
     }
 
     private static String getFormattedPrimaryRunes(Participant p) {
-        if (p.primaryRunes == null || p.primaryRunes.isEmpty()) return "";
+        if (p.getPrimaryRunes() == null || p.getPrimaryRunes().isEmpty()) return "";
         StringBuilder sb = new StringBuilder();
-        sb.append(CustomEmojiHandler.getFormattedEmoji(LeagueHandler.getFatherRuneById(p.primaryRunes.get(0))));
-        for (int i = 1; i < p.primaryRunes.size(); i++) {
-            sb.append(CustomEmojiHandler.getFormattedEmoji(String.valueOf(p.primaryRunes.get(i))));
+        sb.append(CustomEmojiHandler.getFormattedEmoji(LeagueHandler.getFatherRuneById(p.getPrimaryRunes().get(0))));
+        for (int i = 1; i < p.getPrimaryRunes().size(); i++) {
+            sb.append(CustomEmojiHandler.getFormattedEmoji(String.valueOf(p.getPrimaryRunes().get(i))));
             if (i < 1) sb.append(" ");
         }
         return sb.toString();
     }
 
     private static String getFormattedSecondaryRunes(Participant p) {
-        if (p.secondaryRunes == null || p.secondaryRunes.isEmpty()) return "";
+        if (p.getSecondaryRunes() == null || p.getSecondaryRunes().isEmpty()) return "";
         StringBuilder sb = new StringBuilder();
-        sb.append(CustomEmojiHandler.getFormattedEmoji(LeagueHandler.getFatherRuneById(p.secondaryRunes.get(0))));
-        for (int i = 1; i < p.secondaryRunes.size(); i++) {
-            sb.append(CustomEmojiHandler.getFormattedEmoji(String.valueOf(p.secondaryRunes.get(i))));
+        sb.append(CustomEmojiHandler.getFormattedEmoji(LeagueHandler.getFatherRuneById(p.getSecondaryRunes().get(0))));
+        for (int i = 1; i < p.getSecondaryRunes().size(); i++) {
+            sb.append(CustomEmojiHandler.getFormattedEmoji(String.valueOf(p.getSecondaryRunes().get(i))));
             if (i < 1) sb.append(" ");
         }
         return sb.toString();
     }
 
-    public static EmbedBuilder getOpggEmbed(Summoner s, LeagueMessageParameter parameter) {
-        return getCanonicalOpggEmbed(s, parameter, getOpggMatches(s, parameter));
-    }
-
-    private static EmbedBuilder getCanonicalOpggEmbed(Summoner summoner, LeagueMessageParameter parameter, List<Match> matches) {
-        LeagueShard shard = summoner.region();
-        List<QueryRecord> queryResult = MatchService.getSummonerData(summoner.puuid(), summoner.region());
+    private static EmbedBuilder getOpggEmbed(Summoner summoner, List<Match> matches) {
+        LeagueShard shard = summoner.getRegion();
         EmbedBuilder embed = new EmbedBuilder();
         embed.setAuthor(getOpggRiotId(summoner, matches), null, LeagueHandler.getSummonerProfilePic(summoner));
         embed.setColor(Bot.getColor());
@@ -1084,10 +1064,10 @@ public class LeagueMessage {
 
         for (Match match : matches) {
             try {
-                if (match.participants == null || match.participants.isEmpty()) continue;
-                embed = getOpggEmbedMatchPreview(embed, match, summoner, queryResult);
+                if (getParticipants(match).isEmpty()) continue;
+                embed = getOpggEmbedMatchPreview(embed, match, summoner);
             } catch (Exception exception) {
-                BotLogger.error("OPGG match rendering failed for " + match.gameId + ": " + exception.getMessage());
+                BotLogger.error("OPGG match rendering failed for " + match.getGameId() + ": " + exception.getMessage());
             }
         }
 
@@ -1095,40 +1075,37 @@ public class LeagueMessage {
         return embed;
     }
 
-    private static EmbedBuilder getCanonicalOpggEmbedMatch(Summoner summoner, Match match) {
-        List<QueryRecord> queryResult = MatchService.getSummonerData(summoner.puuid(), summoner.region());
+    private static EmbedBuilder getOpggEmbedMatch(Summoner summoner, Match match) {
         EmbedBuilder embed = new EmbedBuilder();
         embed.setAuthor(getOpggRiotId(summoner, List.of(match)), null, LeagueHandler.getSummonerProfilePic(summoner));
         embed.setColor(Bot.getColor());
-        embed.setTitle(GameQueueTypeUtils.prettyName(match.queue));
-        return getOpggEmbedMatch(embed, match, summoner, queryResult);
+        embed.setTitle(GameQueueTypeUtils.prettyName(match.getQueue()));
+        return getOpggEmbedMatch(embed, match, summoner);
     }
 
     private static String getOpggRiotId(Summoner summoner, List<Match> matches) {
-        if (matches != null) for (Match match : matches) {
-            if (match == null || match.participants == null) continue;
-            for (Participant participant : match.participants) {
-                if (participant == null || !summoner.puuid().equals(participant.puuid) || participant.riotId == null || participant.riotId.isBlank()) continue;
-                return participant.riotTag == null || participant.riotTag.isBlank()
-                    ? participant.riotId
-                    : participant.riotId + "#" + participant.riotTag;
-            }
+        for (Match match : matches) {
+            Participant participant = getParticipant(match, summoner);
+            String riotId = participant == null ? null : getRiotId(participant.getRiotId());
+            if (riotId != null) return riotId;
         }
-        return getStoredRiotId(summoner);
+        return getRiotId(summoner);
     }
 
-    private static String getStoredRiotId(Summoner summoner) {
-        if (summoner.riotId() != null && !summoner.riotId().isBlank()) return summoner.riotId();
-        String riotId = MongoDB.findSummonerName(summoner.puuid(), summoner.region());
-        return riotId == null || riotId.isBlank() ? summoner.puuid() : riotId;
+    private static String getRiotId(Summoner summoner) {
+        String riotId = getRiotId(summoner.getRiotId());
+        return riotId == null ? summoner.getPuuid() : riotId;
     }
 
-    public static List<MessageTopLevelComponent> getOpggButtons(Summoner s, String user_id, LeagueMessageParameter parameter) {
-        List<Match> matches = getOpggMatches(s, parameter);
-        return getCanonicalOpggButtons(s, user_id, parameter, matches, getSelectedOpggMatch(s, parameter));
+    private static String getRiotId(RiotId riotId) {
+        return riotId == null ? null : riotId.getGameName() + "#" + riotId.getTagLine();
     }
 
-    private static List<MessageTopLevelComponent> getCanonicalOpggButtons(
+    private static String getGameName(Summoner summoner) {
+        return summoner.getRiotId() == null ? summoner.getPuuid() : summoner.getRiotId().getGameName();
+    }
+
+    private static List<MessageTopLevelComponent> getOpggButtons(
             Summoner summoner,
             String userId,
             LeagueMessageParameter parameter,
@@ -1143,14 +1120,14 @@ public class LeagueMessage {
         Button right = Button.primary(BUTTON_ID_PREFIX + "-rightpage-" + index, " ").withEmoji(CustomEmojiHandler.getRichEmoji("rightarrow"));
 
         List<MessageTopLevelComponent> buttons = new ArrayList<>(composeButtons(summoner, userId, parameter));
-        StringSelectMenu menu = getCanonicalOpggMenu(summoner, matches, parameter);
+        StringSelectMenu menu = getOpggMenu(summoner, matches, parameter);
         if (menu != null) {
             buttons.add(0, ActionRow.of(menu));
             order++;
         }
 
         if (parameter.getSelectedMatchId() != null) {
-            StringSelectMenu selectedMenu = selected == null ? null : getCanonicalSelectedMatchMenu(selected);
+            StringSelectMenu selectedMenu = selected == null ? null : getSelectedMatchMenu(selected);
             if (selectedMenu != null) buttons.add(1, ActionRow.of(selectedMenu));
         } else {
             buttons.add(order, LeagueMessageUtils.getOpggQueueTypeButtons(queue));
@@ -1160,16 +1137,12 @@ public class LeagueMessage {
         return buttons;
     }
 
-    private static StringSelectMenu getCanonicalSelectedMatchMenu(Match match) {
+    private static StringSelectMenu getSelectedMatchMenu(Match match) {
         ArrayList<SelectOption> options = new ArrayList<>();
-        if (match.participants == null) return null;
-        for (Participant participant : match.participants) {
-            String name = participant.riotId == null || participant.riotId.isBlank()
-                    ? participant.puuid
-                    : participant.riotId + (participant.riotTag == null || participant.riotTag.isBlank() ? "" : "#" + participant.riotTag);
-            if (participant.puuid == null || participant.puuid.isBlank() || match.leagueShard == null) continue;
-            SelectOption option = SelectOption.of(name, participant.puuid + "#" + match.leagueShard.name());
-            Emoji icon = ChampionUtils.getEmojiByChampion(participant.champion);
+        for (Participant participant : getParticipants(match)) {
+            if (participant.getPuuid() == null || participant.getPuuid().isBlank() || match.getRegion() == null) continue;
+            SelectOption option = SelectOption.of(getName(participant), participant.getPuuid() + "#" + match.getRegion().name());
+            Emoji icon = ChampionUtils.getEmojiByChampion(participant.getChampionId());
             options.add(icon == null ? option : option.withEmoji(icon));
         }
         return StringSelectMenu.create(LeagueMessage.BUTTON_ID_PREFIX + "-rankselect")
@@ -1179,10 +1152,10 @@ public class LeagueMessage {
                 .build();
     }
 
-    public static EmbedBuilder getLivegameEmbed(Summoner summoner, LiveGame game, List<LiveGame.Participant> spectators) {
-        String riotId = getStoredRiotId(summoner);
-        String gameName = summoner.name().isBlank() ? riotId : summoner.name();
-        if (game == null || game.notInGame() || spectators == null || spectators.isEmpty()) {
+    public static EmbedBuilder getLivegameEmbed(Summoner summoner, LiveGame game, List<LiveGameParticipant> spectators) {
+        String riotId = getRiotId(summoner);
+        String gameName = getGameName(summoner);
+        if (game == null || Boolean.TRUE.equals(game.getNotInGame()) || spectators == null || spectators.isEmpty()) {
             EmbedBuilder empty = new EmbedBuilder();
             empty.setTitle(gameName + "'s Game");
             empty.setColor(Bot.getColor());
@@ -1193,21 +1166,21 @@ public class LeagueMessage {
         try {
             EmbedBuilder builder = new EmbedBuilder();
             builder.setAuthor(riotId, null, LeagueHandler.getSummonerProfilePic(summoner));
-            builder.setDescription("Currently playing a **" + GameQueueTypeUtils.prettyName(game.queue()) + "** started <t:" + ((game.startedAt() / 1000)) + ":R>");
+            builder.setDescription("Currently playing a **" + GameQueueTypeUtils.prettyName(game.getQueue()) + "** started <t:" + (game.getStartedAt().longValue() / 1000) + ":R>");
             builder.setColor(Bot.getColor());
             builder.setThumbnail(LeagueHandler.getSummonerProfilePic(summoner));
 
-            switch (game.queue()) {
+            switch (game.getQueue()) {
                 case CHERRY:
                     String field1 = "";
                     String field2 = "";
                     int i = 0;
 
-                    for (LiveGame.Participant participant : spectators) {
-                        Summoner s = SummonerService.get(participant.puuid(), summoner.region());
-                        String mastery = LeagueHandler.getMasteryByChamp(s, participant.championId());
-                        String stats = LeagueHandler.getRankIcon(LeagueHandler.getRankEntry(s));
-                        String sum = " **" + participant.riotId() + "**";
+                    for (LiveGameParticipant participant : spectators) {
+                        Summoner s = participant.getSummoner();
+                        String mastery = LeagueHandler.getMasteryByChamp(s, participant.getChampionId());
+                        String stats = LeagueHandler.getRankIcon(LeagueHandler.getRank(s, GameQueueType.RANKED_SOLO_5X5));
+                        String sum = " **" + getName(participant) + "**";
 
                         if (i < 8) field1 += mastery + " " + sum + " " + stats + "\n";
                         else if (i < 16) field2 += mastery + " " + sum + " " + stats + "\n";
@@ -1222,27 +1195,30 @@ public class LeagueMessage {
                     String blueBans = "", redBans = "";
                     String entryName = "";
 
-                    for (int championId : game.bans().getOrDefault(TeamType.BLUE, List.of()))
-                        blueBans += ChampionUtils.getFormattedEmojiByChampion(championId) + " ";
-                    for (int championId : game.bans().getOrDefault(TeamType.RED, List.of()))
-                        redBans += ChampionUtils.getFormattedEmojiByChampion(championId) + " ";
+                    if (game.getBans() != null) for (LiveGameBans bans : game.getBans()) {
+                        String icons = "";
+                        for (int championId : bans.getChampionIds())
+                            icons += ChampionUtils.getFormattedEmojiByChampion(championId) + " ";
+                        if (bans.getTeam() == TeamType.BLUE) blueBans += icons;
+                        else redBans += icons;
+                    }
 
-                    for (LiveGame.Participant participant : spectators) {
-                        String championIcon = ChampionUtils.getFormattedEmojiByChampion(participant.championId());
+                    for (LiveGameParticipant participant : spectators) {
+                        String championIcon = ChampionUtils.getFormattedEmojiByChampion(participant.getChampionId());
 
                         String stats = CustomEmojiHandler.getFormattedEmoji("unranked") + "\n`Unranked`";
-                        LeagueEntry entry = LeagueHandler.getEntry(game.queue(), participant.puuid(), summoner.region());
-                        if (entry != null) {
-                            int wins = entry.getWins();
-                            int losses = entry.getLosses();
-                            double winrate = (Double.valueOf(wins) / Double.valueOf(wins + losses)) * 100;
-                            stats = CustomEmojiHandler.getFormattedEmoji(entry.getTier()) + "\n`" + TierDivisionUtils.getFormattedRank(entry.getTierDivisionType(), false) + " " + String.valueOf(entry.getLeaguePoints()) + "LP \n" + wins + "W/" + losses + "L " + "(" + Math.ceil(winrate) + " WR%)`";
-                            entryName = GameQueueTypeUtils.prettyName(entry.getQueueType());
+                        Competitive rank = LeagueHandler.getGameRank(participant.getSummoner(), game.getQueue());
+                        if (rank != null) {
+                            int wins = rank.getWins() == null ? 0 : rank.getWins();
+                            int losses = rank.getLosses() == null ? 0 : rank.getLosses();
+                            double winrate = wins + losses == 0 ? 0 : wins * 100.0 / (wins + losses);
+                            stats = CustomEmojiHandler.getFormattedEmoji(rank.getTier().name()) + "\n`" + TierDivisionUtils.getFormattedRank(TierDivisionUtils.getDivision(rank.getTier(), rank.getDivision()), false) + " " + rank.getLeaguePoints() + "LP \n" + wins + "W/" + losses + "L " + "(" + Math.ceil(winrate) + " WR%)`";
+                            entryName = GameQueueTypeUtils.prettyName(rank.getQueue());
                         }
 
-                        String field = championIcon + "**" + participant.riotId() + "**" + stats + "\n";
+                        String field = championIcon + "**" + getName(participant) + "**" + stats + "\n";
 
-                        if (participant.team() == TeamType.BLUE) blueSide += field;
+                        if (participant.getTeam() == TeamType.BLUE) blueSide += field;
                         else redSide += field;
 
                     }
@@ -1267,14 +1243,14 @@ public class LeagueMessage {
         }
     }
 
-    public static StringSelectMenu getLivegameMenu(Summoner summoner, List<LiveGame.Participant> spectators) {
+    public static StringSelectMenu getLivegameMenu(Summoner summoner, List<LiveGameParticipant> spectators) {
         if (spectators == null || spectators.size() == 0) return null;
 
         ArrayList<SelectOption> options = new ArrayList<>();
-        for (LiveGame.Participant participant : spectators) {
-            if (participant.puuid() == null) continue;
-            Emoji icon = ChampionUtils.getEmojiByChampion(participant.championId());
-            options.add(SelectOption.of(participant.riotId(), participant.puuid() + "#" + summoner.region().name()).withEmoji(icon));
+        for (LiveGameParticipant participant : spectators) {
+            if (participant.getPuuid() == null) continue;
+            Emoji icon = ChampionUtils.getEmojiByChampion(participant.getChampionId());
+            options.add(SelectOption.of(getName(participant), participant.getPuuid() + "#" + summoner.getRegion().name()).withEmoji(icon));
         }
 
         return StringSelectMenu.create("rank-select")
@@ -1284,9 +1260,14 @@ public class LeagueMessage {
                 .build();
     }
 
+    private static String getName(LiveGameParticipant participant) {
+        String riotId = getRiotId(participant.getRiotId());
+        if (riotId != null) return riotId;
+        return participant.getDisplayName() == null ? "Unknown" : participant.getDisplayName();
+    }
+
     private static MessageEmbed buildEmbedChampion(String userId, Summoner summoner, String puuid, LeagueMessageParameter parameter) {
-        String riotId = getStoredRiotId(summoner);
-        List<Match> matches = null;
+        String riotId = getRiotId(summoner);
         EmbedBuilder eb = new EmbedBuilder();
         if (parameter.isShowChampion()) eb.setThumbnail(ChampionUtils.getChampionProfilePic(parameter.getChampion().getId()));
         else eb.setThumbnail(LeagueHandler.getSummonerProfilePic(summoner));
@@ -1295,27 +1276,21 @@ public class LeagueMessage {
         eb.setColor(Bot.getColor());
         switch (parameter.getMessageType()) {
             case OVERVIEW, MATCHUP, OVERVIEW_CHAMPIONS -> {
-                ProfileStatistics statistics = profileStatistics(summoner, parameter);
+                Summoner profile = getProfile(summoner, parameter);
+                Statistics statistics = getStatistics(profile);
                 if (statistics == null) {
-                    eb.setDescription("Statistics are being prepared for this filter.");
+                    eb.setDescription(PREPARING);
                 } else {
                     switch (parameter.getMessageType()) {
-                        case OVERVIEW -> eb = getGenericStats(eb, statistics, summoner, parameter);
-                        case MATCHUP -> eb = getLegacyMatchups(eb, statistics, summoner, parameter);
-                        case OVERVIEW_CHAMPIONS -> eb = getLegacyChampions(eb, statistics, summoner, parameter);
+                        case OVERVIEW -> eb = getGenericStats(eb, statistics, profile, parameter);
+                        case MATCHUP -> eb = getLegacyMatchups(eb, statistics, profile, parameter);
+                        case OVERVIEW_CHAMPIONS -> eb = getLegacyChampions(eb, statistics, profile, parameter);
                         default -> { }
                     }
                 }
             }
             case OVERVIEW_OPGG -> {
-                Filter filter = parameter.toFilter().setRegion(summoner.region());
-                matches = MongoDB.getMatches(
-                    puuid,
-                    filter,
-                    parameter.getMessageType().getPageItem(),
-                    parameter.getOffset()
-                );
-                eb = getChampionOPGG(eb, matches, summoner, puuid, parameter);
+                eb = getChampionOPGG(eb, summoner, puuid, parameter);
             }
             default -> {
             }
@@ -1329,8 +1304,7 @@ public class LeagueMessage {
         Button left = Button.primary("lol-left", " ").withEmoji(CustomEmojiHandler.getRichEmoji("leftarrow"));
         Button right = Button.primary("lol-right", " ").withEmoji(CustomEmojiHandler.getRichEmoji("rightarrow"));
 
-        Button center = Button.primary("lol-center-" + summoner.puuid() + "#" + summoner.region().name(),
-            summoner.name().isBlank() ? getStoredRiotId(summoner) : summoner.name());
+        Button center = Button.primary("lol-center-" + summoner.getPuuid() + "#" + summoner.getRegion().name(), getGameName(summoner));
         center = center.asDisabled();
 
         Button settings = Button.primary("lol-change-" + parameter.getChampionId(), " ").withEmoji(CustomEmojiHandler.getRichEmoji("shuffle"));
@@ -1416,74 +1390,65 @@ public class LeagueMessage {
         return rows;
     }
 
-    private static ProfileStatistics profileStatistics(Summoner summoner, LeagueMessageParameter parameter) {
-        Filter filter = parameter.toFilter();
-        ProfileStatistics statistics = PROFILE_SERVICE.getStatistics(summoner.puuid(), summoner.region(), filter);
-        if (statistics == null) {
-            Summoner saved = SummonerService.find(summoner.puuid(), summoner.region());
-            if (saved != null) ComputeScheduler.startProfileStatistics(saved, filter);
-        }
-        return statistics;
+    private static Statistics getStatistics(Summoner summoner) {
+        Statistics statistics = summoner.getStatistics();
+        return statistics == null || statistics.getStatus() != ResourceStatus.READY ? null : statistics;
     }
 
     private static EmbedBuilder addLegacyProfileStats(
         EmbedBuilder builder,
-        ProfileStatistics statistics,
+        Statistics statistics,
         Summoner summoner,
         LeagueMessageParameter parameter
     ) {
-        if (statistics.total == null || statistics.total.games == 0) return builder;
+        if (isEmpty(statistics)) return builder;
 
-        String laneString = formatLegacyLaneStats(statistics.laneStats);
+        String laneString = formatLegacyLaneStats(statistics.getLanes());
         if (parameter.getQueueType() == null) {
-            builder.addField("Games", formatLegacyQueueStats(statistics.queueStats), true);
+            builder.addField("Games", formatLegacyQueueStats(statistics.getQueues()), true);
             builder.addField("Roles", laneString, true);
         } else {
             builder.addField("Games", laneString, false);
         }
 
-        List<ProfileLeafStats> champions = sortedProfileStats(statistics.championStats);
+        List<StatisticsScope> champions = sortedStatistics(statistics.getChampions());
         Map<Integer, Mastery> masteries = LeagueHandler.getMastery(summoner);
         StringBuilder championString = new StringBuilder();
         for (int index = 0; index < Math.min(6, champions.size()); index++) {
-            championString.append(formatLegacyChampionStat(champions.get(index), masteries.get((Integer)champions.get(index).reference)));
+            championString.append(formatLegacyChampionStat(champions.get(index), masteries.get(champions.get(index).getChampionId())));
         }
         builder.addField("Champions", championString.toString(), false);
         return builder;
     }
 
-    private static String formatLegacyLaneStats(List<ProfileLeafStats> values) {
+    private static String formatLegacyLaneStats(List<StatisticsScope> values) {
         StringBuilder result = new StringBuilder();
-        for (ProfileLeafStats stat : sortedProfileStats(values)) {
-            if (stat.reference == null || stat.reference == LaneType.NONE) continue;
-            LaneType lane = (LaneType) stat.reference;
+        for (StatisticsScope stat : sortedStatistics(values)) {
+            LaneType lane = stat.getLane();
+            if (lane == null || lane == LaneType.NONE) continue;
             result.append(LaneTypeUtils.getLaneTypeEmoji(lane)).append(" ")
                 .append(LaneTypeUtils.getPrettyName(lane)).append(" ")
-                .append(stat.games).append(" games\n`(")
-                .append(stat.wins).append("W/").append(stat.losses()).append("L) - ")
-                .append(String.format("%.2f", stat.winratePercent())).append("% WR`\n");
+                .append(formatGames(stat.getTotal()));
         }
         return result.toString();
     }
 
-    private static String formatLegacyQueueStats(List<ProfileLeafStats> values) {
+    private static String formatLegacyQueueStats(List<StatisticsScope> values) {
         StringBuilder result = new StringBuilder();
-        List<ProfileLeafStats> sorted = sortedProfileStats(values);
+        List<StatisticsScope> sorted = sortedStatistics(values);
         long otherWins = 0;
         long otherLosses = 0;
         for (int index = 0; index < sorted.size(); index++) {
-            ProfileLeafStats stat = sorted.get(index);
+            StatisticsScope stat = sorted.get(index);
             if (index >= 4) {
-                otherWins += stat.wins;
-                otherLosses += stat.losses();
+                otherWins += stat.getTotal().getWins();
+                otherLosses += stat.getTotal().getLosses();
                 continue;
             }
-            GameQueueType q = displayQueue((CanonicalQueue) stat.reference);
+            GameQueueType q = displayQueue(stat.getQueue());
             result.append(GameQueueTypeUtils.getMapEmoji(q)).append(" ")
                 .append(GameQueueTypeUtils.prettyName(q)).append(" ")
-                .append(stat.games).append(" games\n`(")
-                .append(stat.wins).append("W/").append(stat.losses()).append("L) - ")
-                .append(String.format("%.2f", stat.winratePercent())).append("% WR`\n");
+                .append(formatGames(stat.getTotal()));
         }
         if (otherWins > 0 || otherLosses > 0) {
             long otherGames = otherWins + otherLosses;
@@ -1495,169 +1460,187 @@ public class LeagueMessage {
         return result.toString();
     }
 
-    private static GameQueueType displayQueue(CanonicalQueue queue) {
+    private static GameQueueType displayQueue(ProfileQueue queue) {
         return switch (queue) {
-            case RANKED_SOLO -> GameQueueType.TEAM_BUILDER_RANKED_SOLO;
-            case RANKED_FLEX -> GameQueueType.RANKED_FLEX_SR;
+            case RANKED_SOLO_5X5 -> GameQueueType.TEAM_BUILDER_RANKED_SOLO;
+            case RANKED_FLEX_SR -> GameQueueType.RANKED_FLEX_SR;
             case NORMAL_DRAFT -> GameQueueType.TEAM_BUILDER_DRAFT_UNRANKED_5X5;
             case NORMAL_BLIND -> GameQueueType.NORMAL_5V5_BLIND_PICK;
             case ARAM -> GameQueueType.ARAM;
-            case ARENA -> GameQueueType.CHERRY;
+            case CHERRY -> GameQueueType.CHERRY;
             case SWIFTPLAY -> GameQueueType.SWIFTPLAY;
             case URF -> GameQueueType.URF;
             case ULTBOOK -> GameQueueType.ULTBOOK;
             case NEXUS_BLITZ -> GameQueueType.NEXUS_BLITZ;
-            case SWARM -> GameQueueType.STRAWBERRY;
+            case STRAWBERRY -> GameQueueType.STRAWBERRY;
             case SPECIAL -> GameQueueType.ONEFORALL_5X5;
             case OTHER -> GameQueueType.CUSTOM;
         };
     }
 
-    private static List<ProfileLeafStats> sortedProfileStats(List<ProfileLeafStats> values) {
-        List<ProfileLeafStats> sorted = values == null ? new ArrayList<>() : new ArrayList<>(values);
+    private static List<StatisticsScope> sortedStatistics(List<StatisticsScope> values) {
+        List<StatisticsScope> sorted = new ArrayList<>();
+        if (values != null) for (StatisticsScope value : values) {
+            if (value.getTotal() != null && value.getTotal().getGames() != null && value.getTotal().getGames() > 0) sorted.add(value);
+        }
         sorted.sort((left, right) -> {
-            int games = Long.compare(right.games, left.games);
-            return games != 0 ? games : Double.compare(right.winrate(), left.winrate());
+            int games = Long.compare(right.getTotal().getGames(), left.getTotal().getGames());
+            return games != 0 ? games : Double.compare(number(right.getTotal().getWinrate()), number(left.getTotal().getWinrate()));
         });
         return sorted;
     }
 
-    private static String formatLegacyChampionStat(ProfileLeafStats stat, Mastery mastery) {
-        StaticChampion champion = ChampionUtils.getChampion((Integer) stat.reference);
-        if (champion == null) return stat.reference + "\n";
-        int level = mastery == null ? 0 : Math.min(10, mastery.level());
-        return CustomEmojiHandler.getFormattedEmoji("mastery" + level) + " "
+    private static boolean isEmpty(Statistics statistics) {
+        StatisticsMetrics total = statistics.getTotal();
+        return total == null || total.getGames() == null || total.getGames() == 0;
+    }
+
+    private static String formatGames(StatisticsMetrics stats) {
+        return stats.getGames() + " games\n`(" + stats.getWins() + "W/" + stats.getLosses() + "L) - "
+            + format(stats.getWinrate()) + "% WR`\n";
+    }
+
+    private static String format(Double value) {
+        return String.format("%.2f", number(value));
+    }
+
+    private static double number(Double value) {
+        return value == null ? 0 : value;
+    }
+
+    private static String formatLegacyChampionStat(StatisticsScope stat, Mastery mastery) {
+        StaticChampion champion = ChampionUtils.getChampion(stat.getChampionId());
+        if (champion == null) return stat.getChampionId() + "\n";
+        StatisticsMetrics total = stat.getTotal();
+        int level = mastery == null ? 0 : mastery.getLevel();
+        return CustomEmojiHandler.getFormattedEmoji("mastery" + Math.min(10, level)) + " "
             + CustomEmojiHandler.getFormattedEmoji(champion.getName()) + " **["
-            + (mastery == null ? 0 : mastery.level()) + "]** " + champion.getName() + ": "
-            + stat.games + " games (" + stat.wins + "W/" + stat.losses() + "L) | " + stat.lpGain + "LP\n"
-            + "`Avg. KDA " + String.format("%.2f", stat.avgKills()) + "/"
-            + String.format("%.2f", stat.avgDeaths()) + "/" + String.format("%.2f", stat.avgAssists()) + "`\n";
+            + level + "]** " + champion.getName() + ": "
+            + total.getGames() + " games (" + total.getWins() + "W/" + total.getLosses() + "L) | " + total.getLpGain() + "LP\n"
+            + "`Avg. KDA " + format(total.getAverageKills()) + "/"
+            + format(total.getAverageDeaths()) + "/" + format(total.getAverageAssists()) + "`\n";
     }
 
     private static EmbedBuilder getGenericStats(
         EmbedBuilder eb,
-        ProfileStatistics statistics,
+        Statistics statistics,
         Summoner summoner,
         LeagueMessageParameter parameter
     ) {
-        ProfileLeafStats total = statistics.total;
-        if (total == null || total.games == 0) {
+        StatisticsMetrics total = statistics.getTotal();
+        if (isEmpty(statistics)) {
             eb.setDescription("Not enough games");
-            eb.addField("Last update", formatLastUpdate(statistics.lastUpdate), false);
+            eb.addField("Last update", formatLastUpdate(statistics.getLastUpdate()), false);
             return eb;
         }
 
         boolean arena = GameQueueTypeUtils.isCherry(parameter.getQueueType());
-        String championString = " with " + statistics.championStats.size() + " different champions";
+        String championString = " with " + sortedStatistics(statistics.getChampions()).size() + " different champions";
         if (parameter.isShowChampion()) {
             StaticChampion champion = ChampionUtils.getChampion(parameter.getChampionId());
             championString = champion == null ? " with " + parameter.getChampionId()
                 : " with " + CustomEmojiHandler.getFormattedEmoji(champion.getName()) + " " + champion.getName();
         }
         eb.setDescription(
-            "Summoner has played **" + total.games + "** games" + championString
-            + "\nA total of **" + SafJNest.getFormattedDurationWithUnits(total.playtime) + "**\n"
-            + "Oldest game: <t:" + totalOldest(statistics) / 1000 + ":R>\n"
-            + "Newest game: <t:" + totalNewest(statistics) / 1000 + ":R>"
+            "Summoner has played **" + total.getGames() + "** games" + championString
+            + "\nA total of **" + SafJNest.getFormattedDurationWithUnits(total.getPlaytime()) + "**\n"
+            + formatDate("Oldest game", statistics.getOldestMatchAt())
+            + formatDate("Newest game", statistics.getNewestMatchAt() == null ? total.getLastPlayedAt() : statistics.getNewestMatchAt())
         );
 
         if (!arena) {
-            eb.addField("Games", formatLegacyQueueStats(statistics.queueStats), true);
-            eb.addField("Roles", formatLegacyLaneStats(statistics.laneStats), true);
+            eb.addField("Games", formatLegacyQueueStats(statistics.getQueues()), true);
+            eb.addField("Roles", formatLegacyLaneStats(statistics.getLanes()), true);
         }
 
         if (!parameter.isShowChampion()) {
-        List<ProfileLeafStats> champions = sortedProfileStats(statistics.championStats);
+        List<StatisticsScope> champions = sortedStatistics(statistics.getChampions());
             Map<Integer, Mastery> masteries = LeagueHandler.getMastery(summoner);
             String championStats = champions.stream()
                 .limit(6)
-                .map(stat -> formatLegacyChampionStat(stat, masteries.get(stat.reference)))
+                .map(stat -> formatLegacyChampionStat(stat, masteries.get(stat.getChampionId())))
                 .collect(Collectors.joining(""));
             eb.addField("Champions", championStats, false);
         }
 
-        String kda = String.format("%.2f", total.avgKills()) + "/" + String.format("%.2f", total.avgDeaths())
-            + "/" + String.format("%.2f", total.avgAssists());
-        String visionScore = String.format("%.2f", total.avgVision()) + " VS ("
-            + String.format("%.2f", total.avgWard()) + " placed / " + String.format("%.2f", total.avgWardKilled()) + " destroyed)";
-        double csPerMinute = total.playtime == 0 ? 0 : total.cs * 60000.0 / total.playtime;
-        String cs = String.format("%.2f", total.avgCs()) + " (" + String.format("%.2f", csPerMinute) + " / min)";
-        String damage = String.format("%.2f", total.avgDamage()) + " to champ / "
-            + String.format("%.2f", total.avgDamageBuilding()) + " to buildings";
+        String kda = format(total.getAverageKills()) + "/" + format(total.getAverageDeaths())
+            + "/" + format(total.getAverageAssists());
+        String visionScore = format(total.getAverageVision()) + " VS ("
+            + format(total.getAverageWard()) + " placed / " + format(total.getAverageWardKilled()) + " destroyed)";
+        String cs = format(total.getAverageCs()) + " (" + format(total.getCsPerMinute()) + " / min)";
+        String damage = format(total.getAverageDamage()) + " to champ / "
+            + format(total.getAverageDamageBuilding()) + " to buildings";
         String arenaPlacement = "";
         if (arena) {
-            arenaPlacement = "1. " + total.arenaFirst + " times\n"
-                + "2. " + total.arenaSecond + " times\n"
-                + "3. " + total.arenaThird + " times\n"
-                + "avg. " + String.format("%.2f", total.avgArenaPlacement()) + " placement";
+            arenaPlacement = "1. " + total.getArenaFirst() + " times\n"
+                + "2. " + total.getArenaSecond() + " times\n"
+                + "3. " + total.getArenaThird() + " times\n"
+                + "avg. " + format(total.getAverageArenaPlacement()) + " placement";
         }
 
         StringBuilder streak = new StringBuilder();
-        if (total.pentas > 0) streak.append("Pentakills: ").append(total.pentas).append("\n");
-        if (total.quadruples > 0) streak.append("Quadrakills: ").append(total.quadruples).append("\n");
-        if (total.triples > 0) streak.append("Triplakills: ").append(total.triples).append("\n");
-        if (total.doubles > 0) streak.append("Doublekills: ").append(total.doubles).append("\n");
+        if (total.getPentas() > 0) streak.append("Pentakills: ").append(total.getPentas()).append("\n");
+        if (total.getQuadruples() > 0) streak.append("Quadrakills: ").append(total.getQuadruples()).append("\n");
+        if (total.getTriples() > 0) streak.append("Triplakills: ").append(total.getTriples()).append("\n");
+        if (total.getDoubles() > 0) streak.append("Doublekills: ").append(total.getDoubles()).append("\n");
         String streakString = streak.toString().trim();
         String performance = (arena ? "**Placement**\n`" + arenaPlacement + "`\n" : "")
-            + "**KDA**\n`" + kda + " (" + String.format("%.2f", value(total.avgKillParticipation())) + "% kp & "
-            + String.format("%.2f", value(total.avgDeathShare())) + "% dp)\n"
+            + "**KDA**\n`" + kda + " (" + format(total.getKillParticipation()) + "% kp & "
+            + format(total.getDeathShare()) + "% dp)\n"
             + (!streakString.isEmpty() ? streakString + "`\n" : "`")
             + (!arena ? "**Vision Score**\n`" + visionScore + "`\n**CS**\n`" + cs + "`\n" : "")
             + "**Damage**\n`" + damage + "`\n"
-            + (!arena ? "**Gold Earned**\n`" + String.format("%.2f", total.avgGold()) + "`\n" : "");
+            + (!arena ? "**Gold Earned**\n`" + format(total.getAverageGold()) + "`\n" : "");
         eb.addField("Average Performance", performance, false);
         eb.addField("Spell Performance", legacyAbilityStats(total), true);
-        eb.addField(" ", legacySpellStats(statistics.spellOne, "d_", "Spell 1"), true);
-        eb.addField(" ", legacySpellStats(statistics.spellTwo, "f_", "Spell 2"), true);
-        addLegacyPingFields(eb, statistics.pings);
-        eb.addField("Last update", formatLastUpdate(statistics.lastUpdate), false);
+        eb.addField(" ", legacySpellStats(statistics.getSpellOne() == null ? total.getSpellDCasts() : statistics.getSpellOne(), "d_", "Spell 1"), true);
+        eb.addField(" ", legacySpellStats(statistics.getSpellTwo() == null ? total.getSpellFCasts() : statistics.getSpellTwo(), "f_", "Spell 2"), true);
+        if (statistics.getPings() != null) addLegacyPingFields(eb, statistics.getPings());
+        eb.addField("Last update", formatLastUpdate(statistics.getLastUpdate()), false);
         return eb;
     }
 
-    private static long totalOldest(ProfileStatistics statistics) {
-        return statistics.oldestMatchAt == 0 ? System.currentTimeMillis() : statistics.oldestMatchAt;
+    private static String formatDate(String name, Double time) {
+        return time == null ? "" : name + ": <t:" + time.longValue() / 1000 + ":R>\n";
     }
 
-    private static long totalNewest(ProfileStatistics statistics) {
-        return statistics.newestMatchAt == 0 ? System.currentTimeMillis() : statistics.newestMatchAt;
+    private static String legacyAbilityStats(StatisticsMetrics total) {
+        return CustomEmojiHandler.getFormattedEmoji("q_") + " Ability 1\n`" + total.getQ() + " times`\n"
+            + CustomEmojiHandler.getFormattedEmoji("w_") + " Ability 2\n`" + total.getW() + " times`\n"
+            + CustomEmojiHandler.getFormattedEmoji("e_") + " Ability 3\n`" + total.getE() + " times`\n"
+            + CustomEmojiHandler.getFormattedEmoji("r_") + " Ultimate\n`" + total.getR() + " times`\n";
     }
 
-    private static String legacyAbilityStats(ProfileLeafStats total) {
-        return CustomEmojiHandler.getFormattedEmoji("q_") + " Ability 1\n`" + total.q + " times`\n"
-            + CustomEmojiHandler.getFormattedEmoji("w_") + " Ability 2\n`" + total.w + " times`\n"
-            + CustomEmojiHandler.getFormattedEmoji("e_") + " Ability 3\n`" + total.e + " times`\n"
-            + CustomEmojiHandler.getFormattedEmoji("r_") + " Ultimate\n`" + total.r + " times`\n";
-    }
-
-    private static String legacySpellStats(Map<Integer, Long> values, String emoji, String name) {
-        List<Integer> top = values == null ? new ArrayList<>() : values.entrySet().stream()
-            .filter(entry -> entry.getKey() != 0)
-            .sorted(Map.Entry.<Integer, Long>comparingByValue().reversed())
+    private static String legacySpellStats(List<SpellCount> values, String emoji, String name) {
+        List<SpellCount> spells = values == null ? List.of() : values;
+        long total = spells.stream().mapToLong(SpellCount::getCount).sum();
+        List<SpellCount> top = spells.stream()
+            .filter(spell -> spell.getSpellId() != 0)
+            .sorted(Comparator.comparingLong(SpellCount::getCount).reversed())
             .limit(3)
-            .map(Map.Entry::getKey)
             .toList();
+
         StringBuilder result = new StringBuilder(CustomEmojiHandler.getFormattedEmoji(emoji) + " " + name + "\n`");
-        long total = values == null ? 0 : values.values().stream().mapToLong(Long::longValue).sum();
         result.append(total).append(" times`\n");
-        for (int id : top) result.append(CustomEmojiHandler.getFormattedEmoji(id + "_")).append(" ")
-            .append(LeagueHandler.getSpellName(id)).append("\n`").append(values.get(id)).append(" times`\n");
+        for (SpellCount spell : top) result.append(CustomEmojiHandler.getFormattedEmoji(spell.getSpellId() + "_")).append(" ")
+            .append(LeagueHandler.getSpellName(spell.getSpellId())).append("\n`").append(spell.getCount()).append(" times`\n");
         return result.toString();
     }
 
-    private static void addLegacyPingFields(EmbedBuilder eb, Map<String, Long> values) {
-        List<Map.Entry<String, Long>> sorted = (values == null ? Map.<String, Long>of() : values).entrySet().stream()
-            .filter(entry -> !entry.getKey().equals("basic"))
-            .sorted((a, b) -> Long.compare(b.getValue(), a.getValue()))
+    private static void addLegacyPingFields(EmbedBuilder eb, List<NamedCount> values) {
+        List<NamedCount> sorted = values.stream()
+            .filter(ping -> !ping.getName().equals("basic"))
+            .sorted(Comparator.comparingLong(NamedCount::getCount).reversed())
             .limit(9)
             .toList();
         StringBuilder[] columns = {new StringBuilder(), new StringBuilder(), new StringBuilder()};
         for (int index = 0; index < sorted.size(); index++) {
-            Map.Entry<String, Long> entry = sorted.get(index);
-            String pingName = "command".equals(entry.getKey()) ? "Generic Ping" : Arrays.stream(entry.getKey().replace("_", " ").split(" "))
+            NamedCount ping = sorted.get(index);
+            String pingName = "command".equals(ping.getName()) ? "Generic Ping" : Arrays.stream(ping.getName().replace("_", " ").split(" "))
                 .map(word -> word.isEmpty() ? "" : Character.toUpperCase(word.charAt(0)) + word.substring(1).toLowerCase())
                 .collect(Collectors.joining(" "));
-            columns[index / 3].append(CustomEmojiHandler.getFormattedEmoji(entry.getKey() + "_ping"))
-                .append(" ").append(pingName).append("\n`").append(entry.getValue()).append(" total`\n");
+            columns[index / 3].append(CustomEmojiHandler.getFormattedEmoji(ping.getName() + "_ping"))
+                .append(" ").append(pingName).append("\n`").append(ping.getCount()).append(" total`\n");
         }
         eb.addField("Pings Usage", columns[0].toString(), true);
         eb.addField(" ", columns[1].toString(), true);
@@ -1666,83 +1649,73 @@ public class LeagueMessage {
 
     private static EmbedBuilder getLegacyMatchups(
         EmbedBuilder eb,
-        ProfileStatistics statistics,
+        Statistics statistics,
         Summoner summoner,
         LeagueMessageParameter parameter
     ) {
-        if (statistics.total == null || statistics.total.games == 0) {
+        if (isEmpty(statistics)) {
             eb.setDescription("Not enough games");
             return eb;
         }
-        eb.setDescription("Summoner has played **" + statistics.total.games + "** games with "
-            + statistics.championStats.size() + " different champions");
-        ProfileMatchups matchups = PROFILE_SERVICE.getMatchups(summoner.region(), summoner.puuid(), parameter.toFilter());
-        if (matchups == null) ComputeScheduler.startProfileMatchups(summoner.puuid(), summoner.region(), parameter.toFilter());
-        else eb = LeagueMessageUtils.buildMatchups("matchups", eb, toLegacyMatchups(matchups.aggregateMatchups()));
+        eb.setDescription("Summoner has played **" + statistics.getTotal().getGames() + "** games with "
+            + sortedStatistics(statistics.getChampions()).size() + " different champions");
+        ProfileMatchups matchups = LeagueGraph.get(SummonerQueries.matchups(summoner.getPuuid(), profileFilter(parameter), 1)).getMatchups();
+        if (matchups != null && matchups.getCombinations() != null)
+            eb = LeagueMessageUtils.buildMatchups("matchups", eb, getMatchupResults(matchups));
         return eb;
     }
 
     private static EmbedBuilder getLegacyChampions(
         EmbedBuilder eb,
-        ProfileStatistics statistics,
+        Statistics statistics,
         Summoner summoner,
         LeagueMessageParameter parameter
     ) {
-        if (statistics.total == null || statistics.total.games == 0) {
+        if (isEmpty(statistics)) {
             eb.setDescription("Not enough games");
             return eb;
         }
-        List<ProfileLeafStats> champions = sortedProfileStats(statistics.championStats);
+        List<StatisticsScope> champions = sortedStatistics(statistics.getChampions());
         int offset = Math.min(Math.max(0, parameter.getOffset()), champions.size());
         Map<Integer, Mastery> masteries = LeagueHandler.getMastery(summoner);
         String championString = champions.stream()
             .skip(offset)
             .limit(10)
-            .map(stat -> formatLegacyChampionStat(stat, masteries.get((Integer) stat.reference)).trim())
+            .map(stat -> formatLegacyChampionStat(stat, masteries.get(stat.getChampionId())).trim())
             .collect(Collectors.joining("\n"));
-        eb.setDescription("Summoner has played **" + statistics.total.games + "** games with "
+        eb.setDescription("Summoner has played **" + statistics.getTotal().getGames() + "** games with "
             + champions.size() + " different champions\n\n" + championString);
         int pages = (int) Math.ceil((double) champions.size() / 10);
         eb.setFooter("Page " + (parameter.getOffset() / 10 + 1) + " / " + pages);
         return eb;
     }
 
-    private static HashMap<Integer, long[]> toLegacyMatchups(Map<Integer, ? extends LeafStats> values) {
+    private static HashMap<Integer, long[]> getMatchupResults(ProfileMatchups matchups) {
         HashMap<Integer, long[]> result = new HashMap<>();
-        if (values == null) return result;
-        for (Map.Entry<Integer, ? extends LeafStats> stat : values.entrySet()) result.put(stat.getKey(), new long[] {stat.getValue().wins, stat.getValue().losses()});
+        for (ProfileMatchupSet combination : matchups.getCombinations()) {
+            for (ProfileMatchup matchup : combination.getMatchups()) {
+                if (matchup.getChampionId() == null || matchup.getOther()) continue;
+                long[] games = result.computeIfAbsent(matchup.getChampionId(), ignored -> new long[2]);
+                games[0] += matchup.getStatistics().getWins();
+                games[1] += matchup.getStatistics().getLosses();
+            }
+        }
         return result;
     }
 
-    private static String formatLastUpdate(long value) {
-        if (value <= 0) return "not available";
-        long timestamp = value / 1000;
+    private static String formatLastUpdate(Double value) {
+        if (value == null || value <= 0) return "not available";
+        long timestamp = value.longValue() / 1000;
         return "<t:" + timestamp + ":F> (<t:" + timestamp + ":R>)";
     }
 
-    private static double value(Double value) {
-        return value == null ? 0 : value;
-    }
+    private static EmbedBuilder getChampionOPGG(EmbedBuilder eb, Summoner summoner, String puuid, LeagueMessageParameter parameter) {
+        MatchPage page = getMatches(puuid, profileFilter(parameter), parameter);
+        if (page != null && page.getItems() != null) for (Match match : page.getItems())
+            eb = getOpggEmbedMatchPreview(eb, match, summoner);
 
-    private static EmbedBuilder getChampionOPGG(EmbedBuilder eb, List<Match> matches, Summoner s, String puuid, LeagueMessageParameter parameter) {
-        List<QueryRecord> queryResult = MatchService.getSummonerData(s.puuid(), s.region());
-        for (Match match : matches) 
-            eb = getOpggEmbedMatchPreview(eb, match, s, queryResult);
-        
-        Filter filter = parameter.toFilter().setRegion(s.region());
-        MatchFacetQuery facetQuery = new MatchFacetQuery(
-            s.region(),
-            filter.queue() == null ? List.of() : List.of(filter.queue()),
-            filter.champion() == 0 ? List.of() : List.of(filter.champion()),
-            filter.lane() == null ? List.of() : List.of(filter.lane()),
-            filter.patch() == null ? List.of() : List.of(PatchUtils.patchMajor(filter.patch())),
-            filter.timeStart(),
-            filter.timeEnd(),
-            null,
-            List.of()
-        );
-        long totalPages = FacetsService.count(puuid, facetQuery);
-        int pages = (int) Math.ceil((double) totalPages / 5);
+        int total = page == null || page.getTotal() == null ? 0 : page.getTotal();
+        int pages = (int) Math.ceil((double) total / 5);
         int currentPage = (parameter.getOffset() / 5) + 1;
         eb.setFooter("Page " + currentPage + " / " + pages);
         eb.setThumbnail(null);

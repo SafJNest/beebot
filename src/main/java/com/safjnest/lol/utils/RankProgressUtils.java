@@ -1,5 +1,6 @@
 package com.safjnest.lol.utils;
 
+import com.safjnest.graphql.generated.types.RankPlacement;
 import com.safjnest.lol.model.match.RankProgress;
 import com.safjnest.lol.model.summoner.Rank;
 
@@ -9,6 +10,13 @@ import no.stelar7.api.r4j.basic.constants.types.lol.TierDivisionType;
 public final class RankProgressUtils {
 
     private RankProgressUtils() {}
+
+    public static RankProgress of(com.safjnest.graphql.generated.types.RankProgress progress) {
+        if (progress == null) return null;
+
+        return new RankProgress(getDivision(progress.getRank()), progress.getLp(), progress.getGain(),
+            getDivision(progress.getPreviousRank()), progress.getPreviousLp());
+    }
 
     public static RankProgress snapshot(Rank rank) {
         return rank == null ? null : snapshot(rank.tier(), rank.lp());
@@ -67,5 +75,11 @@ public final class RankProgressUtils {
 
     public static boolean isDemotion(RankProgress progress) {
         return hasPreviousSnapshot(progress) && !isPlacement(progress) && progress.rank.ordinal() > progress.previousRank.ordinal();
+    }
+
+    // ============================================================================
+
+    private static TierDivisionType getDivision(RankPlacement placement) {
+        return placement == null ? null : TierDivisionUtils.getDivision(placement.getTier(), placement.getDivision());
     }
 }

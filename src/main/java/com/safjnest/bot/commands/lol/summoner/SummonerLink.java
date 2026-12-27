@@ -6,7 +6,7 @@ import com.jagrosh.jdautilities.command.SlashCommand;
 import com.jagrosh.jdautilities.command.SlashCommandEvent;
 import com.safjnest.bot.cache.managers.UserCache;
 import com.safjnest.lol.LeagueHandler;
-import com.safjnest.lol.model.summoner.Summoner;
+import com.safjnest.graphql.generated.types.Summoner;
 import com.safjnest.lol.utils.LeagueShardUtils;
 import com.safjnest.utils.BotCommand;
 import com.safjnest.utils.CommandsLoader;
@@ -57,13 +57,13 @@ public class SummonerLink extends SlashCommand {
         String name = event.getOption("summoner").getAsString();
 
         String userId = event.getUser().getId();
-        Summoner linked = UserCache.withUser(userId, user -> {
-            return user.addRiotAccount(s.puuid(), false);
+        com.safjnest.lol.model.summoner.Summoner linked = UserCache.withUser(userId, user -> {
+            return user.addRiotAccount(s.getPuuid(), false);
         });
 
         if (linked == null) {
             boolean alreadyLinked = UserCache.withUser(userId, user -> {
-                return user.getRiotAccounts().containsKey(s.puuid());
+                return user.getRiotAccounts().containsKey(s.getPuuid());
             });
 
             String response = alreadyLinked

@@ -21,7 +21,7 @@ public final class ApiErrors {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record BeebotError(String code, String message, Double retryAfter) {}
 
-    public record LolApiError(int status, String code, String message, ResponseMetadata metadata) {}
+    public record ApiError(int status, String code, String message, ResponseMetadata metadata) {}
 
     private ApiErrors() {
     }
@@ -89,7 +89,7 @@ public final class ApiErrors {
 
         Object body = isBeebot(request)
             ? new BeebotError(code, description, retryAfter)
-            : new LolApiError(status.value(), code, description, null);
+            : new ApiError(status.value(), code, description, null);
 
         return response.body(body);
     }

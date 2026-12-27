@@ -3,7 +3,8 @@ package com.safjnest.bot.events;
 import net.dv8tion.jda.api.hooks.ListenerAdapter;
 import no.stelar7.api.r4j.basic.constants.api.regions.LeagueShard;
 import no.stelar7.api.r4j.pojo.lol.staticdata.champion.StaticChampion;
-import com.safjnest.lol.model.summoner.Summoner;
+import com.safjnest.graphql.generated.types.Summoner;
+import com.safjnest.lol.LeagueGraph;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -291,9 +292,13 @@ public class EventModalInteractionHandler extends ListenerAdapter {
         event.deferEdit().queue();
         String user_id = SummonerService.getUserId(puuid, LeagueShard.valueOf(region));
         if (EventUtils.getButtonById(event.getMessage().getComponents(), LeagueMessage.BUTTON_ID_PREFIX + "-left") == null) user_id = "";
-        Summoner s = SummonerService.get(puuid, LeagueShard.valueOf(region));
+        Summoner s = LeagueGraph.getSummoner(puuid, null, LeagueShard.valueOf(region));
+        if (s == null) {
+            event.getHook().editOriginal("Couldn't find the specified summoner.").queue();
+            return;
+        }
 
-        LeagueMessage.send(event.getHook(), user_id, s, s.puuid(), parameter);
+        LeagueMessage.send(event.getHook(), user_id, s, s.getPuuid(), parameter);
     }
 
     private void blacklist(ModalInteractionEvent event) {
