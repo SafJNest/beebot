@@ -60,13 +60,13 @@ With the exporter and operator credential enabled, BeeBot retains the most
 recent 128 completed execution details in memory. Restarting changes the
 instance ID and clears the history. Operations use a separate bounded executor
 on the loopback listener. Send requests without a body. The administrative MCP
-transport is deferred. The public Iodid MCP is served on its original transport.
+transport is deferred. The public Iodid MCP is served by BeeGraph.
 
 ### Canary verification on the VPS
 
 Use a planned existing-instance replacement to validate in production. Stop the previous BeeBot instance and confirm its process has exited before starting the candidate with the same service configuration. Confirm there is one scheduler and one production worker set. A parallel process is appropriate only in an isolated environment with scheduler and external production writes disabled and separate data and credentials.
 
-On the VPS verify the single loopback target, close/reopen and port rollback, JVM and MariaDB pool signals, HTTP/MCP samples and cardinality. Compare windows at equivalent request mix, concurrency and offered load with instrumentation enabled and disabled. Measure BeeBot process CPU independently of the load generator, request latency (P50/P95/P99) and completed throughput. Record heap after GC, scrape duration and size, disk and active series. The local HTTP p95 median increased 63.2% (1.406 ms). The production latency budget remains open until the canary. Check origin headers through the configured edge with authorized read-only requests. Use Prometheus `up` for scrape availability and Blackbox probes for HTTP. No BeeBot scrape initiates a database query or a probe.
+On the VPS verify the single loopback target, close/reopen and port rollback, JVM and MariaDB pool signals, HTTP samples and cardinality. Compare windows at equivalent request mix, concurrency and offered load with instrumentation enabled and disabled. Measure BeeBot process CPU independently of the load generator, request latency (P50/P95/P99) and completed throughput. Record heap after GC, scrape duration and size, disk and active series. The local HTTP p95 median increased 63.2% (1.406 ms). The production latency budget remains open until the canary. Check origin headers through the configured edge with authorized read-only requests. Use Prometheus `up` for scrape availability and Blackbox probes for HTTP. No BeeBot scrape initiates a database query or a probe.
 
 The H2 checkout benchmark predates this simplification. Validate native
 Hikari metrics with a real MariaDB pool. MariaDB, MongoDB and Redis server
@@ -180,7 +180,7 @@ job.champion_id, discord.command, discord.kind, discord.outcome, error.type
 
 Keep span kind and parent links for Service Graph processing. Agent
 configuration disables tracing on the JDK loopback management listener,
-including `/metrics` and `/ops`. Tomcat HTTP/MCP and database tracing remain
+including `/metrics` and `/ops`. Tomcat HTTP and database tracing remain
 enabled. If the measured volume still warrants filtering, add only healthy
 protocol housekeeping after checking the exact names observed in Tempo.
 Merge this optional rule into the BeeBot trace filter, after the Service
