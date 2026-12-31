@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
@@ -1322,8 +1323,12 @@ public final class MongoDB {
 
     public static List<QueryRecord> findAccountsByUserId(String userId) {
         traceRead("summoner.findAccountsByUserId", "userId=" + userId);
-        List<QueryRecord> result = new ArrayList<>();
-        for (Document document : summoners().find(Filters.eq("userId", userId))) {
+        List<Document> documents = summoners().find(Filters.eq("userId", userId)).into(new ArrayList<>());
+        documents.sort(Comparator.comparing(document -> document.getInteger("order"),
+            Comparator.nullsLast(Comparator.naturalOrder())));
+
+        List<QueryRecord> result = new ArrayList<>(documents.size());
+        for (Document document : documents) {
             result.add(record(document));
         }
         return result;
@@ -2518,7 +2523,7 @@ public final class MongoDB {
     public static Summoner detachSummonerUser(String puuid, String userId) {
         Document previous = summoners().findOneAndUpdate(
                 Filters.and(Filters.eq("_id", puuid), Filters.eq("userId", userId)),
-                Updates.combine(Updates.unset("userId"), Updates.set("tracking", false)));
+                Updates.combine(Updates.unset("userId"), Updates.unset("order"), Updates.set("tracking", false)));
 
         return previous == null ? null : readSummoner(record(previous));
     }
@@ -2531,6 +2536,14 @@ public final class MongoDB {
                         .returnDocument(com.mongodb.client.model.ReturnDocument.AFTER));
 
         return updated == null ? null : readSummoner(record(updated));
+    }
+
+    public static boolean sortSummonersByUser(String userId, List<String> puuids) {
+        UpdateResult update = summoners().updateMany(
+                Filters.and(Filters.in("_id", puuids), Filters.eq("userId", userId)),
+                List.of(Updates.set("order", new Document("$indexOfArray", List.of(puuids, "$_id")))));
+
+        return update.getMatchedCount() == puuids.size();
     }
 
     public static boolean upsertRanks(String puuid, LeagueShard shard, Map<GameQueueType, Rank> ranks) {

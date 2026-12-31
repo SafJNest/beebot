@@ -11,6 +11,7 @@ import java.util.Set;
 import java.util.concurrent.CompletionException;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.mongodb.MongoException;
 import com.safjnest.bot.cache.managers.SoundCache;
 import com.safjnest.bot.cache.managers.UserCache;
 import com.safjnest.database.sql.QueryRecord;
@@ -58,9 +59,9 @@ public class MeController {
 
     public record Me(AuthUser user, List<Server> servers, Map<String, Sound> greets,
             List<LinkedSummoner> riotAccounts) {}
-    public record GreetSettings(Map<String, GreetResult> greets) {}
-    public record GreetResult(String status, List<GreetError> errors) {}
-    public record GreetError(String field, String code, String message) {}
+    public record Settings(Map<String, SettingResult> greets, SettingResult riotAccounts) {}
+    public record SettingResult(String status, List<SettingError> errors) {}
+    public record SettingError(String field, String code, String message) {}
 
     @Autowired
     public MeController(DiscordAuthService auth) {
@@ -167,14 +168,27 @@ public class MeController {
     }
 
     @PostMapping("/me/settings")
-    public GreetSettings settings(@RequestAttribute(AuthFilter.AUTH_CONTEXT) AuthContext auth,
+    public Settings settings(@RequestAttribute(AuthFilter.AUTH_CONTEXT) AuthContext auth,
             @RequestBody(required = false) JsonNode body) {
         SoundCache.Context context = context(auth);
-        if (body == null || !body.isObject() || body.size() != 1 || !body.path("greets").isObject())
-            throw Exception.invalidRequest("greets object required");
+        if (body == null || !body.isObject() || body.isEmpty())
+            throw Exception.invalidRequest("greets object or riotAccounts array required");
+
+        for (Map.Entry<String, JsonNode> block : body.properties()) {
+            boolean valid = switch (block.getKey()) {
+                case "greets" -> block.getValue().isObject();
+                case "riotAccounts" -> block.getValue().isArray();
+                default -> false;
+            };
+
+            if (!valid)
+                throw Exception.invalidRequest("Only a greets object and a riotAccounts array are accepted");
+        }
+
+        JsonNode greets = body.path("greets");
 
         Set<String> requestedIds = new LinkedHashSet<>();
-        for (JsonNode value : body.get("greets")) {
+        for (JsonNode value : greets) {
             if (value.isTextual() && ValidationUtils.isDecimalId(value.asText()))
                 requestedIds.add(value.asText());
         }
@@ -189,8 +203,8 @@ public class MeController {
             preloadError = exception;
         }
 
-        Map<String, GreetResult> results = new LinkedHashMap<>();
-        for (Map.Entry<String, JsonNode> entry : body.get("greets").properties()) {
+        Map<String, SettingResult> results = new LinkedHashMap<>();
+        for (Map.Entry<String, JsonNode> entry : greets.properties()) {
             String scope = entry.getKey();
 
             try {
@@ -220,23 +234,41 @@ public class MeController {
                     return true;
                 });
 
-                results.put(scope, new GreetResult("ok", List.of()));
+                results.put(scope, new SettingResult("ok", List.of()));
             } catch (Exception exception) {
-                results.put(scope, new GreetResult("error", List.of(
-                    new GreetError("soundId", exception.getCode(), exception.getMessage()))));
+                results.put(scope, new SettingResult("error", List.of(
+                    new SettingError("soundId", exception.getCode(), exception.getMessage()))));
             } catch (IllegalStateException exception) {
-                results.put(scope, new GreetResult("error", List.of(
-                    new GreetError("soundId", "sound_storage_unavailable", "Sound storage is unavailable"))));
+                results.put(scope, new SettingResult("error", List.of(
+                    new SettingError("soundId", "sound_storage_unavailable", "Sound storage is unavailable"))));
             }
         }
 
-        return new GreetSettings(results);
+        return new Settings(results, body.has("riotAccounts") ? sortAccounts(context.userId(), body.get("riotAccounts")) : null);
     }
 
     /* -------------------------------------------------------------------------- */
 
     private SoundCache.Context context(AuthContext auth) {
         return sounds.context(userId(auth));
+    }
+
+    private SettingResult sortAccounts(String userId, JsonNode values) {
+        List<String> puuids = new ArrayList<>();
+        for (JsonNode value : values)
+            puuids.add(value.asText());
+
+        try {
+            boolean sorted = users.with(userId, user -> {
+                return user.sortRiotAccounts(puuids);
+            });
+
+            return sorted ? new SettingResult("ok", List.of()) : new SettingResult("error", List.of(
+                new SettingError("riotAccounts", "accounts_changed", "riotAccounts must list every linked Riot profile once")));
+        } catch (MongoException exception) {
+            return new SettingResult("error", List.of(
+                new SettingError("riotAccounts", "account_storage_unavailable", "Account storage is unavailable")));
+        }
     }
 
     private static String userId(AuthContext auth) {

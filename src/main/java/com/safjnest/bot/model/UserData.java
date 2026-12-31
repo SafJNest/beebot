@@ -2,6 +2,7 @@ package com.safjnest.bot.model;
 
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -294,6 +295,24 @@ public class UserData {
         SummonerService.invalidate(puuid, updated.region());
 
         return updated;
+    }
+
+    public synchronized boolean sortRiotAccounts(List<String> puuids) {
+        Map<String, Summoner> accounts = getRiotAccounts();
+        if (puuids.size() != accounts.size() || !accounts.keySet().equals(new HashSet<>(puuids)))
+            return false;
+
+        riotAccounts = null;
+        if (!MongoDB.sortSummonersByUser(USER_ID, puuids))
+            return false;
+
+        LinkedHashMap<String, Summoner> sorted = new LinkedHashMap<>();
+        for (String puuid : puuids)
+            sorted.put(puuid, accounts.get(puuid));
+
+        riotAccounts = sorted;
+
+        return true;
     }
 
 }
