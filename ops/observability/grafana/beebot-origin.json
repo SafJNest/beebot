@@ -80,88 +80,6 @@
       ]
     },
     {
-      "id": 5,
-      "title": "MCP outcomes per second",
-      "type": "timeseries",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${prometheus}"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 0,
-        "w": 12,
-        "h": 8
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "reqps"
-        },
-        "overrides": []
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "sum by (outcome) (rate(beebot_mcp_requests_total[5m]))",
-          "legendFormat": "{{outcome}}",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${prometheus}"
-          }
-        }
-      ]
-    },
-    {
-      "id": 6,
-      "title": "MCP worker occupancy and deadlines",
-      "type": "timeseries",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${prometheus}"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 8,
-        "w": 12,
-        "h": 8
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "sum(beebot_mcp_workers_active)",
-          "legendFormat": "active",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${prometheus}"
-          }
-        },
-        {
-          "refId": "B",
-          "expr": "sum(beebot_mcp_workers_capacity)",
-          "legendFormat": "capacity",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${prometheus}"
-          }
-        },
-        {
-          "refId": "C",
-          "expr": "sum(increase(beebot_mcp_worker_events_total{event=\"deadline\"}[5m]))",
-          "legendFormat": "deadlines / 5 min",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${prometheus}"
-          }
-        }
-      ]
-    },
-    {
       "id": 7,
       "title": "Cache hit fraction",
       "type": "timeseries",
@@ -171,7 +89,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 8,
+        "y": 0,
         "w": 12,
         "h": 8
       },
@@ -203,7 +121,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 16,
+        "y": 8,
         "w": 12,
         "h": 8
       },
@@ -235,7 +153,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 16,
+        "y": 8,
         "w": 12,
         "h": 8
       },
@@ -267,7 +185,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 24,
+        "y": 16,
         "w": 12,
         "h": 8
       },
@@ -308,7 +226,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 24,
+        "y": 16,
         "w": 12,
         "h": 8
       },
@@ -366,7 +284,7 @@
       ],
       "gridPos": {
         "x": 0,
-        "y": 32,
+        "y": 24,
         "w": 12,
         "h": 8
       }
@@ -398,7 +316,7 @@
       ],
       "gridPos": {
         "x": 12,
-        "y": 32,
+        "y": 24,
         "w": 12,
         "h": 8
       }
@@ -413,7 +331,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 40,
+        "y": 32,
         "w": 24,
         "h": 10
       },

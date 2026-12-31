@@ -68,13 +68,11 @@ public final class HttpObservationFilter implements Filter, ServletRequestListen
     }
 
     private final MeterRegistry registry;
-    private final McpMetrics mcp;
     private final ConcurrentMap<String, Timer> durations = new ConcurrentHashMap<>();
     private final AtomicInteger inFlight = new AtomicInteger();
 
     public HttpObservationFilter(MeterRegistry registry) {
         this.registry = registry;
-        mcp = registry == null ? null : new McpMetrics(registry);
         if (registry != null)
             Gauge.builder("beebot.http.requests.in.flight", inFlight, AtomicInteger::get).register(registry);
     }
@@ -137,8 +135,6 @@ public final class HttpObservationFilter implements Filter, ServletRequestListen
                 "outcome", tag(result.outcome())).increment();
             if (result.termination() != Termination.COMPLETE)
                 registry.counter("beebot.http.terminations", "reason", tag(result.termination())).increment();
-            if (result.mcp() != null)
-                mcp.record(result.mcp());
         } finally {
             inFlight.decrementAndGet();
         }
@@ -156,8 +152,6 @@ public final class HttpObservationFilter implements Filter, ServletRequestListen
             event.addKeyValue("traceId", result.traceId());
         if (result.jobPid() != null)
             event.addKeyValue("firstJobPid", result.jobPid());
-        if (result.mcp() != null && !"none".equals(result.mcp().tool()))
-            event.addKeyValue("tool", result.mcp().tool());
         event.log("request completed");
     }
 
