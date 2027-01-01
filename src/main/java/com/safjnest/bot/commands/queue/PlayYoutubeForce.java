@@ -53,6 +53,6 @@ public class PlayYoutubeForce extends Command {
             return;
         }
         
-        pm.loadItemOrdered(guild, search, new ResultHandler(event, PlayTiming.NOW));
+        pm.loadItemOrdered(guild, search, new ResultHandler(event, false, PlayTiming.NOW));
     }
 }

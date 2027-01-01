@@ -1,13 +1,10 @@
 package com.safjnest.bot.audio;
 
-import java.util.List;
+import java.util.Collections;
 
 import com.jagrosh.jdautilities.command.CommandEvent;
 import com.jagrosh.jdautilities.command.SlashCommandEvent;
-import com.safjnest.bot.audio.types.AudioType;
-import com.safjnest.bot.audio.types.EmbedType;
-import com.safjnest.bot.audio.types.PlayTiming;
-import com.safjnest.bot.audio.types.ReplyType;
+import com.safjnest.bot.audio.types.*;
 import com.safjnest.utils.SafJNest;
 import com.sedmelluq.discord.lavaplayer.player.AudioLoadResultHandler;
 import com.sedmelluq.discord.lavaplayer.tools.FriendlyException;
@@ -17,10 +14,10 @@ import com.sedmelluq.discord.lavaplayer.track.AudioTrack;
 import net.dv8tion.jda.api.entities.Guild;
 import net.dv8tion.jda.api.entities.Member;
 import net.dv8tion.jda.api.entities.MessageEmbed;
-import net.dv8tion.jda.api.entities.channel.middleman.AudioChannel;
 
 public class ResultHandler implements AudioLoadResultHandler {
     private final TrackScheduler ts;
+    private final PlayerManager pm;
 
     private final CommandEvent commandEvent;
     private final SlashCommandEvent slashCommandEvent;
@@ -28,125 +25,226 @@ public class ResultHandler implements AudioLoadResultHandler {
     private final Guild guild;
     private final Member author;
     private final String args;
+    private final boolean isSearch;
 
+    private final ReplyType replyType;
     private final PlayTiming playbackTiming;
-    private final int loadSession;
+    
 
-    public ResultHandler(CommandEvent commandEvent, PlayTiming playbackTiming) {
+    public ResultHandler(CommandEvent commandEvent, boolean isSearch, PlayTiming playbackTiming) {
         this.commandEvent = commandEvent;
         this.slashCommandEvent = null;
         this.guild = commandEvent.getGuild();
         this.author = commandEvent.getMember();
         this.args = commandEvent.getArgs();
-        this.ts = PlayerManager.get().getGuildMusicManager(guild).getTrackScheduler();
+        this.isSearch = isSearch;
+        this.pm = PlayerManager.get();
+        this.ts = pm.getGuildMusicManager(guild).getTrackScheduler();
         this.playbackTiming = playbackTiming;
-        this.loadSession = ts.getLoadSession();
+        this.replyType = ReplyType.SEPARATED;
     }
 
-    public ResultHandler(SlashCommandEvent slashCommandEvent, String args, PlayTiming playbackTiming) {
+    public ResultHandler(SlashCommandEvent slashCommandEvent, boolean isSearch, String args, PlayTiming playbackTiming, ReplyType replyType) {
         this.commandEvent = null;
         this.slashCommandEvent = slashCommandEvent;
         this.guild = slashCommandEvent.getGuild();
         this.author = slashCommandEvent.getMember();
         this.playbackTiming = playbackTiming;
         this.args = args;
-        this.ts = PlayerManager.get().getGuildMusicManager(guild).getTrackScheduler();
-        this.loadSession = ts.getLoadSession();
+        this.isSearch = isSearch;
+        this.pm = PlayerManager.get();
+        this.ts = pm.getGuildMusicManager(guild).getTrackScheduler();
+        this.replyType = replyType;
     }
 
 
     private void sendEmbed() {
-        if (commandEvent != null)
-            QueueHandler.sendEmbed(commandEvent, EmbedType.PLAYER);
-        else
-            QueueHandler.sendEmbed(slashCommandEvent, EmbedType.PLAYER, ReplyType.SEPARATED);
+        if(commandEvent != null) QueueHandler.sendEmbed(commandEvent, EmbedType.PLAYER);
+        else if(slashCommandEvent != null) QueueHandler.sendEmbed(slashCommandEvent, EmbedType.PLAYER, ReplyType.SEPARATED);
+    }
+
+    private void replySlash(String message) {
+        switch (replyType) {
+            case REPLY:
+                slashCommandEvent.reply(message).queue();
+                break;
+            case MODIFY:
+                slashCommandEvent.getHook().editOriginal(message).queue();
+                break;
+            case SEPARATED:
+                slashCommandEvent.getHook().sendMessage(message).queue();
+                break;
+            default:
+                break;
+        }
+    }
+
+    private void replyEmbedsSlash(MessageEmbed messageEmbed) {
+        switch (replyType) {
+            case REPLY:
+                slashCommandEvent.replyEmbeds(messageEmbed).queue();
+                break;
+            case MODIFY:
+                slashCommandEvent.getHook().editOriginalEmbeds(messageEmbed).queue();
+                break;
+            case SEPARATED:
+                slashCommandEvent.getHook().sendMessageEmbeds(messageEmbed).queue();
+                break;
+            default:
+                break;
+        }
     }
 
     private void reply(String message) {
-        if (commandEvent != null)
-            commandEvent.reply(message);
-        else
-            slashCommandEvent.getHook().editOriginal(message).queue();
+        if(commandEvent != null) commandEvent.reply(message);
+        else if(slashCommandEvent != null) replySlash(message);
     }
 
-    private void reply(MessageEmbed embed) {
-        if (commandEvent != null)
-            commandEvent.reply(embed);
-        else
-            slashCommandEvent.getHook().editOriginalEmbeds(embed).queue();
+    private void reply(MessageEmbed messageEmbed) {
+        if(commandEvent != null) commandEvent.reply(messageEmbed);
+        else if(slashCommandEvent != null) replyEmbedsSlash(messageEmbed);
     }
 
-    private void start(List<AudioTrack> tracks, MessageEmbed embed) {
-        AudioChannel channel = author.getVoiceState().getChannel();
-        if (channel == null) {
-            reply("You need to be in a voice channel to use this command.");
+    private void search() {
+        if(commandEvent != null) 
+            pm.loadItemOrdered(guild, "ytsearch:" + args, new ResultHandler(commandEvent, true, playbackTiming));
+        else if(slashCommandEvent != null) 
+            pm.loadItemOrdered(guild, "ytsearch:" + args, new ResultHandler(slashCommandEvent, true, args, playbackTiming, replyType));
+    }
+
+
+    private void queue(AudioTrack track, PlayTiming playbackTiming, int seconds) {
+        if(seconds != -1)
+            track.setPosition(seconds * 1000);
+
+        switch (playbackTiming) {
+        case NOW:
+            ts.addTrackToFront(track);
+
+            ts.moveCursor(1);
+            ts.play(track, true);
+        break;
+        case NEXT:
+            ts.addTrackToFront(track);
+
+            if (ts.canPlay()) {
+                ts.play();
+            }
+        break;
+        case LAST:
+            ts.queue(track);
+            
+            if (ts.canPlay()) {
+                ts.moveCursor(ts.getQueue().size(), true);
+                ts.play();
+            }
+        break;
+        default:
+            ts.queue(track);
+                
+            if (ts.canPlay()) {
+                ts.moveCursor(ts.getQueue().size(), true);
+                ts.play();
+            }
+        break;
+        }
+    }
+
+    private void queue(AudioTrack track, PlayTiming playbackTiming) {
+        queue(track, playbackTiming, -1);
+    }
+
+    private void queue(AudioPlaylist playlist, PlayTiming playbackTiming) {
+
+        if(playlist.getTracks().size() == 0) { 
+            reply("Playlist is empty");
             return;
         }
 
-        synchronized (ts) {
-            if (loadSession != ts.getLoadSession()) {
-                reply("Loading cancelled.");
-                return;
-            }
-
-            queue(tracks);
+        switch (playbackTiming) {
+            case NOW:
+                Collections.reverse(playlist.getTracks());
+                for(AudioTrack track : playlist.getTracks()) {
+                    track.setUserData(new TrackData(AudioType.AUDIO));
+                    ts.addTrackToFront(track);
+                }
+                ts.play(ts.moveCursor(1), true);
+                break;
+            case NEXT:
+                Collections.reverse(playlist.getTracks());
+                for(AudioTrack track : playlist.getTracks()) {
+                    track.setUserData(new TrackData(AudioType.AUDIO));
+                    ts.addTrackToFront(track);
+                }
+                if (ts.canPlay()) {
+                    ts.play();
+                }
+                break;  
+            case LAST:
+                for(AudioTrack track : playlist.getTracks()) {
+                    track.setUserData(new TrackData(AudioType.AUDIO));
+                    ts.queue(track);
+                }
+                if (ts.canPlay()) {
+                    int index = ts.getQueue().size() - playlist.getTracks().size();
+                    if (index > 0) index++;
+                    ts.moveCursor(index, true);
+                    ts.play();
+                }
+                break;
+        
+            default:
+                break;
         }
 
-        reply(embed);
-        guild.getAudioManager().openAudioConnection(channel);
-        sendEmbed();
+
     }
 
-    private void queue(List<AudioTrack> tracks) {
-        boolean append = playbackTiming == PlayTiming.LAST;
-        int first = ts.getQueue().size();
-        for (AudioTrack track : append ? tracks : tracks.reversed()) {
-            if (append)
-                ts.queue(track);
-            else
-                ts.addTrackToFront(track);
-        }
-
-        if (playbackTiming == PlayTiming.NOW)
-            ts.play(ts.moveCursor(1), true);
-        else if (ts.getIndex() == -1 && ts.canPlay())
-            ts.play(ts.moveCursor(append ? first + 1 : 1));
-    }
-
+    
     @Override
     public void trackLoaded(AudioTrack track) {
-        int seconds = SafJNest.extractSeconds(args);
-        if (seconds > 0)
-            track.setPosition(seconds * 1000L);
-
         track.setUserData(new TrackData(AudioType.AUDIO));
-        start(List.of(track), QueueHandler.getTrackEmbed(author, track));
+
+        int seconds = SafJNest.extractSeconds(args);
+        queue(track, playbackTiming, seconds);
+
+        reply(QueueHandler.getTrackEmbed(author, track));
+
+        guild.getAudioManager().openAudioConnection(author.getVoiceState().getChannel());
+
+        sendEmbed();
     }
 
     @Override
     public void playlistLoaded(AudioPlaylist playlist) {
-        if (playlist.getTracks().isEmpty()) {
-            reply(playlist.isSearchResult() ? "No matches" : "Playlist is empty");
-            return;
-        }
-        if (playlist.isSearchResult()) {
-            trackLoaded(playlist.getTracks().getFirst());
-            return;
-        }
-
-        for (AudioTrack track : playlist.getTracks())
+        if(isSearch) {
+            AudioTrack track = playlist.getTracks().get(0);
             track.setUserData(new TrackData(AudioType.AUDIO));
 
-        start(playlist.getTracks(), QueueHandler.getPlaylistEmbed(author, playlist, args));
+            queue(track, playbackTiming);
+
+            reply(QueueHandler.getTrackEmbed(author, track));
+        }
+        else {
+            queue(playlist, playbackTiming);
+
+            reply(QueueHandler.getPlaylistEmbed(author, playlist, args));
+        }
+        guild.getAudioManager().openAudioConnection(author.getVoiceState().getChannel());
+
+        sendEmbed();
     }
 
     @Override
     public void noMatches() {
-        reply("No matches");
+        if(!isSearch)
+            search();
+        else
+            reply("No matches");
     }
 
     @Override
-    public void loadFailed(FriendlyException failure) {
-        reply(failure.getMessage());
+    public void loadFailed(FriendlyException throwable) {
+        reply(throwable.getMessage());
     }
 }

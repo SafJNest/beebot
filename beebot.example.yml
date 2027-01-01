@@ -99,13 +99,6 @@ services:
   lavalink:
     potokenEnabled: false
     rotorEnabled: false
-    # NATIVE or YTDLP. Enable yt-dlp before selecting it as a provider.
-    youtubeProvider: NATIVE
-    youtubeFallbackEnabled: true
-    ytdlpEnabled: false
-    ytdlpPath: "yt-dlp"
-    ytdlpNodePath: "" # Empty uses yt-dlp's default runtime (Deno on PATH).
-    ytdlpProxyPort: 0
 
   r2:
     # Add cdnUrl for reads and R2 credentials for uploads when enabling storage.

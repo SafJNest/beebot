@@ -6,6 +6,7 @@ import java.util.concurrent.Future;
 import java.util.List;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -48,10 +49,10 @@ import com.sedmelluq.discord.lavaplayer.track.AudioTrack;
 import com.sedmelluq.discord.lavaplayer.track.AudioTrackInfo;
 import com.sedmelluq.lava.extensions.youtuberotator.YoutubeIpRotatorSetup;
 import com.sedmelluq.lava.extensions.youtuberotator.planner.RotatingNanoIpRoutePlanner;
+import com.sedmelluq.lava.extensions.youtuberotator.tools.ip.IpBlock;
 import com.sedmelluq.lava.extensions.youtuberotator.tools.ip.Ipv6Block;
 
 import dev.lavalink.youtube.clients.Web;
-import dev.lavalink.youtube.clients.WebEmbedded;
 import net.dv8tion.jda.api.entities.Guild;
 
 /**
@@ -79,8 +80,7 @@ public class PlayerManager {
         registerYoutube();
         registerSpotify();
 
-        AudioSourceManagers.registerRemoteSources(audioPlayerManager,
-            com.sedmelluq.discord.lavaplayer.source.youtube.YoutubeAudioSourceManager.class);
+        AudioSourceManagers.registerRemoteSources(audioPlayerManager);
         AudioSourceManagers.registerLocalSource(audioPlayerManager);
 
         if (Observability.enabled())
@@ -88,34 +88,29 @@ public class PlayerManager {
                 .stream().mapToInt(GuildMusicManager::activePlayerCount).sum()).register(Observability.registry());
     }
 
+    //registers youtube source and starts the rotator
+    @SuppressWarnings("rawtypes")
     private void registerYoutube() {
-        LavalinkSettings settings = Settings.get().services().getLavalink();
-        PoTokenSettings token = settings.tokenFor(Settings.get().runtime().host());
-        YoutubeSource youtube = new YoutubeSource(settings);
+        dev.lavalink.youtube.YoutubeAudioSourceManager youtube = new dev.lavalink.youtube.YoutubeAudioSourceManager();
 
-        if (!App.isTesting() && settings.isRotorEnabled()) {
-            RotatingNanoIpRoutePlanner planner = new RotatingNanoIpRoutePlanner(List.of(ipv6Block(settings.getIpv6block())));
-            new YoutubeIpRotatorSetup(planner).forConfiguration(youtube.getHttpInterfaceManager(), false)
+        LavalinkSettings lavalinkSettings = Settings.get().services().getLavalink();
+
+        if(!App.isTesting() && lavalinkSettings.isRotorEnabled()) {
+            IpBlock ipBlock = new Ipv6Block(lavalinkSettings.getIpv6block());
+            List<IpBlock> ipBlocks = Collections.singletonList(ipBlock);
+            RotatingNanoIpRoutePlanner routePlanner = new RotatingNanoIpRoutePlanner(ipBlocks);
+            YoutubeIpRotatorSetup rotator = new YoutubeIpRotatorSetup(routePlanner);
+            rotator.forConfiguration(youtube.getHttpInterfaceManager(), false)
                 .withMainDelegateFilter(youtube.getContextFilter())
                 .setup();
         }
 
-        if (token != null) {
-            Web.setPoTokenAndVisitorData(token.getPotoken(), token.getVisitordata());
-            WebEmbedded.setPoTokenAndVisitorData(token.getPotoken(), token.getVisitordata());
+        if (lavalinkSettings.isPotokenEnabled()) {
+            PoTokenSettings poTokenSettings = lavalinkSettings.getTokens().get(Settings.get().runtime().host());
+            Web.setPoTokenAndVisitorData(poTokenSettings.getPotoken(), poTokenSettings.getVisitordata());
         }
 
         audioPlayerManager.registerSourceManager(youtube);
-    }
-
-    static Ipv6Block ipv6Block(String cidr) {
-        if (cidr != null && cidr.contains("/") && Ipv6Block.isIpv6CidrBlock(cidr)) {
-            Ipv6Block block = new Ipv6Block(cidr);
-            if (block.getSize().compareTo(Ipv6Block.BLOCK64_IPS) >= 0)
-                return block;
-        }
-
-        throw new IllegalStateException("services.lavalink.ipv6block requires an IPv6 CIDR with prefix length <= 64");
     }
 
     private void registerSpotify() {
@@ -185,7 +180,7 @@ public class PlayerManager {
 
     public Future<Void> loadItemOrdered(Guild guild, String trackURL, AudioLoadResultHandler resultHandler) {
         GuildMusicManager guildMusicManager = getGuildMusicManager(guild);
-        return audioPlayerManager.loadItemOrdered(guildMusicManager, YoutubeSource.playQuery(trackURL), resultHandler);
+        return audioPlayerManager.loadItemOrdered(guildMusicManager, trackURL, resultHandler);
     }
 
     private AudioTrack createTrackFromBytes(byte[] mp3Data, String title) throws IOException {
@@ -251,11 +246,13 @@ public class PlayerManager {
 
                 @Override
                 public void noMatches() {
+                    System.out.println("No matches found for URI: " + uri);
                 }
 
                 @Override
                 public void loadFailed(FriendlyException exception) {
-                    System.err.println("Failed to load audio item.");
+                    System.err.println("Failed to load URI: " + uri);
+                    exception.printStackTrace();
                 }
             }).get();
         } catch (InterruptedException | ExecutionException e) {
@@ -339,12 +336,14 @@ public class PlayerManager {
     
                 @Override
                 public void noMatches() {
+                    System.out.println("No matches found for URI: " + uri);
                     latch.countDown();
                 }
     
                 @Override
                 public void loadFailed(FriendlyException exception) {
-                    System.err.println("Failed to load audio item.");
+                    System.err.println("Failed to load URI: " + uri);
+                    exception.printStackTrace();
                     latch.countDown();
                 }
             });

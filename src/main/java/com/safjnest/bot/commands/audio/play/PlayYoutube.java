@@ -4,7 +4,7 @@ import java.util.Arrays;
 
 import com.safjnest.bot.audio.PlayerManager;
 import com.safjnest.bot.audio.ResultHandler;
-import com.safjnest.bot.audio.types.PlayTiming;
+import com.safjnest.bot.audio.types.*;
 import com.safjnest.utils.BotCommand;
 import com.safjnest.utils.CommandsLoader;
 import com.jagrosh.jdautilities.command.CommandEvent;
@@ -80,7 +80,7 @@ public class PlayYoutube extends SlashCommand {
             return;
         }
         
-        event.deferReply().queue(hook -> pm.loadItemOrdered(guild, search, new ResultHandler(event, search, timing)));
+        pm.loadItemOrdered(guild, search, new ResultHandler(event, false, search, timing, ReplyType.REPLY));
     }
 
     @Override   
@@ -100,6 +100,6 @@ public class PlayYoutube extends SlashCommand {
             return;
         }
 
-        pm.loadItemOrdered(guild, search, new ResultHandler(event, PlayTiming.LAST));
+        pm.loadItemOrdered(guild, search, new ResultHandler(event, false, PlayTiming.LAST));
     }
 }
