@@ -18,6 +18,7 @@
     <spring.version>7.0.8</spring.version>
     <tomcat.version>11.0.10</tomcat.version>
     <jackson.version>2.21.4</jackson.version>
+    <lavasrc.version>4.8.3</lavasrc.version>
   </properties>
 
   <profiles>
@@ -190,12 +191,12 @@
     <dependency>
       <groupId>com.github.topi314.lavasrc</groupId>
       <artifactId>lavasrc</artifactId>
-      <version>4.2.0</version>
+      <version>${lavasrc.version}</version>
     </dependency>
     <dependency>
       <groupId>com.github.topi314.lavasrc</groupId>
       <artifactId>protocol-jvm</artifactId>
-      <version>4.2.0</version>
+      <version>${lavasrc.version}</version>
     </dependency>
     <dependency>
       <groupId>pw.chew</groupId>

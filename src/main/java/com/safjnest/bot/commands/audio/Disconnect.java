@@ -5,6 +5,7 @@ import java.util.Arrays;
 import com.jagrosh.jdautilities.command.CommandEvent;
 import com.jagrosh.jdautilities.command.SlashCommand;
 import com.jagrosh.jdautilities.command.SlashCommandEvent;
+import com.safjnest.bot.audio.PlayerManager;
 import com.safjnest.utils.BotCommand;
 import com.safjnest.utils.CommandsLoader;
 import com.safjnest.utils.PermissionHandler;
@@ -45,6 +46,7 @@ public class Disconnect extends SlashCommand {
 	@Override
 	protected void execute(SlashCommandEvent event) {
         if(event.getOption("member") == null) {
+            PlayerManager.get().getGuildMusicManager(event.getGuild()).getTrackScheduler().cancelLoads();
             event.getGuild().getAudioManager().closeAudioConnection();
             event.deferReply(false).addContent("The bot has been disconnected from the voice channel").queue();
             return;
@@ -62,6 +64,7 @@ public class Disconnect extends SlashCommand {
     @Override
 	protected void execute(CommandEvent event) {
         if(event.getArgs().equals("")) {
+            PlayerManager.get().getGuildMusicManager(event.getGuild()).getTrackScheduler().cancelLoads();
             event.getGuild().getAudioManager().closeAudioConnection();
             return;
         }

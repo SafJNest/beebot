@@ -1,34 +1,23 @@
 package com.safjnest.bot.commands.audio.search;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-
-import org.apache.http.client.methods.CloseableHttpResponse;
-import org.apache.http.client.methods.HttpPost;
-import org.apache.http.entity.StringEntity;
-import org.apache.http.util.EntityUtils;
 
 import com.jagrosh.jdautilities.command.SlashCommand;
 import com.jagrosh.jdautilities.command.SlashCommandEvent;
 import com.safjnest.bot.audio.PlayerManager;
 import com.safjnest.bot.audio.ResultHandler;
 import com.safjnest.bot.audio.types.PlayTiming;
-import com.safjnest.bot.audio.types.ReplyType;
 import com.safjnest.bot.Bot;
 import com.safjnest.utils.BotCommand;
 import com.safjnest.utils.CommandsLoader;
 import com.safjnest.utils.PermissionHandler;
 import com.safjnest.utils.SafJNest;
-import com.sedmelluq.discord.lavaplayer.source.youtube.YoutubeClientConfig;
-import com.sedmelluq.discord.lavaplayer.tools.DataFormatTools;
-import com.sedmelluq.discord.lavaplayer.tools.ExceptionTools;
-import com.sedmelluq.discord.lavaplayer.tools.JsonBrowser;
-import com.sedmelluq.discord.lavaplayer.tools.io.HttpClientTools;
-import com.sedmelluq.discord.lavaplayer.tools.io.HttpInterface;
-import com.sedmelluq.discord.lavaplayer.tools.io.HttpInterfaceManager;
+import com.sedmelluq.discord.lavaplayer.tools.FriendlyException;
+import com.sedmelluq.discord.lavaplayer.track.AudioItem;
+import com.sedmelluq.discord.lavaplayer.track.AudioPlaylist;
+import com.sedmelluq.discord.lavaplayer.track.AudioTrack;
 import com.sedmelluq.discord.lavaplayer.track.AudioTrackInfo;
 
 import net.dv8tion.jda.api.EmbedBuilder;
@@ -48,7 +37,7 @@ import net.dv8tion.jda.api.interactions.commands.build.OptionData;
  * @since 8.0
  */
 public class SearchYoutube extends SlashCommand {
-    private final HttpInterfaceManager httpInterfaceManager = HttpClientTools.createCookielessThreadLocalManager();
+    private static final int MAX_RESULTS = 10;
 
     public SearchYoutube(String father) {
         this.name = this.getClass().getSimpleName().replace("Slash", "").replace(father, "").toLowerCase();
@@ -68,94 +57,19 @@ public class SearchYoutube extends SlashCommand {
     }
 
     public List<AudioTrackInfo> search(String query) {
-        try {
-            HttpInterface httpInterface = this.httpInterfaceManager.getInterface();
-
-            String responseText;
-            List<AudioTrackInfo> resultList;
-            try {
-                HttpPost post = new HttpPost(
-                        "https://youtubei.googleapis.com/youtubei/v1/search?key=AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w");
-                YoutubeClientConfig clientConfig = YoutubeClientConfig.ANDROID.copy().withRootField("query", query)
-                        .withRootField("params", "EgIQAUICCAE=").setAttribute(httpInterface);
-                StringEntity payload = new StringEntity(clientConfig.toJsonString(), "UTF-8");
-                post.setEntity(payload);
-                CloseableHttpResponse response = httpInterface.execute(post);
-
-                try {
-                    HttpClientTools.assertSuccessWithContent(response, "search response");
-                    responseText = EntityUtils.toString(response.getEntity(), StandardCharsets.UTF_8);
-                    JsonBrowser jsonBrowser = JsonBrowser.parse(responseText);
-                    resultList = this.extractSearchPage(jsonBrowser);
-                } catch (Throwable var2) {
-                    if (response != null) {
-                        try {
-                            response.close();
-                        } catch (Throwable var1) {
-                            var2.addSuppressed(var1);
-                        }
-                    }
-
-                    throw var2;
-                }
-
-                if (response != null) {
-                    response.close();
-                }
-            } catch (Throwable var3) {
-                if (httpInterface != null) {
-                    try {
-                        httpInterface.close();
-                    } catch (Throwable var) {
-                        var3.addSuppressed(var);
-                    }
-                }
-
-                throw var3;
+        AudioItem item = PlayerManager.get().getAudioPlayerManager().loadItemSync("ytsearch:" + query);
+        List<AudioTrackInfo> results = new ArrayList<>();
+        if (item instanceof AudioPlaylist playlist) {
+            for (AudioTrack track : playlist.getTracks()) {
+                results.add(track.getInfo());
+                if (results.size() == MAX_RESULTS)
+                    break;
             }
-
-            if (httpInterface != null) {
-                httpInterface.close();
-            }
-
-            return resultList;
-        } catch (Exception var4) {
-            throw ExceptionTools.wrapUnfriendlyExceptions(var4);
+        } else if (item instanceof AudioTrack track) {
+            results.add(track.getInfo());
         }
-    }
 
-    private List<AudioTrackInfo> extractSearchPage(JsonBrowser jsonBrowser) throws IOException {
-        ArrayList<AudioTrackInfo> list = new ArrayList<AudioTrackInfo>();
-        jsonBrowser.get("contents").get("sectionListRenderer").get("contents").values().forEach((content) -> {
-            content.get("itemSectionRenderer").get("contents").values().forEach((jsonTrack) -> {
-                AudioTrackInfo track = this.extractPolymerData(jsonTrack);
-                if (track != null) {
-                    list.add(track);
-                }
-
-            });
-        });
-        return list;
-    }
-
-    private AudioTrackInfo extractPolymerData(JsonBrowser json) {
-        json = json.get("compactVideoRenderer");
-        if (json.isNull()) {
-            return null;
-        } else {
-            String title = json.get("title").get("runs").index(0).get("text").text();
-            String author = json.get("longBylineText").get("runs").index(0).get("text").text();
-            if (json.get("lengthText").isNull()) {
-                return null;
-            } else {
-                long duration = DataFormatTools
-                        .durationTextToMillis(json.get("lengthText").get("runs").index(0).get("text").text());
-                String videoId = json.get("videoId").text();
-                AudioTrackInfo info = new AudioTrackInfo(title, author, duration, videoId, false,
-                        "https://www.youtube.com/watch?v=" + videoId);
-                return info;
-            }
-        }
+        return results;
     }
 
     private EmbedBuilder getSearchEmbed(Member author, String query, List<AudioTrackInfo> searchResultList) {
@@ -186,18 +100,31 @@ public class SearchYoutube extends SlashCommand {
         return mb;
     }
 
-	@Override
-	protected void execute(SlashCommandEvent event) {
+    @Override
+    protected void execute(SlashCommandEvent event) {
         String query = event.getOption("query").getAsString();
-        List<AudioTrackInfo> searchResultList = search(query);
-        StringSelectMenu.Builder menu = getMenu(event.getMember(), searchResultList);
-        
-        MenuListener fileListener = new MenuListener(event, menu.getCustomId());
-        event.getJDA().addEventListener(fileListener);
+        event.deferReply().queue(hook -> Thread.startVirtualThread(() -> {
+            List<AudioTrackInfo> results;
+            try {
+                results = search(query);
+            } catch (FriendlyException failure) {
+                hook.editOriginal("YouTube search failed.").queue();
+                return;
+            }
 
-        event.replyEmbeds(getSearchEmbed(event.getMember(), query, searchResultList).build())
-             .addComponents(ActionRow.of(menu.build())).queue();
-    }    
+            if (results.isEmpty()) {
+                hook.editOriginal("No matches").queue();
+                return;
+            }
+
+            StringSelectMenu menu = getMenu(event.getMember(), results).build();
+            MenuListener listener = new MenuListener(event, menu.getCustomId());
+            event.getJDA().addEventListener(listener);
+            hook.editOriginalEmbeds(getSearchEmbed(event.getMember(), query, results).build())
+                .setComponents(ActionRow.of(menu)).queue(null, failure -> event.getJDA().removeEventListener(listener));
+        }));
+    }
+
     private class MenuListener extends ListenerAdapter {
     
         private SlashCommandEvent slashEvent;
@@ -226,18 +153,10 @@ public class SearchYoutube extends SlashCommand {
                     return;
                 }
     
-                List<String> selected = event.getValues();
-                
-                event.deferEdit().queue();
-                
-                PlayerManager pm = PlayerManager.get();
-    
-                event.getHook().editOriginalComponents().queue();
-    
-                pm.loadItemOrdered(guild, selected.get(0),
-                        new ResultHandler(slashEvent, false, selected.get(0), PlayTiming.LAST, ReplyType.MODIFY));
-                
+                String selected = event.getValues().getFirst();
                 event.getJDA().removeEventListener(this);
+                event.editComponents().queue(hook -> PlayerManager.get().loadItemOrdered(guild, selected,
+                    new ResultHandler(slashEvent, selected, PlayTiming.LAST)));
             }
         }
     }

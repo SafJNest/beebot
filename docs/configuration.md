@@ -284,6 +284,49 @@ IDs keep their existing format. On BeeGraph set `LOL_COMMAND_TOKEN` for trusted
 mutation, job status and training export callers. Keep the REST routes available
 while the frontend, canary data and Redis reconnect paths are being verified.
 
+## YouTube providers
+
+`services.lavalink` selects how YouTube metadata and audio are resolved. Old
+files without these keys keep `NATIVE`, with yt-dlp off.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `youtubeProvider` | `NATIVE` | First provider. `NATIVE` is youtube-source, `YTDLP` is yt-dlp through LavaSrc. |
+| `youtubeFallbackEnabled` | `true` | Try the other provider once. It needs `ytdlpEnabled: true`. |
+| `ytdlpEnabled` | `false` | Allow yt-dlp processes. Required when `youtubeProvider` is `YTDLP`. |
+| `ytdlpPath` | `yt-dlp` | Executable, by name on `PATH` or absolute path. |
+| `ytdlpNodePath` | empty | Node 22 or newer for [EJS](https://github.com/yt-dlp/yt-dlp/wiki/EJS). Empty uses the yt-dlp default, Deno on `PATH`. |
+| `ytdlpProxyPort` | `0` | HTTP CONNECT proxy on `127.0.0.1`. `0` connects directly. |
+
+The order applies to searches, links, playlists, saved tracks and Spotify
+mirrors. During playback the second provider is tried only before the first
+audio frame. Install yt-dlp with its EJS scripts, which the official
+executables include.
+
+The proxy covers the yt-dlp process and the Java client that downloads the
+audio it resolves. Discord, Riot, databases, the Spotify API and `NATIVE` keep
+their own network path. When the proxy is down yt-dlp fails without a direct
+retry. If the fallback is enabled, `NATIVE` then contacts YouTube directly and
+the switch is logged. Set `youtubeFallbackEnabled: false` to prevent that.
+
+BeeBot runs up to three yt-dlp processes, each limited to 30 seconds and 8 MiB
+of output. Playlists load up to 100 tracks and mixes up to 25.
+
+`rotorEnabled` and `potokenEnabled` affect `NATIVE` only. The rotator needs an
+`ipv6block` CIDR of /64 or larger. PO tokens need `potoken` and `visitordata`
+under `tokens` for `runtime.host`.
+
+After a deploy, play one search, one link and one playlist, then check the log:
+
+- `YouTube providers=[YTDLP, NATIVE] yt-dlp proxy=true` after the first audio command.
+- `YouTube metadata resolved provider=YTDLP` and `YouTube playback started provider=YTDLP`.
+- `YouTube playback provider=YTDLP cause=… fallback=…` on failures. Causes include
+  `PROXY`, `RATE_LIMITED`, `TIMEOUT`, `BUSY`, `NOT_STARTED` and `empty`.
+
+To roll back, set `ytdlpProxyPort: 0` for a direct connection, or
+`youtubeProvider: NATIVE` and `ytdlpEnabled: false` to turn yt-dlp off. Restart
+BeeBot after each change.
+
 ## Discord OAuth and R2
 
 Set `api.discord.clientId`, `clientSecret`, `encryptionKey` and

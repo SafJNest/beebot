@@ -20,7 +20,7 @@ public class ServiceSettings {
     private DatabaseSettings spotifyDatabase;
     private RiotSettings riot;
     private TwitchSettings twitch;
-    private LavalinkSettings lavalink;
+    private LavalinkSettings lavalink = new LavalinkSettings();
     private SpotifySettings spotify;
     private SpotifyApiSettings spotifyApi;
 

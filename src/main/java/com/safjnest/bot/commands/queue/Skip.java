@@ -34,7 +34,8 @@ public class Skip extends SlashCommand {
         TrackScheduler ts = PlayerManager.get().getGuildMusicManager(guild).getTrackScheduler();
         AudioTrack nextTrack = ts.moveCursor(1);
         
-        if(nextTrack == null) {
+        if (nextTrack == null) {
+            ts.play(null, true);
             event.reply("This is the end of the queue");
             return;
         }

@@ -50,7 +50,9 @@ public class TrackScheduler extends AudioEventAdapter {
     private LinkedList<AudioTrack> unshuffledQueue;
 
     private int currentTrackIndex;
+    private int loadSession;
 
+    private volatile AudioTrack failedTrack;
     private boolean isRepeat;
     private boolean isQueuePaused;
 
@@ -154,7 +156,17 @@ public class TrackScheduler extends AudioEventAdapter {
         }
     }
 
-    public void clearQueue() {
+    public synchronized int getLoadSession() {
+        return loadSession;
+    }
+
+    // Results requested before this call must not reach the queue.
+    public synchronized void cancelLoads() {
+        loadSession++;
+    }
+
+    public synchronized void clearQueue() {
+        cancelLoads();
         queue.clear();
         player.stopTrack();
         
@@ -200,7 +212,8 @@ public class TrackScheduler extends AudioEventAdapter {
         }
     }
 
-    public void stop() {
+    public synchronized void stop() {
+        cancelLoads();
         stopEffects.run();
         player.stopTrack();
         setIndex(-1);
@@ -214,7 +227,11 @@ public class TrackScheduler extends AudioEventAdapter {
 
     public AudioTrack getCurrent() {
         fixIndex();
-        return queue.get(currentTrackIndex).makeClone();
+        AudioTrack queued = queue.get(currentTrackIndex);
+        AudioTrack clone = queued.makeClone();
+        if (queued.getPosition() > 0)
+            clone.setPosition(queued.getPosition());
+        return clone;
     }
 
     public AudioTrack getPrevious() {
@@ -284,6 +301,7 @@ public class TrackScheduler extends AudioEventAdapter {
 
     @Override
     public void onTrackStart(AudioPlayer player, AudioTrack track) {
+        failedTrack = null;
         Observability.registry().counter("beebot.audio.playbacks", "kind", "music").increment();
     }
 
@@ -302,33 +320,16 @@ public class TrackScheduler extends AudioEventAdapter {
         // FINISHED: A track finished or died by an exception (mayStartNext = true).
         // LOAD_FAILED: Loading of a track failed (mayStartNext = true).
         if (endReason.mayStartNext) {
-            int toMove = isRepeat || !isQueueable(track) ? 0 : 1;
-            long trackPosition = (isRepeat || !isQueueable(track)) && (checkIndex(currentTrackIndex)) ? queue.get(currentTrackIndex).getPosition() : 0;
-
-            /*
-            System.out.println("track: " + track.getInfo().title 
-                          + " | isRepeat: " + isRepeat 
-                          + " | isQueuePaused: " + isQueuePaused 
-                          + " | isQueuable: " + isQueueable(track) 
-                          + " | current position: " + (queue.get(currentTrackIndex) != null ? queue.get(currentTrackIndex).getPosition() : 0)
-                          + " | toMove: " + toMove 
-                          + " | position: " + trackPosition);
-            */
-
-            AudioTrack toPlay = moveCursor(toMove);
-
-            if(toPlay != null) play(toPlay, trackPosition, false);
-            if(lastMessageSent != null) lastMessageSent.update();
-            if(!isQueueable(track) && isQueuePaused) pause(true);
-        } 
-
-        // STOPPED: The player was stopped.
-        if (endReason == AudioTrackEndReason.STOPPED) {
-            
+            boolean failed = endReason == AudioTrackEndReason.LOAD_FAILED || track == failedTrack;
+            boolean resume = !failed && (isRepeat || !isQueueable(track));
+            AudioTrack next = moveCursor(resume ? 0 : 1);
+            if (next != null)
+                play(next);
+            if (lastMessageSent != null)
+                lastMessageSent.update();
+            if (!isQueueable(track) && isQueuePaused)
+                pause(true);
         }
-
-        //terminator3LeMacchineRibelli(endReason);
-
     }
 
     /**
@@ -345,6 +346,7 @@ public class TrackScheduler extends AudioEventAdapter {
 
     @Override
     public void onTrackException(AudioPlayer player, AudioTrack track, FriendlyException exception) {
+        failedTrack = track;
         Observability.registry().counter("beebot.audio.playback.errors", "kind", "music", "reason", "exception").increment();
         BotLogger.error("Track exception: " + exception.getMessage());
     }

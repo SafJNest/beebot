@@ -78,12 +78,13 @@ public class PlaylistPlay extends SlashCommand {
             return;
         }
 
-        List<AudioTrack> tracksFinal = new ArrayList<>();
-        for(QueryRecord trackToLoad : playlistTracks) 
-            tracksFinal.add(PlayerManager.get().decodeTrack(trackToLoad.get("encoded_track")));
-        
+        List<AudioTrack> tracks = new ArrayList<>();
+        for (QueryRecord row : playlistTracks) {
+            AudioTrack track = PlayerManager.get().decodeTrack(row.get("encoded_track"));
+            if (track != null)
+                tracks.add(track);
+        }
 
-        SafjAudioPlaylist audioPlaylist = new SafjAudioPlaylist(playlist.get("name"), tracksFinal, null);
-        (new ResultHandler(event, false, "", timing, ReplyType.MODIFY)).playlistLoaded(audioPlaylist);
+        new ResultHandler(event, "", timing).playlistLoaded(new SafjAudioPlaylist(playlist.get("name"), tracks, null));
     }
 }
