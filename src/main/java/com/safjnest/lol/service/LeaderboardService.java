@@ -72,18 +72,9 @@ public class LeaderboardService {
 
         GameQueueType selectedQueue = GameQueueTypeUtils.canonicalQueue(GameQueueTypeUtils.defaultQueue(queue));
         String selectedRegion = LeagueShardUtils.defaultRegion(region);
-        String rankKey = rank == null ? LeagueConstants.ALL : rank.name();
-        String roleKey = role == null ? LeagueConstants.ALL : role.name();
-        String otpKey = otpChampionId == null ? LeagueConstants.ALL : otpChampionId.toString();
-        String key = RedisKey.LEADERBOARD_PAGE.of(
-            rankKey, selectedQueue.name(), selectedRegion, roleKey, otpKey, page, limit
-        );
-        LeaderboardPage cached = RedisClient.get(RedisKey.LEADERBOARD_PAGE, key, LeaderboardPage.class);
-        if (cached != null) return ApiResult.ready(resolvePageRankings(cached));
-
         StoredPage stored = readPage(rank, selectedQueue, selectedRegion, role, otpChampionId, page, limit, true);
-        return ApiResult.ready(buildPage(rank, selectedQueue, selectedRegion, role, otpChampionId,
-            page, limit, stored.summoners(), stored.total(), true));
+
+        return ApiResult.ready(buildPage(selectedQueue, page, limit, stored.summoners(), stored.total()));
     }
 
     public ApiResult<LeaderboardPage> getLeaderboardForSummoner(
@@ -124,8 +115,7 @@ public class LeaderboardService {
                 selectedRank, selectedQueue, selectedRegion, target, before % limit, limit);
         }
         int page = pageForPosition(before, limit);
-        LeaderboardPage leaderboardPage = buildPage(selectedRank, selectedQueue, selectedRegion, null, null,
-            page, limit, summoners, total, false);
+        LeaderboardPage leaderboardPage = buildPage(selectedQueue, page, limit, summoners, total);
         ResponseMetadata metadata = summonerMetadata(leaderboardPage, selectedQueue, selectedRank, region);
         return ApiResult.ready(leaderboardPage.withMetadata(metadata), metadata);
     }
@@ -320,9 +310,7 @@ public class LeaderboardService {
         return new StoredPage(extra ? List.copyOf(rows.subList(0, limit)) : rows, hasMore, total);
     }
 
-    private LeaderboardPage buildPage(
-            TierType rank, GameQueueType queue, String region, LaneType role, Integer otpChampionId,
-            int page, int limit, List<Summoner> summoners, long total, boolean cachePage) {
+    private LeaderboardPage buildPage(GameQueueType queue, int page, int limit, List<Summoner> summoners, long total) {
         long offset = (long) (page - 1) * limit;
         long pages = total == 0 ? 0 : (total + limit - 1) / limit;
         Filter filter = Filter.canonical();
@@ -356,16 +344,7 @@ public class LeaderboardService {
             leaderboardSummoners.add(new SummonerLeaderboard(offset + index + 1, view));
         }
 
-        LeaderboardPage response = resolvePageRankings(new LeaderboardPage(page, limit, total, pages, leaderboardSummoners));
-        String rankKey = rank == null ? LeagueConstants.ALL : rank.name();
-        String roleKey = role == null ? LeagueConstants.ALL : role.name();
-        String otpKey = otpChampionId == null ? LeagueConstants.ALL : otpChampionId.toString();
-        if (cachePage && statisticsBySummoner.size() == summoners.size()) RedisClient.set(
-            RedisKey.LEADERBOARD_PAGE,
-            response,
-            rankKey, queue.name(), region, roleKey, otpKey, page, limit
-        );
-        return response;
+        return resolvePageRankings(new LeaderboardPage(page, limit, total, pages, leaderboardSummoners));
     }
 
     private static LeaderboardPage resolvePageRankings(LeaderboardPage page) {

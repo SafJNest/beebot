@@ -7,6 +7,10 @@ public final class MatchUtils {
 
     private MatchUtils() {}
 
+    public static boolean isPlayerPuuid(String puuid) {
+        return puuid != null && !puuid.isBlank() && !"BOT".equals(puuid);
+    }
+
     public static String fullGameId(LOLMatch match) {
         return match == null || match.getPlatform() == null ? null : match.getPlatform().name() + "_" + match.getGameId();
     }

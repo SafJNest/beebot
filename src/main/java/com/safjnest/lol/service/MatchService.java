@@ -254,6 +254,8 @@ public final class MatchService {
         boolean inserted = MongoDB.insertMatch(match);
         if (source.getParticipants() == null) return null;
         for (var participant : source.getParticipants()) {
+            if (participant == null || !MatchUtils.isPlayerPuuid(participant.getPuuid()))
+                continue;
             if (!MongoDB.upsertSummoner(participant, source.getPlatform())) return null;
         }
         if (inserted) invalidate(match.gameId, match.leagueShard);
@@ -277,7 +279,8 @@ public final class MatchService {
             GameQueueType queue = GameQueueTypeUtils.rankedCanonicalQueue(match.queue);
             Map<String, List<String>> gameIdsByPuuid = gameIdsByQueue.computeIfAbsent(queue, ignored -> new java.util.LinkedHashMap<>());
             for (Participant participant : match.participants) {
-                if (participant == null || participant.puuid == null || participant.puuid.isBlank()) continue;
+                if (participant == null || !MatchUtils.isPlayerPuuid(participant.puuid))
+                    continue;
                 gameIdsByPuuid.computeIfAbsent(participant.puuid, ignored -> new ArrayList<>()).add(match.gameId);
             }
         }
@@ -513,7 +516,8 @@ public final class MatchService {
         invalidate(match.gameId, match.leagueShard);
         if (match.participants == null) return;
         for (Participant participant : match.participants) {
-            if (participant == null || participant.puuid == null || participant.puuid.isBlank()) continue;
+            if (participant == null || !MatchUtils.isPlayerPuuid(participant.puuid))
+                continue;
             CacheInvalidationService.clearRedis(
                 RedisKey.SUMMONER_DATA,
                 LeagueShardUtils.cacheRegion(match.leagueShard), match.leagueShard.name(), participant.puuid);
@@ -643,7 +647,8 @@ public final class MatchService {
         GameQueueType queue = GameQueueTypeUtils.rankedCanonicalQueue(match.queue);
         List<TierDivisionType> tiers = new ArrayList<>();
         for (Participant participant : match.participants) {
-            if (participant == null || participant.puuid == null || participant.puuid.isBlank()) continue;
+            if (participant == null || !MatchUtils.isPlayerPuuid(participant.puuid))
+                continue;
             Map<GameQueueType, Rank> ranks = MongoDB.findRanks(participant.puuid, match.leagueShard);
             if (ranks == null) continue;
             Rank rank = ranks.get(queue);

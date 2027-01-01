@@ -37,6 +37,7 @@ import com.safjnest.lol.model.summoner.Summoner;
 import com.safjnest.lol.model.summoner.SummonerView;
 import com.safjnest.lol.utils.LeagueConstants;
 import com.safjnest.lol.utils.LeagueShardUtils;
+import com.safjnest.lol.utils.MatchUtils;
 import com.safjnest.lol.utils.TierDivisionUtils;
 import com.safjnest.status.log.BotLogger;
 
@@ -644,7 +645,7 @@ public final class SummonerService {
 
         Map<String, Integer> championIds = new LinkedHashMap<>();
         for (var participant : game.getParticipants()) {
-            if (participant != null && participant.getPuuid() != null && !participant.getPuuid().isBlank())
+            if (participant != null && MatchUtils.isPlayerPuuid(participant.getPuuid()))
                 championIds.put(participant.getPuuid(), participant.getChampionId());
         }
         if (championIds.isEmpty()) return Map.of();
@@ -683,7 +684,8 @@ public final class SummonerService {
         if (game == null || shard == null || game.getParticipants() == null || game.getParticipants().isEmpty()) return;
 
         for (var participant : game.getParticipants()) {
-            if (participant == null || participant.getPuuid() == null || participant.getPuuid().isBlank()) continue;
+            if (participant == null || !MatchUtils.isPlayerPuuid(participant.getPuuid()))
+                continue;
             if (!MongoDB.upsertSummoner(participant, shard)) continue;
             RankService.refreshBackgroundAsync(participant.getPuuid(), shard);
         }

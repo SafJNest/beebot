@@ -41,7 +41,6 @@ public enum RedisKey {
     SUMMONER_MATCH_FACETS("iodid:%s:%s:summoner:%s:facets:%s", Duration.ofSeconds(10)),
     SUMMONER_MATCH_FACET_COUNT("iodid:summoner:%s:facets:count", Duration.ofSeconds(10)),
     SUMMONER_RANK_HISTORY("iodid:cache:rank-history:%s:%s:%s:%s", Duration.ofDays(1)),
-    LEADERBOARD_PAGE("iodid:leaderboard:page:%s:%s:%s:%s:%s:%s:%s", Duration.ofDays(1)),
     LEADERBOARD_COUNT("iodid:leaderboard:count:%s:%s:%s:%s:%s", Duration.ofHours(12)),
     LEADERBOARD_COUNT_LOCK("iodid:leaderboard:count-lock:%s:%s:%s:%s:%s", Duration.ofMinutes(1)),
     LEADERBOARD_RANK_DISTRIBUTION("iodid:leaderboard:rank-distribution:%s:%s", Duration.ofHours(12)),
@@ -92,7 +91,6 @@ public enum RedisKey {
                  DDRAGON_RUNES,
                  DDRAGON_VERSIONS,
 
-                 LEADERBOARD_PAGE,
                  LEADERBOARD_COUNT,
                  LEADERBOARD_COUNT_LOCK,
                  LEADERBOARD_RANK_DISTRIBUTION,

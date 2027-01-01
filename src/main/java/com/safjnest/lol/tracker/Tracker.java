@@ -214,15 +214,15 @@ public class Tracker {
             if (match == null || match.participants == null) return null;
 
             List<TierDivisionType> ranks = new ArrayList<>();
-            for (MatchParticipant sourceParticipant : source.getParticipants()) {
-                Participant participant = findParticipant(match, sourceParticipant.getPuuid());
-                if (participant == null) continue;
+            for (Participant participant : match.participants) {
+                if (participant == null || !MatchUtils.isPlayerPuuid(participant.puuid))
+                    continue;
 
-                Rank current = refreshRank(sourceParticipant.getPuuid(), source.getPlatform(), rankQueue, priority);
+                Rank current = refreshRank(participant.puuid, source.getPlatform(), rankQueue, priority);
                 RankProgress progress = RankProgressUtils.snapshot(current);
                 if (ranked) {
                     Participant previous = MongoDB.findPreviousParticipant(
-                        sourceParticipant.getPuuid(),
+                        participant.puuid,
                         source.getPlatform(),
                         queue,
                         source.getGameStartTimestamp(),
@@ -264,14 +264,6 @@ public class Tracker {
         return fromR4J(source, matchData);
     }
 
-    private static Participant findParticipant(Match match, String puuid) {
-        if (match == null || match.participants == null || puuid == null) return null;
-        for (Participant participant : match.participants) {
-            if (participant != null && puuid.equals(participant.puuid)) return participant;
-        }
-        return null;
-    }
-    
     public static Match fromR4J(LOLMatch source) {
         return fromR4J(source, analyzeMatchBuild(source, source.getParticipants()));
     }
